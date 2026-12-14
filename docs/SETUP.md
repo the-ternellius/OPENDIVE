@@ -1,0 +1,73 @@
+[← README](../README.md) · [Features](FEATURES.md) · [How it's fast](SPEED.md) · [Setup](SETUP.md) · [Architecture](ARCHITECTURE.md)
+
+# Setup
+
+## Install and run
+
+```bash
+./scripts/setup.sh
+```
+
+```bash
+ant auth login   # or ANTHROPIC_API_KEY=... in ~/.opendive/env
+```
+
+```bash
+cd harness && uv run opendive dexter-server   # the first run downloads the Dexter-1 server and weights
+```
+
+```bash
+open build/OPENDIVE.app
+```
+
+The app starts the harness by itself (`uv run opendive serve`). Allow **OPENDIVE** in System Settings → Privacy & Security under Accessibility, Screen Recording, Microphone and Speech Recognition. To check that everything is ready:
+
+```bash
+cd harness && uv run opendive doctor
+```
+
+To see the interface without a model and without acting on the screen:
+
+```bash
+cd harness && uv run opendive serve --demo
+```
+
+To measure the planner's speed without acting on the screen:
+
+```bash
+cd harness && uv run opendive run "Open Safari and search for the weather in Moscow" --dry-run --repeat 5
+```
+
+## Settings window (menu bar → Settings…)
+
+In Pip's menu in the menu bar, choose **Settings…** (⌘,):
+- **Brain.** Pick the brain: Claude Opus 5.5, Cerebras · Qwen3.8-27B or a local Ollama. Here too: the model, the API key field (the key is kept in the macOS Keychain and never shown back in the UI), and the "Use this brain" and "Check" buttons; Check is a free test of the key and model. The brain switches on the fly and the session memory is kept.
+- **Speed.** Model speed (Default/Fastest) and Action speed (Deliberate/Balanced/Fast).
+- **Hands.** The Dexter-1 server address and its status.
+- **Voice and shortcut.** Voice language, spoken replies, keyboard shortcut.
+
+Your choices are stored in `~/.opendive/settings.json` and take precedence over environment variables.
+
+![settings](settings.png)
+
+| Brain | Price | Strengths |
+|---|---|---|
+| Claude Opus 5.5 | paid API | best at understanding the task; Fastest adds fast mode |
+| Cerebras · Qwen3.8-27B | $0.99 / $1.49 per 1M tokens; $5 trial for 30 days (a payment method is required) | ~1850 tokens/s, sees images; up to 2 images per request on the trial tier |
+| Local · Ollama | free | works offline, but is weaker and shares memory with Dexter |
+
+## Environment variables (`~/.opendive/env`)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `OPENDIVE_PROVIDER` | `anthropic` | `anthropic`, `openai` (any OpenAI-compatible server) or `demo` |
+| `OPENDIVE_MODEL` | `claude-opus-5-5` | planner model |
+| `OPENDIVE_MODEL_FASTEST` | — | a separate model for the Fastest level |
+| `OPENDIVE_BASE_URL` / `OPENDIVE_API_KEY` | — | for `openai`; without a key, a local ollama is used |
+| `OPENDIVE_EFFORT` | `low` | planner effort |
+| `OPENDIVE_REASONING_EFFORT` | — | for OpenAI-compatible hosts, e.g. `none` for Qwen on Cerebras/Groq |
+| `OPENDIVE_VISION` | `1` | whether to attach a screen frame |
+| `OPENDIVE_DEXTER_URL` | `ws://127.0.0.1:8765/ws` | the Dexter-1 server; `off` means fast paths only |
+| `OPENDIVE_REFLEXES` | `1` | model-free reflexes |
+| `OPENDIVE_APP_LAUNCH` | `launchservices` | `spotlight` opens apps through Spotlight, like Skydive |
+| `OPENDIVE_MODEL_SPEED` / `OPENDIVE_ACTION_SPEED` | `default` / `balanced` | starting speed levels |

@@ -1,0 +1,29 @@
+[← README](../README.md) · [Features](FEATURES.md) · [How it's fast](SPEED.md) · [Setup](SETUP.md) · [Architecture](ARCHITECTURE.md)
+
+# Features
+
+Everything Pip can do, and how it mirrors the anatomy of ChatGPT's Skydive mode. The mascot and the palette are OPENDIVE's own.
+
+| Widget at the top of the screen | Overlay: agent cursor, marks, answers |
+|---|---|
+| ![The top widget: Pip, the pill with the task title, Talk or type, the review card](top-widget.png) | ![The overlay: a circled element, a label, the agent cursor and a caption](overlay.png) |
+
+- **An orb under the menu bar, centered.** Pip stands in for the blue "flower". Idle, he is translucent; while you talk, he breathes with your voice; while thinking, he blows bubbles; at work, he "dives".
+- **A pill under the orb.** While you talk it says `Listening`; at work it shows a short task title ("Draw usage diagram"). On the right is a white ■ Stop button.
+- **`Talk or type`.** **⌘D** turns the orb into a text field with a blue border, a microphone level meter and a stop button.
+- **Captions where the work happens.** An answer is a single black block with white text that appears right under the cursor or under the spot the agent just worked on. Lines stream in word by word, with a white dot at the end. Spoken replies are optional (off by default).
+- **The agent's own cursor.** A coral arrow with a white outline flies to the target and ripples on click. When Dexter drives the pointer, the real cursor gets a highlight ring.
+- **Drawing over any app:** circles, boxes, arrows, labels; every mark has a ✕ button.
+- **A pause before risky steps:** sending, deleting, paying, publishing. Return continues, Esc stops.
+- **⌃Space** shows and hides the widget, and stops a running task (⌥Space or ⇧⌘Space can be picked in the menu). **Esc Esc** and the Stop button also stop a task.
+- **Grab the mouse and the agent yields:** the action pauses and resumes when you let go.
+- **Knows when it is being addressed.** The microphone is always on, but lines meant for viewers or another person ("chat, what do you think?", "guys…") don't start a task. Chatter during work doesn't interrupt it: it is queued and sorted out afterwards. Addressing it by name ("Pip, …") is always a command.
+- **Memory.** Every request sees the whole session: what was open, what the agent did, what it saw and answered. So to "is the music still playing?" it can reply "Only Up was open earlier". Long-term memory lives in `~/.opendive/memory.md`: the planner writes facts there with a `remember` line, and you can edit the file by hand.
+- **Space.** The agent sees every window, including minimized ones and those on other desktops, plus browser tabs. It switches instantly (`focus_window` via AX), without going through the Window menu. In games it moves by holding keys (`hold`: w/a/s/d, space) and looks where it ended up.
+- **Windows across displays.** "Move Katana to the center of the main display" is a single `arrange_window` call: centered, full screen or half the screen, on the display you name.
+- **Real-time games.** `play` is a fast loop of "frame → one-line decision → key hold". That's how Skydive steered in a race and on skis ("timed key holds"). The next decision is requested while the current one runs.
+- **Starts while you are still talking.** At a pause in your speech the plan starts being written ahead of time, but nothing runs yet. If the final phrase matches, the plan goes straight to work. If the phrase ends with a period or a question mark, the utterance counts as finished after 0.45 s instead of 0.85 s.
+- **Spotlight.** Apps with localized or unknown names, settings and files are opened through Spotlight, using your actual shortcut from System Settings. `OPENDIVE_APP_LAUNCH=spotlight` always uses Spotlight, like Skydive.
+- **Speeds like Skydive's:** Model speed is `Default` / `Fastest`, Action speed is `Deliberate` / `Balanced` / `Fast`. Pick them in Pip's menu in the menu bar.
+
+Voice commands are understood in English and Russian by the built-in reflexes and the addressing check; the planner understands any language its brain does.
