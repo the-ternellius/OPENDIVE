@@ -1,0 +1,114 @@
+import SwiftUI
+
+enum Phase: String {
+    case idle, listening, typing, thinking, acting, paused, confirming, done, error, stopped
+}
+
+enum InputMode: String { case voice, typing }
+
+/// A caption: streams in word by word next to where the agent is working (Skydive's "subtitles").
+struct Card: Identifiable, Equatable {
+    let id: String
+    var text: String
+    var anchor: CGPoint?
+    var streaming: Bool
+}
+
+struct Annotation: Identifiable, Equatable {
+    let id: String
+    let shape: String
+    let rect: CGRect
+    let text: String?
+}
+
+struct ConfirmRequest: Identifiable, Equatable {
+    let id: String
+    let label: String
+    let reason: String
+}
+
+struct AgentCursor: Equatable {
+    enum Mode { case hidden, fly, follow }
+    var mode: Mode = .hidden
+    var point: CGPoint = .zero
+    var clicks: Int = 0  // bumps on every click: drives the ripple
+}
+
+/// The single source of truth for the UI. Everything the harness says ends up here.
+@MainActor
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    @Published var phase: Phase = .idle
+    @Published var inputMode: InputMode = .voice
+    @Published var title = ""
+    @Published var transcript = ""
+    @Published var typed = ""
+    @Published var detail = ""
+    @Published var cards: [Card] = []
+    @Published var annotations: [Annotation] = []
+    @Published var confirm: ConfirmRequest?
+    @Published var audioLevel: Double = 0
+    @Published var connected = false
+    @Published var vlaStatus = "off"
+    @Published var planner = ""
+    @Published var lastMetrics: String?
+    @Published var cursor = AgentCursor()
+    @Published var visible = true
+    @Published var muted = false
+    @Published var toast: String?
+    // Settings window
+    @Published var brains: [BrainInfo] = BrainInfo.defaults
+    @Published var brain = "claude"
+    @Published var brainChecks: [String: BrainCheck] = [:]
+    @Published var dexterURL = ""
+    @Published var modelSpeed = "default"
+    @Published var actionSpeed = "balanced"
+    @Published var voiceLocale: String?
+    @Published var speakReplies = false
+    @Published var shortcut = "⌃Space"
+    @Published var screenRecordingOK: Bool?
+    @Published var accessibilityOK: Bool?
+
+    var busy: Bool { [.thinking, .acting, .paused, .confirming].contains(phase) }
+
+    /// The text in the pill under the mascot, exactly where Skydive shows "Listening" or the task name.
+    var pillText: String {
+        switch phase {
+        case .idle: return muted ? "Muted" : (inputMode == .voice ? "Listening" : "Ready")
+        case .listening: return "Listening"
+        case .typing: return "Talk or type"
+        case .thinking: return title.isEmpty ? "Thinking…" : title
+        case .acting: return title.isEmpty ? "Working…" : title
+        case .paused: return "Paused – you have the mouse"
+        case .confirming: return "Waiting for you"
+        case .done: return detail.isEmpty ? "Done" : detail
+        case .error: return detail.isEmpty ? "Something went wrong" : detail
+        case .stopped: return "Stopped"
+        }
+    }
+
+    /// Create or update a caption by id (partial text while the model is still writing it).
+    func caption(id: String, text: String, anchor: CGPoint?, streaming: Bool) {
+        if let index = cards.firstIndex(where: { $0.id == id }) {
+            cards[index].text = text
+            cards[index].streaming = streaming
+            if cards[index].anchor == nil { cards[index].anchor = anchor }
+        } else {
+            cards.append(Card(id: id, text: text, anchor: anchor ?? cards.last?.anchor, streaming: streaming))
+            if cards.count > 6 { cards.removeFirst(cards.count - 6) }
+        }
+    }
+
+    func say(_ text: String) {
+        caption(id: UUID().uuidString, text: text, anchor: cards.last?.anchor, streaming: false)
+    }
+
+    func resetForTask() {
+        title = ""
+        detail = ""
+        cards.removeAll()
+        confirm = nil
+        lastMetrics = nil
+    }
+}

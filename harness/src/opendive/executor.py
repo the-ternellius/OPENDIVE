@@ -1,0 +1,352 @@
+"""Runs plan actions, cheapest reliable path first.
+
+press:   AX press (~10 ms) -> click on the element's AX frame (~5 ms) -> Dexter-1 VLA from the live video
+pointer: Dexter-1 VLA
+everything else: native macOS calls (LaunchServices, CGEvent unicode typing, AX menus)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import logging
+import threading
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+
+from opendive.config import Settings
+from opendive.events import EventBus
+from opendive.plan import Action
+from opendive.safety import review_reason
+
+log = logging.getLogger(__name__)
+
+IDLE_BEFORE_RESUME_S = 1.0
+TAKEOVER_SIGNAL_S = 0.3
+HAND_GRACE_S = 4.0  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
+LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
+
+Confirm = Callable[[str, str, str], Awaitable[bool]]  # (id, step label, reason) -> approved
+
+
+@dataclass
+class StepResult:
+    ok: bool
+    detail: str
+    declined: bool = False
+    stopped: bool = False
+
+
+class StepFailed(RuntimeError):
+    pass
+
+
+class UserMouse:
+    """Notices the user's own mouse (events from other processes) so OPENDIVE can step aside, like Skydive."""
+
+    def __init__(self) -> None:
+        self.last = 0.0
+        self.streak_start = 0.0
+        self.watch = None
+        self.listeners: list[Callable[[], None]] = []
+
+    def start(self) -> None:
+        try:
+            from dexter_client.session import MacUserMouse
+
+            self.watch = MacUserMouse(self._seen)
+            self.watch.start()
+        except Exception as error:  # noqa: BLE001 - needs Accessibility; without it there is no takeover detection
+            log.warning("user mouse watch is off: %s", error)
+
+    def _seen(self, at: float) -> None:
+        if at - self.last > TAKEOVER_SIGNAL_S:
+            self.streak_start = at
+        self.last = at
+        if at - self.streak_start >= TAKEOVER_SIGNAL_S:  # a deliberate move, not a bumped desk
+            for listener in list(self.listeners):
+                listener()
+
+    def taking_over(self) -> bool:
+        recent = time.monotonic() - self.last < IDLE_BEFORE_RESUME_S
+        return recent and self.last - self.streak_start >= TAKEOVER_SIGNAL_S
+
+    def idle_for(self) -> float:
+        return time.monotonic() - self.last
+
+    def stop(self) -> None:
+        if self.watch is not None:
+            self.watch.stop()
+
+
+class Executor:
+    def __init__(
+        self,
+        settings: Settings,
+        desktop: Any,
+        hand: Any | None,
+        bus: EventBus,
+        confirm: Confirm,
+        user_mouse: UserMouse | None = None,
+    ) -> None:
+        self.settings = settings
+        self.desktop = desktop
+        self.hand = hand
+        self.bus = bus
+        self.confirm = confirm
+        self.user_mouse = user_mouse
+        self.stopped = threading.Event()
+        self.focus: tuple[float, float] | None = None  # where the agent last worked: captions appear here
+        self.points_per_pixel: tuple[float, float] | None = None  # of the screenshot the planner last saw
+        self.elements: list[Any] = []
+        self.ids = itertools.count(1)
+        self.annotation_ids = itertools.count(1)
+        self.pointer_interrupted = threading.Event()
+        self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
+        if user_mouse is not None:
+            user_mouse.listeners.append(self._user_moved)
+
+    # -- control
+
+    def reset(self, elements: list[Any]) -> None:
+        self.stopped.clear()
+        self.elements = elements
+
+    def stop(self) -> None:
+        self.stopped.set()
+
+    def _user_moved(self) -> None:
+        self.pointer_interrupted.set()
+
+    async def _wait_user_idle(self) -> None:
+        if self.user_mouse is None or not self.user_mouse.taking_over():
+            return
+        self.bus.emit("state", state="paused", detail="You have the mouse - waiting")
+        while self.user_mouse.idle_for() < IDLE_BEFORE_RESUME_S and not self.stopped.is_set():
+            await asyncio.sleep(0.05)
+        self.bus.emit("state", state="acting")
+
+    # -- running one action
+
+    async def run(self, action: Action, frontmost: str | None) -> StepResult:
+        step_id = f"s{next(self.ids)}"
+        reason = review_reason(action, frontmost)
+        if reason is not None:
+            self.bus.emit("state", state="confirming", detail=action.label)
+            approved = await self.confirm(step_id, action.label, reason)
+            self.bus.emit("state", state="acting")
+            if not approved:
+                return StepResult(False, "the user declined this step", declined=True)
+        await self._wait_user_idle()
+        if self.stopped.is_set():
+            return StepResult(False, "stopped", stopped=True)
+        self.bus.emit("step", id=step_id, label=action.label, kind=action.kind, status="start")
+        started = time.monotonic()
+        try:
+            detail = await getattr(self, f"do_{action.kind}")(action.args)
+            result = StepResult(True, detail)
+        except StepFailed as error:
+            result = StepResult(False, str(error), stopped=self.stopped.is_set())
+        except Exception as error:  # noqa: BLE001 - every failure goes back to the planner
+            log.exception("step %s failed", action.kind)
+            result = StepResult(False, f"{type(error).__name__}: {error}", stopped=self.stopped.is_set())
+        ms = round((time.monotonic() - started) * 1000)
+        self.bus.emit("step", id=step_id, label=action.label, status="ok" if result.ok else "fail", ms=ms,
+                      detail=result.detail)  # fmt: skip
+        if result.ok and self.settings.pace.settle_s:
+            await asyncio.sleep(self.settings.pace.settle_s)
+        return result
+
+    # -- helpers
+
+    def _cursor(self, x: float, y: float, action: str) -> None:
+        self.focus = (x, y)
+        self.bus.emit("cursor", x=round(x, 1), y=round(y, 1), action=action)
+
+    async def _find(self, target: str, role: str | None) -> Any | None:
+        element = self.desktop.find(target, role, self.elements) if self.elements else None
+        if element is not None:
+            return element
+        deadline = time.monotonic() + LOOKUP_WAIT_S[self.settings.action_speed.value]
+        while not self.stopped.is_set():
+            element = await asyncio.to_thread(self.desktop.find, target, role, None)
+            if element is not None or time.monotonic() >= deadline:
+                return element
+            await asyncio.sleep(0.08)
+        return None
+
+    async def _pointer(self, instruction: str, timeout_s: float, end: str) -> str:
+        if self.hand is None:
+            raise StepFailed("no vision hand: Dexter-1 is off (set OPENDIVE_DEXTER_URL)")
+        for attempt in range(2):
+            self.pointer_interrupted.clear()
+            stop = threading.Event()
+
+            hard_deadline = time.monotonic() + timeout_s + HAND_GRACE_S
+            timed_out = threading.Event()
+
+            def relay(stop: threading.Event = stop) -> None:
+                while not stop.is_set():
+                    if self.stopped.is_set() or (self.user_mouse is not None and self.pointer_interrupted.is_set()):
+                        stop.set()
+                        return
+                    if time.monotonic() > hard_deadline:  # the VLA client can wait on reconnects past timeout_s
+                        timed_out.set()
+                        stop.set()
+                        return
+                    time.sleep(0.02)
+
+            self.bus.emit("cursor", action="follow")
+            relay_thread = threading.Thread(target=relay, daemon=True)
+            relay_thread.start()
+            try:
+                ok, how = await asyncio.to_thread(self.hand.pointer, instruction, timeout_s, end, stop)
+            finally:
+                stop.set()
+                self.bus.emit("cursor", action="idle")
+                try:
+                    self.focus = self.desktop.mouse_position()  # the VLA moved the real pointer: caption goes there
+                except Exception:  # noqa: BLE001
+                    pass
+            if self.stopped.is_set():
+                raise StepFailed("stopped")
+            if timed_out.is_set():
+                raise StepFailed(f"the vision hand did not finish within {timeout_s + HAND_GRACE_S:g} s (Dexter-1 server too slow?)")
+            if self.pointer_interrupted.is_set() and attempt == 0 and self.user_mouse is not None:
+                await self._wait_user_idle()  # the user grabbed the mouse; replay once they let go
+                continue
+            if not ok:
+                raise StepFailed(f"vision hand: {how}")
+            return f"vision hand: {how}"
+        raise StepFailed("interrupted by the user's mouse twice")
+
+    # -- actions
+
+    async def do_open_app(self, a: dict) -> str:
+        via_spotlight = self.settings.app_launch == "spotlight"
+        app = await asyncio.to_thread(self.desktop.open_app, a["app"], self.settings.pace.app_wait_s, via_spotlight)
+        self.elements = []
+        return f"{app.name} is in front" if app is not None else "opened"
+
+    async def do_spotlight(self, a: dict) -> str:
+        app = await asyncio.to_thread(self.desktop.spotlight, a["query"], a["enter"], self.settings.pace.type_chunk,
+                                      self.settings.pace.app_wait_s)  # fmt: skip
+        self.elements = []
+        return f"{app.name} is in front" if app is not None else "typed into Spotlight"
+
+    async def do_focus_window(self, a: dict) -> str:
+        detail = await asyncio.to_thread(self.desktop.focus_window, a["title"], a.get("app"))
+        self.elements = []
+        return f"in front: {detail}"
+
+    async def do_arrange_window(self, a: dict) -> str:
+        detail = await asyncio.to_thread(self.desktop.arrange_window, a.get("title"), a.get("app"), a["display"],
+                                         a["position"])  # fmt: skip
+        self.elements = []
+        return detail
+
+    async def do_play(self, a: dict) -> str:
+        if self.player is None:
+            raise StepFailed("no game loop available")
+        detail = await self.player(a["goal"], a["seconds"], a["keys"], self.stopped)
+        self.elements = []
+        return detail
+
+    async def do_hold(self, a: dict) -> str:
+        await asyncio.to_thread(self.desktop.hold_keys, a["keys"], a["seconds"], self.stopped)
+        self.elements = []
+        return "held"
+
+    async def do_open_url(self, a: dict) -> str:
+        detail = await asyncio.to_thread(self.desktop.open_url, a["url"])
+        self.elements = []
+        return detail or "opened"
+
+    async def do_press(self, a: dict) -> str:
+        element = await self._find(a["target"], a.get("role"))
+        if element is not None and element.center is not None:
+            x, y = element.center
+            self._cursor(x, y, "click")
+            if a["count"] == 1 and await asyncio.to_thread(self.desktop.press, element):
+                self.elements = []
+                return f'pressed {element.short_role} "{element.label}" via accessibility'
+            await asyncio.to_thread(self.desktop.click, x, y, "left", a["count"])
+            self.elements = []
+            return f'clicked {element.short_role} "{element.label}" at {round(x)},{round(y)}'
+        if element is not None and await asyncio.to_thread(self.desktop.press, element):
+            self.elements = []
+            return f'pressed {element.short_role} "{element.label}" via accessibility'
+        if self.hand is not None:
+            instruction = a.get("fallback") or f'Click the "{a["target"]}" {a.get("role") or "button"}'
+            detail = await self._pointer(instruction, 12.0, "release")
+            self.elements = []
+            return f"not in the accessibility tree; {detail}"
+        raise StepFailed(f'no element labelled "{a["target"]}" and no vision hand')
+
+    async def do_pointer(self, a: dict) -> str:
+        detail = await self._pointer(a["instruction"], a["timeout_s"], a["end"])
+        self.elements = []
+        return detail
+
+    async def do_click(self, a: dict) -> str:
+        if "sx" in a:
+            if self.points_per_pixel is None:
+                raise StepFailed("no screenshot to map sx/sy from; use x/y in screen points")
+            x, y = a["sx"] * self.points_per_pixel[0], a["sy"] * self.points_per_pixel[1]
+        else:
+            x, y = a["x"], a["y"]
+        self._cursor(x, y, "click")
+        await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
+        self.elements = []
+        return f"clicked at {round(x)},{round(y)} points"
+
+    async def do_type(self, a: dict) -> str:
+        pace = self.settings.pace
+        await asyncio.to_thread(self.desktop.type_text, a["text"], pace.type_chunk, pace.type_gap_s)
+        if a["enter"]:
+            await asyncio.to_thread(self.desktop.press_keys, ["enter"])
+        self.elements = []
+        return f"typed {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
+
+    async def do_key(self, a: dict) -> str:
+        await asyncio.to_thread(self.desktop.press_keys, a["keys"])
+        self.elements = []
+        return "pressed"
+
+    async def do_menu(self, a: dict) -> str:
+        await asyncio.to_thread(self.desktop.choose_menu, a["path"])
+        self.elements = []
+        return "chosen"
+
+    async def do_scroll(self, a: dict) -> str:
+        if a.get("until"):
+            if self.hand is not None:
+                return await self._pointer(f'Scroll {a["direction"]} until "{a["until"]}" is visible', 15.0, "status")
+            log.info("no vision hand; plain scroll instead of scroll-until")
+        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"])
+        self.elements = []
+        return "scrolled"
+
+    async def do_wait(self, a: dict) -> str:
+        deadline = time.monotonic() + a["seconds"]
+        while time.monotonic() < deadline and not self.stopped.is_set():
+            await asyncio.sleep(0.02)
+        return "waited"
+
+    async def do_annotate(self, a: dict) -> str:
+        rect = a.get("rect")
+        if rect is None:
+            element = await self._find(a["target"], None)
+            if element is None or element.frame is None:
+                raise StepFailed(f'nothing labelled "{a["target"]}" to point at; give x/y instead')
+            rect = list(element.frame)
+        annotation_id = f"a{next(self.annotation_ids)}"
+        self.focus = (rect[0] + rect[2] / 2, rect[1] + rect[3])
+        self.bus.emit("annotate", id=annotation_id, shape=a["shape"], rect=[round(v, 1) for v in rect], text=a.get("text"))
+        return f"drew {a['shape']} {annotation_id}"
+
+    async def do_clear_annotations(self, a: dict) -> str:
+        self.bus.emit("clear_annotations")
+        return "cleared"

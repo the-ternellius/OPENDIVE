@@ -1,0 +1,586 @@
+import AppKit
+import ApplicationServices
+import Combine
+import SwiftUI
+
+final class TopPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Glue: panel at the top center, overlay, harness link, voice, shortcuts and the menu bar item.
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate {
+    let state = AppState.shared
+    let link = HarnessLink()
+    let voice = VoiceInput()
+    let speaker = Speaker()
+    let hotKeys = HotKeys()
+    var panel: TopPanel!
+    var host: NSHostingView<AnyView>!
+    var overlay: OverlayController!
+    var statusItem: NSStatusItem!
+    var doubleEscape: DoubleEscape?
+    var stateObserver: Any?
+    var cursorHideWork: DispatchWorkItem?
+    var captionsHideWork: DispatchWorkItem?
+    var awaitingVoiceTitle = false
+    var settingsWindow: SettingsWindow!
+    var doneWork: DispatchWorkItem?
+
+    private let defaults = UserDefaults.standard
+    private var modelSpeed: String { defaults.string(forKey: "modelSpeed") ?? "default" }
+    private var actionSpeed: String { defaults.string(forKey: "actionSpeed") ?? "balanced" }
+    private var voiceLocale: String? { defaults.string(forKey: "voiceLocale") }
+    private var speakReplies: Bool { defaults.object(forKey: "speakReplies") as? Bool ?? false }
+    private var toggleCombo: HotKeys.Combo {
+        HotKeys.Combo.toggleChoices.first { $0.title == defaults.string(forKey: "toggleShortcut") } ?? .controlSpace
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.applicationIconImage = Snapshots.appIcon()
+        buildPanel()
+        overlay = OverlayController(state: state) { [weak self] id in
+            self?.state.annotations.removeAll { $0.id == id }
+        }
+        settingsWindow = SettingsWindow(state: state, actions: settingsActions())
+        buildStatusItem()
+        wireLink()
+        wireVoice()
+        registerShortcuts()
+        doubleEscape = DoubleEscape { [weak self] in self?.stop() }
+        state.inputMode = InputMode(rawValue: defaults.string(forKey: "inputMode") ?? "voice") ?? .voice
+        show()
+        link.start()
+        requestPermissions()
+    }
+
+    /// Ask macOS for the two permissions the harness (a child of this app) needs. Prompts appear only when missing.
+    private func requestPermissions() {
+        if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        toggle()
+        return false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        voice.stop()
+        link.shutdown()
+    }
+
+    // MARK: - panel
+
+    private func buildPanel() {
+        panel = TopPanel(contentRect: CGRect(x: 0, y: 0, width: 360, height: 120),
+                         styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+        panel.isFloatingPanel = true
+        panel.level = .popUpMenu
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let actions = TopActions(
+            submit: { [weak self] text in self?.submit(text) },
+            stop: { [weak self] in self?.stop() },
+            hide: { [weak self] in self?.hide() },
+            toggleMute: { [weak self] in self?.toggleMute() },
+            answer: { [weak self] id, approve in self?.answer(id: id, approve: approve) })
+        host = NSHostingView(rootView: AnyView(TopView(state: state, actions: actions)))
+        panel.contentView = host
+        stateObserver = state.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.layoutPanel() }
+        }
+        layoutPanel()
+    }
+
+    private func layoutPanel() {
+        guard let screen = NSScreen.screens.first else { return }
+        let size = host.fittingSize
+        let top = screen.visibleFrame.maxY + 2
+        let frame = CGRect(x: screen.frame.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
+    }
+
+    private func show() {
+        state.visible = true
+        panel.orderFrontRegardless()
+        overlay.window.orderFrontRegardless()
+        registerModeShortcut()
+        startOrStopVoice()
+        if state.inputMode == .typing { panel.makeKey() }
+        link.send(["type": "prewarm"])
+    }
+
+    private func hide() {
+        state.visible = false
+        panel.orderOut(nil)
+        hotKeys.unregister(id: 2)
+        voice.stop()
+    }
+
+    private func toggle() {
+        if state.busy { stop(); return }
+        state.visible ? hide() : show()
+    }
+
+    private func releaseKeyboard() {
+        // give typing back to the app the user (and the agent) works in
+        if panel.isKeyWindow { panel.resignKey() }
+    }
+
+    // MARK: - actions
+
+    private func submit(_ text: String) {
+        state.resetForTask()
+        state.transcript = ""
+        state.phase = .thinking
+        releaseKeyboard()
+        link.send(["type": "task", "text": text, "source": "typed"])
+    }
+
+    /// Voice is not trusted to be for us: the harness decides (addressing + the planner's ignore line).
+    /// The UI only changes once the task gets a title, exactly like Skydive keeps showing "Listening".
+    private func submitVoice(_ text: String) {
+        state.transcript = ""
+        awaitingVoiceTitle = true
+        link.send(["type": "task", "text": text, "source": "voice"])
+        if !state.busy { state.phase = .idle }
+    }
+
+    private func stop() {
+        link.send(["type": "stop"])
+        speaker.stop()
+        if state.busy { state.phase = .stopped }
+        state.confirm = nil
+        state.cursor.mode = .hidden
+    }
+
+    private func answer(id: String, approve: Bool) {
+        link.send(["type": "confirm", "id": id, "approve": approve])
+        state.confirm = nil
+        releaseKeyboard()
+    }
+
+    private func toggleMute() {
+        state.muted.toggle()
+        startOrStopVoice()
+    }
+
+    private func setMode(_ mode: InputMode) {
+        state.inputMode = mode
+        defaults.set(mode.rawValue, forKey: "inputMode")
+        startOrStopVoice()
+        if mode == .typing { panel.makeKey() } else { releaseKeyboard() }
+    }
+
+    private func startOrStopVoice() {
+        if state.visible && !state.muted {
+            voice.start(localeIdentifier: voiceLocale)
+        } else {
+            voice.stop()
+        }
+    }
+
+    // MARK: - wiring
+
+    private func registerShortcuts() {
+        hotKeys.register(id: 1, combo: toggleCombo) { [weak self] in self?.toggle() }
+    }
+
+    private func registerModeShortcut() {
+        hotKeys.register(id: 2, combo: .commandD) { [weak self] in
+            guard let self else { return }
+            self.setMode(self.state.inputMode == .voice ? .typing : .voice)
+        }
+    }
+
+    private func wireVoice() {
+        voice.onLevel = { [weak self] level in
+            guard let self else { return }
+            self.state.audioLevel = self.state.audioLevel * 0.6 + level * 0.4
+        }
+        voice.onPartial = { [weak self] text in
+            guard let self else { return }
+            if self.state.transcript.isEmpty { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
+            self.state.transcript = text
+            if !self.state.busy { self.state.phase = .listening }
+        }
+        voice.onFinal = { [weak self] text in
+            self?.submitVoice(text)
+        }
+        voice.onPause = { [weak self] text in
+            self?.link.send(["type": "speculate", "text": text])  // the harness plans ahead; nothing runs yet
+        }
+        voice.onError = { [weak self] message in
+            self?.state.say(message)
+            self?.link.send(["type": "client_log", "text": "voice error shown: " + message])
+        }
+        voice.onLog = { [weak self] message in
+            NSLog("OPENDIVE voice: %@", message)
+            self?.link.send(["type": "client_log", "text": "voice: " + message])
+        }
+        speaker.onSpeaking = { [weak self] seconds in self?.voice.suppress(for: seconds) }
+    }
+
+    private func wireLink() {
+        link.onConnection = { [weak self] up in
+            guard let self else { return }
+            self.state.connected = up
+            if up { self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed]) }
+            self.rebuildMenu()
+        }
+        link.onEvent = { [weak self] event in self?.handle(event) }
+    }
+
+    private func handle(_ event: [String: Any]) {
+        let type = event["type"] as? String ?? ""
+        switch type {
+        case "hello", "status":
+            state.planner = event["planner"] as? String ?? state.planner
+            state.vlaStatus = event["vla"] as? String ?? state.vlaStatus
+            if let brain = event["brain"] as? String { state.brain = brain }
+            if let url = event["dexter_url"] as? String { state.dexterURL = url }
+            if let permissions = event["permissions"] as? [String: Any] {
+                state.screenRecordingOK = permissions["screen_recording"] as? Bool
+                state.accessibilityOK = permissions["accessibility"] as? Bool
+            }
+            rebuildMenu()
+        case "brains":
+            if let current = event["current"] as? String { state.brain = current }
+            if let items = event["items"] as? [[String: Any]] {
+                state.brains = items.compactMap { item in
+                    guard let id = item["id"] as? String, let label = item["label"] as? String else { return nil }
+                    let models = (item["models"] as? [[String: Any]] ?? []).compactMap { m -> ModelOption? in
+                        guard let mid = m["id"] as? String else { return nil }
+                        return ModelOption(id: mid, label: m["label"] as? String ?? mid, note: m["note"] as? String ?? "")
+                    }
+                    return BrainInfo(id: id, label: label, model: item["model"] as? String ?? "",
+                                     hasKey: item["has_key"] as? Bool ?? false, needsKey: item["needs_key"] as? Bool ?? false,
+                                     keyURL: item["key_url"] as? String, note: item["note"] as? String ?? "", models: models)
+                }
+            }
+            rebuildMenu()
+        case "brain_check":
+            if let id = event["brain"] as? String {
+                state.brainChecks[id] = BrainCheck(ok: event["ok"] as? Bool, detail: event["detail"] as? String ?? "")
+            }
+        case "task":
+            if (event["source"] as? String) != "voice" {
+                if !state.busy { state.resetForTask() }
+                state.phase = .thinking
+            }
+        case "state":
+            let detail = event["detail"] as? String ?? ""
+            switch event["state"] as? String {
+            case "thinking": if !awaitingVoiceTitle { state.phase = .thinking }
+            case "acting": state.phase = .acting
+            case "ignored":
+                awaitingVoiceTitle = false
+                if !state.busy { state.phase = .idle }
+            case "paused": state.phase = .paused
+            case "confirming": state.phase = .confirming
+            case "done":
+                state.phase = .done
+                state.detail = detail == "Done" ? "" : detail
+                scheduleIdle()
+            case "stopped": state.phase = .stopped; scheduleIdle()
+            case "error":
+                state.phase = .error
+                state.detail = detail
+                state.say(detail)
+                scheduleIdle(after: 6)
+            default: break
+            }
+        case "title":
+            if awaitingVoiceTitle {
+                awaitingVoiceTitle = false
+                state.resetForTask()
+            }
+            state.title = event["text"] as? String ?? ""
+            if !state.busy { state.phase = .thinking }
+        case "say_partial", "say":
+            let text = event["text"] as? String ?? ""
+            let id = event["id"] as? String ?? UUID().uuidString
+            var anchor: CGPoint?
+            if let x = event["x"] as? Double, let y = event["y"] as? Double { anchor = CGPoint(x: x, y: y) }
+            if awaitingVoiceTitle {  // an answer with no title: the task was accepted
+                awaitingVoiceTitle = false
+                state.resetForTask()
+            }
+            state.caption(id: id, text: text, anchor: anchor, streaming: type == "say_partial")
+            scheduleCaptionsHide()
+            if type == "say" && speakReplies && state.inputMode == .voice && !state.muted {
+                speaker.say(text, language: voiceLocale)
+            }
+        case "remembered":
+            state.toast = "Remembered: " + (event["text"] as? String ?? "")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.state.toast = nil }
+        case "cursor":
+            handleCursor(event)
+        case "annotate":
+            if let id = event["id"] as? String, let r = event["rect"] as? [Double], r.count == 4 {
+                state.annotations.append(Annotation(id: id, shape: event["shape"] as? String ?? "circle",
+                                                    rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]),
+                                                    text: event["text"] as? String))
+            }
+        case "clear_annotations":
+            state.annotations.removeAll()
+        case "confirm_request":
+            state.confirm = ConfirmRequest(id: event["id"] as? String ?? "", label: event["label"] as? String ?? "",
+                                           reason: event["reason"] as? String ?? "")
+            NSSound(named: "Tink")?.play()
+            panel.makeKey()  // Return = Continue, Esc = Stop
+        case "confirm_closed":
+            if state.confirm?.id == event["id"] as? String { state.confirm = nil }
+        case "metrics":
+            state.lastMetrics = Self.formatMetrics(event)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+                if self?.state.busy == false { self?.state.lastMetrics = nil }
+            }
+        default:
+            break
+        }
+    }
+
+    private func handleCursor(_ event: [String: Any]) {
+        cursorHideWork?.cancel()
+        switch event["action"] as? String {
+        case "follow":
+            state.cursor.mode = .follow
+        case "idle":
+            scheduleCursorHide()
+        default:
+            if let x = event["x"] as? Double, let y = event["y"] as? Double {
+                state.cursor.mode = .fly
+                state.cursor.point = CGPoint(x: x, y: y)
+                state.cursor.clicks += 1
+                scheduleCursorHide()
+            }
+        }
+    }
+
+    private func scheduleCaptionsHide() {
+        captionsHideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.state.busy else { return }
+            withAnimation(.easeOut(duration: 0.4)) { self.state.cards.removeAll() }
+        }
+        captionsHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 14, execute: work)
+    }
+
+    private func scheduleCursorHide() {
+        let work = DispatchWorkItem { [weak self] in self?.state.cursor.mode = .hidden }
+        cursorHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
+    }
+
+    private func scheduleIdle(after seconds: Double = 3) {
+        doneWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.state.busy else { return }
+            self.state.phase = .idle
+            self.state.title = ""
+        }
+        doneWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+
+    static func formatMetrics(_ event: [String: Any]) -> String? {
+        func s(_ key: String) -> String? {
+            guard let ms = event[key] as? Double ?? (event[key] as? Int).map(Double.init) else { return nil }
+            return String(format: "%.1fs", ms / 1000)
+        }
+        var parts: [String] = []
+        if let first = s("first_action_ms") { parts.append("first action \(first)") }
+        if let total = s("total_ms") { parts.append("total \(total)") }
+        if let actions = event["actions"] as? Int, actions > 0 { parts.append("\(actions) steps") }
+        return parts.isEmpty ? nil : "⚡ " + parts.joined(separator: " · ")
+    }
+
+    // MARK: - menu bar item
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = Snapshots.menuBarIcon()
+        rebuildMenu()
+    }
+
+    private func syncSettingsState() {
+        state.modelSpeed = modelSpeed
+        state.actionSpeed = actionSpeed
+        state.voiceLocale = voiceLocale
+        state.speakReplies = speakReplies
+        state.shortcut = toggleCombo.title
+    }
+
+    private func settingsActions() -> SettingsActions {
+        SettingsActions(
+            useBrain: { [weak self] id, model, key in
+                var message: [String: Any] = ["type": "configure", "brain": id, "model": model]
+                if let key { message["api_key"] = key }
+                self?.state.brainChecks[id] = BrainCheck(ok: nil, detail: "switching…")
+                self?.link.send(message)
+            },
+            checkBrain: { [weak self] id, model, key in
+                var message: [String: Any] = ["type": "check_brain", "brain": id, "model": model]
+                if let key { message["api_key"] = key }
+                self?.state.brainChecks[id] = BrainCheck(ok: nil, detail: "checking…")
+                self?.link.send(message)
+            },
+            setSpeeds: { [weak self] model, action in
+                self?.defaults.set(model, forKey: "modelSpeed")
+                self?.defaults.set(action, forKey: "actionSpeed")
+                self?.link.send(["type": "settings", "model_speed": model, "action_speed": action])
+                self?.rebuildMenu()
+            },
+            setDexter: { [weak self] url in
+                self?.link.send(["type": "configure", "dexter_url": url.trimmingCharacters(in: .whitespaces)])
+            },
+            setVoice: { [weak self] locale, speak in
+                guard let self else { return }
+                self.defaults.set(locale, forKey: "voiceLocale")
+                self.defaults.set(speak, forKey: "speakReplies")
+                self.voice.stop()
+                self.startOrStopVoice()
+                self.rebuildMenu()
+            },
+            setShortcut: { [weak self] title in
+                self?.defaults.set(title, forKey: "toggleShortcut")
+                self?.registerShortcuts()
+                self?.rebuildMenu()
+            })
+    }
+
+    private func rebuildMenu() {
+        syncSettingsState()
+        let menu = NSMenu()
+        func item(_ title: String, checked: Bool = false, action: @escaping () -> Void) -> NSMenuItem {
+            let menuItem = ClosureMenuItem(title: title, action: action)
+            menuItem.state = checked ? .on : .off
+            return menuItem
+        }
+        menu.addItem(item("Show / hide OPENDIVE  (\(toggleCombo.title))") { [weak self] in self?.toggle() })
+        menu.addItem(item("Typing mode  (⌘D)", checked: state.inputMode == .typing) { [weak self] in
+            guard let self else { return }
+            self.setMode(self.state.inputMode == .voice ? .typing : .voice)
+        })
+        menu.addItem(.separator())
+        let model = NSMenuItem(title: "Model speed", action: nil, keyEquivalent: "")
+        model.submenu = NSMenu()
+        for (value, title) in [("default", "Default"), ("fastest", "Fastest")] {
+            model.submenu?.addItem(item(title, checked: modelSpeed == value) { [weak self] in
+                self?.defaults.set(value, forKey: "modelSpeed")
+                self?.link.send(["type": "settings", "model_speed": value])
+                self?.rebuildMenu()
+            })
+        }
+        menu.addItem(model)
+        let action = NSMenuItem(title: "Action speed", action: nil, keyEquivalent: "")
+        action.submenu = NSMenu()
+        for (value, title) in [("deliberate", "Deliberate"), ("balanced", "Balanced"), ("fast", "Fast")] {
+            action.submenu?.addItem(item(title, checked: actionSpeed == value) { [weak self] in
+                self?.defaults.set(value, forKey: "actionSpeed")
+                self?.link.send(["type": "settings", "action_speed": value])
+                self?.rebuildMenu()
+            })
+        }
+        menu.addItem(action)
+        let shortcut = NSMenuItem(title: "Shortcut", action: nil, keyEquivalent: "")
+        shortcut.submenu = NSMenu()
+        for combo in HotKeys.Combo.toggleChoices {
+            shortcut.submenu?.addItem(item(combo.title, checked: combo == toggleCombo) { [weak self] in
+                self?.defaults.set(combo.title, forKey: "toggleShortcut")
+                self?.registerShortcuts()
+                self?.rebuildMenu()
+            })
+        }
+        menu.addItem(shortcut)
+        let language = NSMenuItem(title: "Voice language", action: nil, keyEquivalent: "")
+        language.submenu = NSMenu()
+        for (value, title) in [(nil, "System"), ("ru-RU", "Русский"), ("en-US", "English")] as [(String?, String)] {
+            language.submenu?.addItem(item(title, checked: voiceLocale == value) { [weak self] in
+                self?.defaults.set(value, forKey: "voiceLocale")
+                self?.voice.stop()
+                self?.startOrStopVoice()
+                self?.rebuildMenu()
+            })
+        }
+        menu.addItem(language)
+        menu.addItem(item("Speak replies", checked: speakReplies) { [weak self] in
+            guard let self else { return }
+            self.defaults.set(!self.speakReplies, forKey: "speakReplies")
+            self.rebuildMenu()
+        })
+        menu.addItem(.separator())
+        let brainMenu = NSMenuItem(title: "Brain", action: nil, keyEquivalent: "")
+        brainMenu.submenu = NSMenu()
+        for brain in state.brains {
+            let options = brain.models.isEmpty ? [ModelOption(id: brain.model, label: "", note: "")] : brain.models
+            for option in options {
+                let title = option.label.isEmpty ? brain.label : "\(brain.id == "claude" ? "Claude" : brain.label) · \(option.label)"
+                let checked = state.brain == brain.id && brain.model == option.id
+                brainMenu.submenu?.addItem(item(title, checked: checked) { [weak self] in
+                    guard let self else { return }
+                    if brain.needsKey && !brain.hasKey {
+                        self.settingsWindow.show()  // a key is needed first
+                        return
+                    }
+                    self.state.brainChecks[brain.id] = BrainCheck(ok: nil, detail: "switching…")
+                    self.link.send(["type": "configure", "brain": brain.id, "model": option.id])
+                })
+            }
+        }
+        menu.addItem(brainMenu)
+        let settings = ClosureMenuItem(title: "Settings…") { [weak self] in self?.settingsWindow.show() }
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
+        let current = state.brains.first { $0.id == state.brain }
+        let modelLabel = current?.models.first { $0.id == current?.model }?.label ?? current?.model ?? ""
+        let brainLabel = current.map { "\($0.label)\($0.models.isEmpty ? "" : " · " + modelLabel)" } ?? state.planner
+        let status = NSMenuItem(title: state.connected ? "Brain: \(brainLabel)" : "Harness: not connected",
+                                action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        func mark(_ ok: Bool?) -> String { ok == true ? "✓" : ok == false ? "✗" : "?" }
+        let perms = NSMenuItem(title: "Screen Recording \(mark(state.screenRecordingOK)) · Accessibility \(mark(state.accessibilityOK))",
+                               action: nil, keyEquivalent: "")
+        perms.isEnabled = false
+        menu.addItem(perms)
+        if state.screenRecordingOK == false || state.accessibilityOK == false {
+            menu.addItem(item("Open Privacy settings…") {
+                let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+                if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+            })
+        }
+        let vla = NSMenuItem(title: "Dexter-1: \(String(state.vlaStatus.prefix(70)))", action: nil, keyEquivalent: "")
+        vla.isEnabled = false
+        menu.addItem(vla)
+        menu.addItem(item("Restart harness") { [weak self] in self?.link.restartHarness() })
+        menu.addItem(.separator())
+        menu.addItem(item("Quit OPENDIVE") { NSApp.terminate(nil) })
+        statusItem.menu = menu
+    }
+}
+
+final class ClosureMenuItem: NSMenuItem {
+    private let closure: () -> Void
+
+    init(title: String, action: @escaping () -> Void) {
+        closure = action
+        super.init(title: title, action: #selector(run), keyEquivalent: "")
+        target = self
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError() }
+
+    @objc private func run() { closure() }
+}

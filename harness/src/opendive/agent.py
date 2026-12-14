@@ -1,0 +1,521 @@
+"""The OPENDIVE loop: screen digest -> streaming plan -> actions executed while the plan is still being written.
+
+Plus what makes it feel like Skydive in a live setting:
+- memory: every request sees the whole session so far (memory.py) and long-term facts;
+- addressing: voice that is not meant for OPENDIVE is dropped (addressing.py + the planner's {"ignore"} line), and
+  chatter while a task runs never cancels it;
+- captions: "say" text streams word by word next to where the agent is working.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+import time
+from dataclasses import dataclass, field
+from collections.abc import AsyncIterator
+from typing import Any
+
+from opendive import addressing, game, reflexes
+from opendive import context as screen
+from opendive.config import Settings
+from opendive.events import EventBus
+from opendive.executor import Executor
+from opendive.memory import LongTermMemory, SessionMemory, TaskRecord
+from opendive.plan import (
+    Action,
+    Check,
+    Done,
+    Ignore,
+    LineSplitter,
+    PlanError,
+    Remember,
+    Say,
+    Title,
+    parse_line,
+)
+from opendive.planner import Planner, PlannerError, StreamResult, Turn
+from opendive.prompts import results_message, task_message
+
+log = logging.getLogger(__name__)
+
+PREFETCH_MAX_AGE_S = 1.5
+MAX_PENDING = 3
+_PARTIAL_SAY = re.compile(r'^\s*\{\s*"say"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+@dataclass
+class Metrics:
+    started: float = field(default_factory=time.monotonic)
+    first_token: float | None = None
+    first_action: float | None = None
+    actions: int = 0
+    failures: int = 0
+    rounds: int = 0
+    via: str = "planner"
+    context_ms: list[int] = field(default_factory=list)
+
+    def ms(self, at: float | None) -> int | None:
+        return None if at is None else round((at - self.started) * 1000)
+
+
+@dataclass
+class RoundOutcome:
+    text: str = ""
+    results: list[str] = field(default_factory=list)
+    done: str | None = None
+    check: str | None = None
+    ignored: str | None = None
+    said: list[str] = field(default_factory=list)
+    failed: bool = False
+    declined: bool = False
+    stopped: bool = False
+    actions: int = 0
+
+
+def partial_say(buffer: str) -> str | None:
+    """The visible part of a "say" line that is still being written (for live captions)."""
+    match = _PARTIAL_SAY.match(buffer)
+    if match is None:
+        return None
+    raw = match.group(1)
+    if raw.endswith("\\") and not raw.endswith("\\\\"):
+        raw = raw[:-1]
+    try:
+        return json.loads(f'"{raw}"')
+    except json.JSONDecodeError:
+        return None
+
+
+def _key(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.lower()))
+
+
+class Speculation:
+    """A plan started from a partial transcript. It only buffers model output; nothing runs until adopted."""
+
+    def __init__(self, agent: Agent, text: str, turns: list[Turn], ctx: screen.ScreenContext) -> None:
+        self.text = text
+        self.key = _key(text)
+        self.turns = turns
+        self.ctx = ctx
+        self.started = time.monotonic()
+        self.result = StreamResult()
+        self.chunks: list[str] = []
+        self.finished = False
+        self.error: Exception | None = None
+        self.new = asyncio.Event()
+        self.task = asyncio.create_task(self._pull(agent.planner, agent.settings.model_speed))
+
+    async def _pull(self, planner: Planner, speed) -> None:
+        try:
+            async for chunk in planner.stream(self.turns, speed, self.result):
+                self.chunks.append(chunk)
+                self.new.set()
+        except Exception as error:  # noqa: BLE001 - surfaced on replay
+            self.error = error
+        finally:
+            self.finished = True
+            self.new.set()
+
+    async def replay(self, result: StreamResult) -> AsyncIterator[str]:
+        index = 0
+        while True:
+            while index < len(self.chunks):
+                chunk = self.chunks[index]
+                index += 1
+                result.text += chunk
+                yield chunk
+            if self.finished:
+                if self.error is not None:
+                    raise self.error if isinstance(self.error, PlannerError) else PlannerError(str(self.error))
+                return
+            self.new.clear()
+            if index < len(self.chunks) or self.finished:
+                continue
+            await self.new.wait()
+
+    def matches(self, final_text: str) -> bool:
+        return _key(final_text) == self.key and time.monotonic() - self.started < 20
+
+    def cancel(self) -> None:
+        if not self.task.done():
+            self.task.cancel()
+
+
+class Agent:
+    def __init__(self, settings: Settings, planner: Planner, executor: Executor, desktop: Any, hand: Any | None,
+                 bus: EventBus, long_term: LongTermMemory | None = None) -> None:  # fmt: skip
+        self.settings = settings
+        self.planner = planner
+        self.executor = executor
+        self.desktop = desktop
+        self.hand = hand
+        self.bus = bus
+        self.memory = SessionMemory()
+        self.long_term = long_term or LongTermMemory()
+        self.prefetched: screen.ScreenContext | None = None
+        self.running: asyncio.Task | None = None
+        self.stop_requested = False
+        self.pending: list[str] = []
+        self.last_reply_at: float | None = None
+        self.say_ids = 0
+        self.speculation: Speculation | None = None
+        executor.player = self._play
+
+    async def _play(self, goal: str, seconds: float, keys: list[str], stopped) -> str:
+        """The real-time game loop behind {"do":"play"}."""
+
+        async def decide(system: str, text: str, image: bytes | None) -> str:
+            return await self.planner.quick(system, text, image, self.settings.model_speed)
+
+        def frame() -> bytes | None:
+            if not self.settings.vision:
+                return None
+            shot = self.hand.frame_jpeg(max_side=640) if self.hand is not None else None
+            return shot if shot is not None else self.desktop.screenshot_jpeg(640)
+
+        self.bus.emit("cursor", action="follow")
+        try:
+            return await game.play(decide, frame, self.desktop, goal, seconds, keys, stopped,
+                                   on_step=lambda d: self.bus.emit("game_step", **d))  # fmt: skip
+        finally:
+            self.bus.emit("cursor", action="idle")
+
+    # -- warm-up (called the moment the user starts talking)
+
+    async def prewarm(self) -> None:
+        jobs = [self.planner.prewarm(self.settings.model_speed), self._prefetch()]
+        if self.hand is not None:
+            jobs.append(asyncio.to_thread(self.hand.ensure_open))
+        await asyncio.gather(*jobs, return_exceptions=True)
+
+    async def _prefetch(self) -> None:
+        self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision)
+
+    async def _context(self, metrics: Metrics, *, fresh: bool = False) -> screen.ScreenContext:
+        cached = self.prefetched
+        self.prefetched = None
+        if not fresh and cached is not None and cached.age() < PREFETCH_MAX_AGE_S:
+            front = await asyncio.to_thread(self.desktop.frontmost_app)
+            if front is not None and front.name == cached.app_name:
+                metrics.context_ms.append(0)
+                return cached
+        started = time.monotonic()
+        built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision)
+        metrics.context_ms.append(round((time.monotonic() - started) * 1000))
+        return built
+
+    # -- control
+
+    def stop(self) -> None:
+        self.stop_requested = True
+        self.pending.clear()
+        self.executor.stop()
+        if self.running is not None and not self.running.done():
+            self.running.cancel()
+
+    def busy(self) -> bool:
+        return self.running is not None and not self.running.done()
+
+    async def speculate(self, text: str) -> None:
+        """Start planning from a partial voice transcript (the user paused or is finishing the sentence)."""
+        if self.busy() or len(_key(text).split()) < 3:
+            return
+        if addressing.judge(text) in (addressing.Verdict.NOT_FOR_ME, addressing.Verdict.STOP):
+            return
+        if self.speculation is not None:
+            if self.speculation.key == _key(text):
+                return
+            self.speculation.cancel()
+        if reflexes.match(addressing.strip_name(text)) is not None:
+            self.speculation = None  # reflexes are instant anyway
+            return
+        ctx = await self._context(Metrics())
+        task = addressing.strip_name(text)
+        since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
+        first = Turn("user", task_message(task, ctx.text, source="voice", since_reply_s=since,
+                                          memory=self.long_term.block()), ctx.image)  # fmt: skip
+        self.speculation = Speculation(self, text, [*self.memory.history(), first], ctx)
+        self.bus.emit("speculating", text=text)
+
+    def _take_speculation(self, final_text: str) -> Speculation | None:
+        spec, self.speculation = self.speculation, None
+        if spec is None:
+            return None
+        if spec.matches(final_text):
+            return spec
+        spec.cancel()
+        return None
+
+    async def submit(self, task: str, source: str = "typed") -> None:
+        """Entry point for every request. Voice goes through the addressing check first."""
+        spec = self._take_speculation(task) if source == "voice" else None
+        if spec is None and self.speculation is not None:
+            self.speculation.cancel()
+            self.speculation = None
+        if source == "voice":
+            verdict = addressing.judge(task)
+            self.bus.emit("heard", text=task, verdict=verdict.value)
+            if verdict is addressing.Verdict.NOT_FOR_ME:
+                return
+            if verdict is addressing.Verdict.STOP:
+                if self.busy():
+                    self.stop()
+                return
+            if verdict is addressing.Verdict.FOR_ME:
+                task = addressing.strip_name(task)
+            elif self.busy():
+                # chatter while working must not cancel the task: decide about it afterwards
+                self.pending = (self.pending + [task])[-MAX_PENDING:]
+                return
+        if self.busy():
+            self.stop()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self.running
+        if spec is not None and not self.busy():
+            self.bus.emit("speculation_used", text=task, head_start_ms=round((time.monotonic() - spec.started) * 1000))
+        elif spec is not None:
+            spec.cancel()
+            spec = None
+        self.running = asyncio.create_task(self._run_then_pending(task, source, spec))
+
+    async def _run_then_pending(self, task: str, source: str, spec: Speculation | None = None) -> None:
+        await self.run(task, source, spec)
+        while self.pending and not self.stop_requested:
+            await self.run(self.pending.pop(0), "voice")
+
+    # -- one task
+
+    async def run(self, task: str, source: str = "typed", spec: Speculation | None = None) -> str:
+        metrics = Metrics()
+        self.stop_requested = False
+        self.executor.focus = None
+        self.bus.emit("task", text=task, source=source)
+        self.bus.emit("state", state="thinking", detail=task)
+        record = TaskRecord(task, [], "")
+        state, summary = "done", ""
+        try:
+            summary = await self._run(task, source, metrics, record, spec)
+            if summary.startswith("ignored:"):
+                state = "ignored"
+        except asyncio.CancelledError:
+            state, summary = "stopped", "Stopped"
+        except PlannerError as error:
+            state, summary = "error", " ".join(str(error).split())[:280]
+        except Exception as error:
+            log.exception("the task failed")
+            state, summary = "error", f"{type(error).__name__}: {error}"
+        finally:
+            if state != "ignored":
+                record.outcome = record.outcome or summary
+                self.memory.add(record)
+            self.bus.emit("state", state=state, detail=summary)
+            self.bus.emit(
+                "metrics",
+                ttft_ms=metrics.ms(metrics.first_token),
+                first_action_ms=metrics.ms(metrics.first_action),
+                total_ms=metrics.ms(time.monotonic()),
+                actions=metrics.actions,
+                failures=metrics.failures,
+                rounds=metrics.rounds,
+                context_ms=metrics.context_ms,
+                planner=self.planner.name if metrics.via == "planner" else "reflex (no model call)",
+                model_speed=self.settings.model_speed.value,
+                action_speed=self.settings.action_speed.value,
+                ignored=state == "ignored",
+            )
+        return summary
+
+    async def _run(self, task: str, source: str, metrics: Metrics, record: TaskRecord,
+                   spec: Speculation | None = None) -> str:  # fmt: skip
+        reflex = reflexes.match(task) if self.settings.reflexes and spec is None else None
+        if reflex is not None:
+            self.executor.reset([])
+            self.bus.emit("title", text=reflex.title)
+            metrics.first_action = time.monotonic()
+            self.bus.emit("state", state="acting")
+            result = await self.executor.run(reflex.action, None)
+            metrics.actions += 1
+            if result.ok:
+                metrics.via = "reflex"
+                record.turns = [Turn("user", f"## User request\n{task}"),
+                                Turn("assistant", f'{{"title":{json.dumps(reflex.title)}}}\n{{"done":"ok"}}')]  # fmt: skip
+                record.outcome = reflex.title
+                return reflex.title
+            if result.declined or result.stopped or self.stop_requested:
+                return "Stopped"
+            log.info("reflex %r failed (%s); asking the planner", reflex.title, result.detail)
+            self.bus.emit("state", state="thinking", detail=task)
+
+        if spec is not None:
+            ctx, turns, first = spec.ctx, list(spec.turns), spec.turns[-1]
+            metrics.context_ms.append(0)
+        else:
+            ctx = await self._context(metrics)
+            since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
+            first = Turn("user", task_message(task, ctx.text, source=source, since_reply_s=since,
+                                              memory=self.long_term.block()), ctx.image)  # fmt: skip
+            turns = [*self.memory.history(), first]
+        record.turns = [first]
+        record.apps = [ctx.app_name] if ctx.app_name else []
+        frontmost = ctx.app_name
+        for round_index in range(self.settings.max_rounds):
+            metrics.rounds = round_index + 1
+            self.executor.reset(ctx.elements)
+            self.executor.points_per_pixel = ctx.points_per_pixel
+            replay = spec if round_index == 0 else None
+            outcome = await self._round(turns, frontmost, metrics, replay)
+            assistant = Turn("assistant", outcome.text or '{"done":""}')
+            turns.append(assistant)
+            record.turns.append(assistant)
+            if outcome.said:
+                self.last_reply_at = time.monotonic()
+            if outcome.ignored is not None:
+                return f"ignored: {outcome.ignored}"
+            if outcome.stopped or self.stop_requested:
+                return "Stopped"
+            if outcome.declined:
+                return "Stopped: you declined a step"
+            if outcome.done is not None and not outcome.failed:
+                self.last_reply_at = time.monotonic()
+                summary = outcome.done or "Done"
+                record.outcome = " / ".join([*outcome.said, summary])[:400]
+                return summary
+            if outcome.check is None and not outcome.failed:
+                if outcome.actions == 0 and not outcome.said:
+                    raise PlannerError("the planner returned no usable plan")
+                return "Done"
+            self.bus.emit("state", state="thinking", detail=outcome.check or "Re-checking")
+            ctx = await self._context(metrics, fresh=True)
+            frontmost = ctx.app_name
+            if ctx.app_name and ctx.app_name not in record.apps:
+                record.apps.append(ctx.app_name)
+            follow = Turn("user", results_message(outcome.results, ctx.text), ctx.image)
+            turns.append(follow)
+            record.turns.append(follow)
+        return "Stopped after too many rounds"
+
+    def _caption_anchor(self) -> dict[str, float]:
+        point = self.executor.focus
+        if point is None:
+            try:
+                point = self.desktop.mouse_position()
+            except Exception:  # noqa: BLE001
+                return {}
+        return {"x": round(point[0], 1), "y": round(point[1], 1)}
+
+    async def _round(self, turns: list[Turn], frontmost: str | None, metrics: Metrics,
+                     spec: Speculation | None = None) -> RoundOutcome:  # fmt: skip
+        outcome = RoundOutcome()
+        stream_result = StreamResult()
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        consumed_lines: list[str] = []
+        idle = asyncio.Event()  # the consumer has caught up: live captions may show
+        live = {"id": None, "text": ""}
+
+        def stream_caption(buffer: str) -> None:
+            if not idle.is_set() or not queue.empty():
+                return
+            text = partial_say(buffer)
+            if not text or text == live["text"]:
+                return
+            if live["id"] is None:
+                self.say_ids += 1
+                live["id"] = f"c{self.say_ids}"
+            live["text"] = text
+            self.bus.emit("say_partial", id=live["id"], text=text, **self._caption_anchor())
+
+        async def produce() -> None:
+            splitter = LineSplitter()
+            try:
+                source = spec.replay(stream_result) if spec is not None else self.planner.stream(
+                    turns, self.settings.model_speed, stream_result)
+                async for chunk in source:
+                    if metrics.first_token is None:
+                        metrics.first_token = time.monotonic()
+                    for line in splitter.feed(chunk):
+                        await queue.put(line)
+                    stream_caption(splitter.buffer)
+                for line in splitter.flush():
+                    await queue.put(line)
+            except PlannerError as error:
+                await queue.put(error)
+            finally:
+                await queue.put(None)
+                if spec is not None:
+                    spec.cancel()
+
+        producer = asyncio.create_task(produce())
+        try:
+            while True:
+                idle.set()
+                line = await queue.get()
+                idle.clear()
+                if line is None:
+                    break
+                if isinstance(line, PlannerError):
+                    if outcome.actions == 0 and outcome.done is None:
+                        raise line
+                    outcome.results.append(f"planner stream broke: {line}")
+                    outcome.failed = True
+                    break
+                try:
+                    item = parse_line(line)
+                except PlanError as error:
+                    outcome.results.append(f"ignored a bad line ({error}): {line[:120]}")
+                    consumed_lines.append(line)
+                    continue
+                if item is None:
+                    continue
+                consumed_lines.append(line)
+                if isinstance(item, Ignore):
+                    if not consumed_lines[:-1]:
+                        outcome.ignored = item.reason
+                        break
+                elif isinstance(item, Title):
+                    self.bus.emit("title", text=item.text)
+                elif isinstance(item, Say):
+                    caption_id = live["id"]
+                    if caption_id is None:
+                        self.say_ids += 1
+                        caption_id = f"c{self.say_ids}"
+                    live["id"], live["text"] = None, ""
+                    outcome.said.append(item.text)
+                    self.bus.emit("say", id=caption_id, text=item.text, **self._caption_anchor())
+                elif isinstance(item, Remember):
+                    if self.long_term.remember(item.fact):
+                        self.bus.emit("remembered", text=item.fact)
+                elif isinstance(item, Check):
+                    outcome.check = item.reason
+                    break
+                elif isinstance(item, Done):
+                    outcome.done = item.summary
+                    break
+                elif isinstance(item, Action):
+                    if metrics.first_action is None:
+                        metrics.first_action = time.monotonic()
+                        self.bus.emit("state", state="acting")
+                    result = await self.executor.run(item, frontmost)
+                    outcome.actions += 1
+                    metrics.actions += 1
+                    outcome.results.append(f"{item.label}: {'ok' if result.ok else 'FAILED'} - {result.detail}")
+                    if item.kind in ("open_app", "open_url", "spotlight", "focus_window"):
+                        front = await asyncio.to_thread(self.desktop.frontmost_app)
+                        frontmost = front.name if front is not None else frontmost
+                    if not result.ok:
+                        metrics.failures += 1
+                        outcome.failed = True
+                        outcome.declined = result.declined
+                        outcome.stopped = result.stopped
+                        break
+        finally:
+            if not producer.done():
+                producer.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await producer
+        outcome.text = "\n".join(consumed_lines)
+        return outcome

@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opendive"
+version = "0.1.0"
+description = "OPENDIVE harness: a fast, open computer-use loop that pairs a streaming LLM planner with the Dexter-1 VLA and macOS fast paths"
+requires-python = ">=3.11,<3.14"
+license = "Apache-2.0"
+dependencies = [
+    # Dexter-1 client: hot VLA session, live screen stream, mouse playback (Apache-2.0, Steelman Labs)
+    "dexter-client",
+    "dexter-interfaces[mac]",
+    "anthropic>=0.75",
+    "openai>=1.60",
+    "websockets>=16.0,<17",
+    "pillow>=10",
+    "pyobjc-framework-Cocoa>=12.0,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=12.0,<13; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=12.0,<13; sys_platform == 'darwin'",
+]
+
+[project.scripts]
+opendive = "opendive.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[tool.uv]
+# A uv-managed CPython is a plain executable. Homebrew's framework Python re-execs into Python.app, which registers
+# as its own GUI app: it bounces in the Dock and macOS attributes Screen Recording / Accessibility to "Python"
+# instead of OPENDIVE.
+python-preference = "only-managed"
+
+[tool.uv.sources]
+dexter-client = { git = "https://github.com/Steelman-Labs/dexter", rev = "959f53a545d23359ad28ee374ba9b7fcd1718692", subdirectory = "client_mac" }
+dexter-interfaces = { git = "https://github.com/Steelman-Labs/dexter", rev = "959f53a545d23359ad28ee374ba9b7fcd1718692", subdirectory = "interfaces" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opendive"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

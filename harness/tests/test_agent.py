@@ -1,0 +1,337 @@
+import asyncio
+import time
+from dataclasses import dataclass, replace
+
+from opendive.agent import Agent
+from opendive.config import ActionSpeed, Settings
+from opendive.events import EventBus
+from opendive.executor import Executor
+from opendive.memory import LongTermMemory
+from opendive.planner import StreamResult
+
+
+@dataclass
+class FakeApp:
+    name: str
+    pid: int = 1
+    bundle_id: str | None = None
+
+
+@dataclass
+class FakeElement:
+    ref: object
+    role: str
+    label: str
+    value: str | None
+    frame: tuple
+    enabled: bool = True
+
+    @property
+    def short_role(self):
+        return self.role.removeprefix("AX").lower()
+
+    @property
+    def center(self):
+        x, y, w, h = self.frame
+        return x + w / 2, y + h / 2
+
+
+class FakeDesktop:
+    def __init__(self):
+        self.log: list[tuple[float, str]] = []
+        self.front = FakeApp("Finder")
+        self.send = FakeElement(object(), "AXButton", "Send", None, (100, 100, 60, 24))
+
+    def _record(self, what):
+        self.log.append((time.monotonic(), what))
+
+    def frontmost_app(self):
+        return self.front
+
+    def snapshot(self, pid):
+        return [self.send]
+
+    def main_display_size(self):
+        return 1512.0, 982.0
+
+    def mouse_position(self):
+        return 0.0, 0.0
+
+    def window_title(self, pid):
+        return "Window"
+
+    def menu_titles(self, pid):
+        return ["File"]
+
+    def running_apps(self):
+        return ["Finder", "Mail"]
+
+    def screenshot_jpeg(self):
+        return None
+
+    def find(self, target, role=None, elements=None):
+        return self.send if target.lower() == "send" else None
+
+    def press(self, element):
+        self._record(f"press {element.label}")
+        return True
+
+    def click(self, x, y, button="left", count=1):
+        self._record(f"click {x},{y}")
+
+    def open_app(self, name, timeout_s=3.0, via_spotlight=False):
+        self._record(f"open {name}")
+        self.front = FakeApp(name)
+        return self.front
+
+    def type_text(self, text, chunk=20, gap_s=0.0):
+        self._record(f"type {text}")
+
+    def press_keys(self, keys):
+        self._record("key " + "+".join(keys))
+
+
+class ScriptedPlanner:
+    """Streams prepared JSONL replies slowly, one per round, to prove actions start before the stream ends."""
+
+    name = "scripted"
+
+    def __init__(self, rounds: list[list[str]], delay_s: float = 0.05):
+        self.rounds = rounds
+        self.delay_s = delay_s
+        self.calls = 0
+        self.stream_ended: list[float] = []
+        self.seen_turns: list[list] = []
+
+    async def prewarm(self, speed):
+        pass
+
+    async def stream(self, turns, speed, result: StreamResult):
+        self.seen_turns.append(list(turns))
+        lines = self.rounds[self.calls]
+        self.calls += 1
+        for line in lines:
+            await asyncio.sleep(self.delay_s)
+            text = line + "\n"
+            result.text += text
+            yield text
+        result.raw = result.text
+        self.stream_ended.append(time.monotonic())
+
+
+def make(rounds, confirm_answer=True):
+    settings = replace(Settings(), dexter_url=None, vision=False, action_speed=ActionSpeed.FAST)
+    bus = EventBus()
+    events = []
+    bus.tap(events.append)
+    desktop = FakeDesktop()
+    planner = ScriptedPlanner(rounds)
+    asked = []
+
+    async def confirm(step_id, label, reason):
+        asked.append(label)
+        return confirm_answer
+
+    executor = Executor(settings, desktop, None, bus, confirm)
+    agent = Agent(settings, planner, executor, desktop, None, bus, long_term=LongTermMemory(tmp_memory_path()))
+    return agent, desktop, planner, events, asked
+
+
+def tmp_memory_path():
+    import tempfile
+    from pathlib import Path
+
+    return Path(tempfile.mkdtemp()) / "memory.md"
+
+
+async def test_first_action_runs_before_the_plan_is_finished():
+    agent, desktop, planner, events, _ = make(
+        [[
+            '{"title":"Write a note"}',
+            '{"do":"open_app","app":"Notes"}',
+            '{"do":"key","keys":["cmd","n"]}',
+            '{"do":"type","text":"hello"}',
+            '{"say":"Done writing"}',
+            '{"done":"Wrote the note"}',
+        ]]
+    )
+    summary = await agent.run("write hello in a new note")
+    assert summary == "Wrote the note"
+    assert [what for _, what in desktop.log] == ["open Notes", "key cmd+n", "type hello"]
+    first_action_at = desktop.log[0][0]
+    assert first_action_at < planner.stream_ended[0] - 0.1  # pipelined: acted while the model was still writing
+    kinds = [e["type"] for e in events]
+    assert "title" in kinds and "say" in kinds and "metrics" in kinds
+    metrics = next(e for e in events if e["type"] == "metrics")
+    assert metrics["actions"] == 3 and metrics["rounds"] == 1
+
+
+async def test_check_starts_a_second_round_with_results():
+    agent, desktop, planner, events, _ = make(
+        [
+            ['{"title":"Search"}', '{"do":"open_app","app":"Mail"}', '{"check":"see the inbox"}'],
+            ['{"do":"press","target":"Send","role":"button"}', '{"done":"ok"}'],
+        ]
+    )
+    summary = await agent.run("send it")
+    assert summary == "ok"
+    assert planner.calls == 2
+    second_round_user_turn = planner.seen_turns[1][-1].text
+    assert "Open Mail: ok" in second_round_user_turn
+
+
+async def test_sensitive_step_waits_for_the_user_and_stops_when_declined():
+    agent, desktop, planner, events, asked = make(
+        [['{"title":"Reply"}', '{"do":"open_app","app":"Mail"}', '{"do":"press","target":"Send"}', '{"done":"sent"}']],
+        confirm_answer=False,
+    )
+    summary = await agent.run("reply")
+    assert asked == ["Click “Send”"]
+    assert "declined" in summary
+    assert [what for _, what in desktop.log] == ["open Mail"]
+
+
+async def test_failed_step_is_replanned():
+    agent, desktop, planner, events, _ = make(
+        [
+            ['{"do":"press","target":"Nope"}', '{"do":"type","text":"never"}', '{"done":"x"}'],
+            ['{"do":"press","target":"Send"}', '{"done":"recovered"}'],
+        ]
+    )
+    summary = await agent.run("try")
+    assert summary == "recovered"
+    assert [what for _, what in desktop.log] == ["press Send"]
+    assert "FAILED" in planner.seen_turns[1][-1].text
+
+
+async def test_reflex_skips_the_model_entirely():
+    agent, desktop, planner, events, _ = make([])
+    summary = await agent.run("открой заметки")
+    assert summary == "Open Notes"
+    assert planner.calls == 0
+    assert [what for _, what in desktop.log] == ["open Notes"]
+    metrics = next(e for e in events if e["type"] == "metrics")
+    assert metrics["planner"] == "reflex (no model call)"
+
+
+async def test_session_memory_carries_earlier_tasks_into_the_next_request():
+    agent, desktop, planner, events, _ = make(
+        [
+            ['{"title":"Look"}', '{"say":"Only Up is open in Chrome"}', '{"done":"Only Up is open"}'],
+            ['{"title":"Answer"}', '{"say":"It was open earlier"}', '{"done":"answered"}'],
+        ]
+    )
+    await agent.run("what games are open?")
+    await agent.run("is the game still open?")
+    second_request = planner.seen_turns[1]
+    assert len(second_request) == 3  # earlier user turn, earlier plan, new request
+    assert "what games are open?" in second_request[0].text
+    assert "Only Up is open in Chrome" in second_request[1].text
+
+
+async def test_voice_not_for_me_is_dropped_without_a_model_call():
+    agent, desktop, planner, events, _ = make([])
+    await agent.submit("Yeah chat, do you guys want me to keep going?", "voice")
+    assert agent.running is None and planner.calls == 0
+    assert any(e["type"] == "heard" and e["verdict"] == "not_for_me" for e in events)
+
+
+async def test_planner_can_ignore_voice_and_nothing_is_remembered():
+    agent, desktop, planner, events, _ = make([['{"ignore":"talking to the stream chat"}']])
+    await agent.submit("Am I the only one that's not getting this?", "voice")
+    await agent.running
+    states = [e["state"] for e in events if e["type"] == "state"]
+    assert states[-1] == "ignored"
+    assert agent.memory.tasks == [] and desktop.log == []
+
+
+async def test_chatter_during_a_task_does_not_cancel_it():
+    agent, desktop, planner, events, _ = make(
+        [
+            ['{"title":"Note"}', '{"do":"open_app","app":"Notes"}', '{"do":"type","text":"hello"}', '{"done":"ok"}'],
+            ['{"ignore":"not for me"}'],
+        ]
+    )
+    await agent.submit("write hello in notes", "typed")
+    await asyncio.sleep(0.07)
+    await agent.submit("that looks great, right?", "voice")  # ask-planner verdict while busy -> queued
+    await agent.running
+    assert [what for _, what in desktop.log] == ["open Notes", "type hello"]
+    assert planner.calls == 2  # the queued utterance was judged after the task
+
+
+async def test_remember_lines_persist_facts():
+    agent, desktop, planner, events, _ = make([['{"remember":"The user plays Only Up in Chrome"}', '{"done":"ok"}']])
+    await agent.run("remember that I play Only Up in Chrome")
+    assert agent.long_term.facts() == ["The user plays Only Up in Chrome"]
+    assert any(e["type"] == "remembered" for e in events)
+
+
+def test_partial_say_extracts_streaming_caption_text():
+    from opendive.agent import partial_say
+
+    assert partial_say('{"say":"I can\'t hear the mu') == "I can't hear the mu"
+    assert partial_say('{"say":"line\\') == "line"
+    assert partial_say('{"do":"key"') is None
+
+
+async def test_play_loop_steers_with_key_holds_and_thinks_ahead():
+    import threading
+
+    from opendive import game
+
+    calls = []
+
+    async def decide(system, text, image):
+        calls.append(time.monotonic())
+        await asyncio.sleep(0.05)
+        return '{"hold":["left"],"ms":100}' if len(calls) < 4 else '{"stop":"passed the gate"}'
+
+    class Keys:
+        held = []
+
+        def hold_keys(self, keys, seconds, stop=None):
+            Keys.held.append((tuple(keys), seconds))
+            time.sleep(seconds)
+
+    started = time.monotonic()
+    summary = await game.play(decide, lambda: None, Keys(), "pass the gate", 10, ["left", "right"], threading.Event())
+    assert "passed the gate" in summary
+    assert Keys.held == [(("left",), 0.1)] * 3
+    assert time.monotonic() - started < 0.6  # decisions overlap with the holds
+
+
+def test_game_decisions_are_sanitised():
+    from opendive.game import parse_decision
+
+    assert parse_decision('{"hold":["LEFT","f"],"ms":9999}', ["left"]) == {"hold": ["left"], "ms": 1500.0}
+    assert parse_decision("```\n{\"tap\":\"space\"}\n```", ["space"]) == {"tap": ["space"], "ms": 250.0}
+    assert parse_decision("I think we should go left", ["left"]) == {"wait": True}
+
+
+async def test_speculation_from_a_partial_transcript_is_adopted_on_the_matching_final():
+    agent, desktop, planner, events, _ = make(
+        [['{"title":"Note"}', '{"do":"open_app","app":"Notes"}', '{"done":"ok"}']]
+    )
+    await agent.speculate("write a note about pizza")
+    await asyncio.sleep(0.12)  # the model has started writing while the user finishes the sentence
+    assert desktop.log == []  # nothing runs before the final transcript
+    await agent.submit("Write a note about pizza.", "voice")
+    await agent.running
+    assert planner.calls == 1
+    assert [what for _, what in desktop.log] == ["open Notes"]
+    assert any(e["type"] == "speculation_used" for e in events)
+
+
+async def test_speculation_is_dropped_when_the_final_differs():
+    agent, desktop, planner, events, _ = make(
+        [
+            ['{"title":"Wrong"}', '{"do":"open_app","app":"Mail"}', '{"done":"x"}'],
+            ['{"title":"Right"}', '{"do":"open_app","app":"Notes"}', '{"done":"ok"}'],
+        ]
+    )
+    await agent.speculate("write a note about")
+    await asyncio.sleep(0.05)
+    await agent.submit("write a note about pizza", "voice")
+    await agent.running
+    assert [what for _, what in desktop.log] == ["open Notes"]

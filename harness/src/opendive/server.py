@@ -1,0 +1,282 @@
+"""Local WebSocket link between the OPENDIVE app (UI, voice, overlays) and the harness.
+
+UI -> harness:  {"type":"task","text":...} {"type":"stop"} {"type":"prewarm"} {"type":"confirm","id":...,"approve":bool}
+                {"type":"settings","model_speed":"default|fastest","action_speed":"deliberate|balanced|fast"}
+                {"type":"clear_annotations"}
+harness -> UI:  hello, state, task, title, say, step, cursor, annotate, clear_annotations, confirm_request,
+                confirm_closed, metrics, status (see events emitted in agent.py / executor.py)
+All coordinates are global screen points, origin top-left of the main display.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+from typing import Any
+
+import websockets
+from websockets.asyncio.server import ServerConnection, serve
+
+from opendive import __version__
+from opendive.agent import Agent
+from opendive.config import Settings
+from opendive import brains
+from opendive.events import EventBus, encode
+from opendive.planner import make_planner
+
+log = logging.getLogger(__name__)
+
+CONFIRM_TIMEOUT_S = 120.0
+STATUS_EVERY_S = 1.0
+
+
+class LinkServer:
+    def __init__(self, settings: Settings, agent: Agent, bus: EventBus, store: brains.Store | None = None,
+                 demo: bool = False) -> None:  # fmt: skip
+        self.settings = settings
+        self.agent = agent
+        self.bus = bus
+        self.store = store or brains.Store()
+        self.demo = demo
+        self.prewarm_on_configure = True
+        self.clients: set[ServerConnection] = set()
+        self.pending: dict[str, asyncio.Future[bool]] = {}
+        self.last_status: dict[str, Any] | None = None
+
+    # -- confirmation round-trip (the executor awaits this)
+
+    async def confirm(self, step_id: str, label: str, reason: str) -> bool:
+        if not self.clients:
+            log.warning("no UI connected to confirm %r; declining", label)
+            return False
+        future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        self.pending[step_id] = future
+        self.bus.emit("confirm_request", id=step_id, label=label, reason=reason)
+        try:
+            return await asyncio.wait_for(future, CONFIRM_TIMEOUT_S)
+        except TimeoutError:
+            return False
+        finally:
+            self.pending.pop(step_id, None)
+            self.bus.emit("confirm_closed", id=step_id)
+
+    # -- status
+
+    def status(self) -> dict[str, Any]:
+        hand = self.agent.hand
+        return {
+            "planner": self.agent.planner.name,
+            "vla": "off" if hand is None else hand.phase(),
+            "vla_model": None if hand is None else hand.model_name(),
+            "model_speed": self.settings.model_speed.value,
+            "action_speed": self.settings.action_speed.value,
+            "dexter_url": self.settings.dexter_url or "",
+            "busy": self.agent.busy(),
+            "brain": brains.current_id(self.settings),
+            "permissions": self.permissions(),
+        }
+
+    def permissions(self) -> dict[str, bool | None]:
+        if self.demo:
+            return {"accessibility": None, "screen_recording": None}
+        try:
+            from opendive import desktop
+
+            return {"accessibility": desktop.is_trusted(), "screen_recording": desktop.screen_capture_allowed()}
+        except Exception:  # noqa: BLE001
+            return {"accessibility": None, "screen_recording": None}
+
+    async def debug_context(self) -> None:
+        """What the planner would see right now: the digest text and the frame (saved next to the logs)."""
+        from pathlib import Path
+
+        from opendive import context as screen
+
+        ctx = await screen.build_async(self.agent.desktop, self.agent.hand, with_image=True)
+        path = Path.home() / "Library" / "Logs" / "OPENDIVE" / "last_context.jpg"
+        if ctx.image:
+            path.write_bytes(ctx.image)
+        self.bus.emit("debug_context", text=ctx.text, image=str(path) if ctx.image else None)
+
+    async def test_hand(self, message: dict) -> None:
+        """Play one pointer instruction through the VLA and report how long it took (Settings → Hands → Test)."""
+        from opendive.plan import Action
+
+        instruction = str(message.get("instruction") or "Move the cursor to the center of the screen")
+        if self.agent.busy():
+            self.bus.emit("hand_test", ok=False, detail="busy with a task")
+            return
+        hand = self.agent.hand
+        if hand is None:
+            self.bus.emit("hand_test", ok=False, detail="Dexter-1 is off")
+            return
+        started = asyncio.get_running_loop().time()
+        await asyncio.to_thread(hand.ensure_open)
+        ready = await asyncio.to_thread(hand.wait_ready, 30.0)
+        opened_ms = round((asyncio.get_running_loop().time() - started) * 1000)
+        if not ready:
+            self.bus.emit("hand_test", ok=False, detail=f"session not ready: {hand.phase()}", open_ms=opened_ms)
+            return
+        self.agent.executor.reset([])
+        action = Action("pointer", {"instruction": instruction, "end": "status", "timeout_s": float(message.get("timeout_s", 8))})
+        result = await self.agent.executor.run(action, None)
+        self.bus.emit("hand_test", ok=result.ok, detail=result.detail, open_ms=opened_ms, model=hand.model_name())
+
+    async def status_loop(self) -> None:
+        while True:
+            await asyncio.sleep(STATUS_EVERY_S)
+            status = self.status()
+            if status != self.last_status:
+                self.last_status = status
+                self.bus.emit("status", **status)
+
+    # -- messages from the UI
+
+    def apply_settings(self, message: dict) -> None:
+        settings = self.settings.with_speeds(message.get("model_speed"), message.get("action_speed"))
+        brains.remember_settings(self.store, model_speed=message.get("model_speed"),
+                                 action_speed=message.get("action_speed"))  # fmt: skip
+        self._use(settings)
+        self.bus.emit("status", **self.status())
+
+    def _use(self, settings: Settings) -> None:
+        """Swap in new settings; rebuild the planner and the VLA hand only when they actually changed."""
+        old = self.settings
+        self.settings = settings
+        self.agent.settings = settings
+        self.agent.executor.settings = settings
+        planner_keys = ("provider", "model", "model_fastest", "base_url", "api_key", "reasoning_effort", "vision", "effort")
+        if not self.demo and any(getattr(old, k) != getattr(settings, k) for k in planner_keys):
+            self.agent.planner = make_planner(settings)
+            self.agent.prefetched = None
+        if not self.demo and old.dexter_url != settings.dexter_url:
+            if self.agent.hand is not None:
+                self.agent.hand.close()
+            hand = None
+            if settings.dexter_url:
+                from opendive.vla import VlaHand
+
+                hand = VlaHand(settings.dexter_url, settings.dexter_key)
+            self.agent.hand = hand
+            self.agent.executor.hand = hand
+
+    def emit_brains(self) -> None:
+        self.bus.emit("brains", **brains.describe(self.settings, self.store))
+
+    async def configure(self, message: dict) -> None:
+        brain_id = str(message.get("brain") or brains.current_id(self.settings))
+        if message.get("brain"):
+            if brain_id not in brains.BRAINS:
+                raise ValueError(f"unknown brain {brain_id!r}")
+            brains.choose(self.store, brain_id, message.get("model"), message.get("api_key"))
+        if "dexter_url" in message:
+            brains.remember_settings(self.store, dexter_url=str(message.get("dexter_url") or "").strip())
+        self._use(brains.apply(self.settings, self.store))
+        self.emit_brains()
+        self.bus.emit("status", **self.status())
+        if not message.get("brain"):
+            return
+        if self.demo:
+            self.bus.emit("brain_check", brain=brain_id, ok=True, detail="saved (demo mode keeps the demo planner)")
+        elif self.prewarm_on_configure:
+            asyncio.create_task(self.agent.prewarm())
+
+    async def check_brain(self, message: dict) -> None:
+        brain_id = str(message.get("brain") or brains.current_id(self.settings))
+        if brain_id not in brains.BRAINS:
+            self.bus.emit("brain_check", brain=brain_id, ok=False, detail="unknown brain")
+            return
+        if message.get("api_key"):
+            self.store.keys.set(brain_id, str(message["api_key"]).strip())
+            self.emit_brains()
+        settings = brains.settings_for(self.settings, self.store, brain_id, message.get("model"))
+        self.bus.emit("brain_check", brain=brain_id, ok=None, detail="checking…")
+        ok, detail = await brains.check(settings)
+        self.bus.emit("brain_check", brain=brain_id, ok=ok, detail=detail)
+
+    async def dispatch(self, message: dict) -> None:
+        match message.get("type"):
+            case "task":
+                text = str(message.get("text", "")).strip()
+                if text:
+                    source = "voice" if message.get("source") == "voice" else "typed"
+                    await self.agent.submit(text, source)
+            case "stop":
+                self.agent.stop()
+                for future in self.pending.values():
+                    if not future.done():
+                        future.set_result(False)
+            case "speculate":
+                text = str(message.get("text", "")).strip()
+                if text:
+                    asyncio.create_task(self.agent.speculate(text))
+            case "prewarm":
+                asyncio.create_task(self.agent.prewarm())
+            case "confirm":
+                future = self.pending.get(str(message.get("id")))
+                if future is not None and not future.done():
+                    future.set_result(bool(message.get("approve")))
+            case "settings":
+                try:
+                    self.apply_settings(message)
+                except ValueError as error:
+                    self.bus.emit("state", state="error", detail=f"bad settings: {error}")
+            case "configure":
+                try:
+                    await self.configure(message)
+                except ValueError as error:
+                    self.bus.emit("brain_check", brain=message.get("brain"), ok=False, detail=str(error))
+            case "check_brain":
+                asyncio.create_task(self.check_brain(message))
+            case "test_hand":
+                asyncio.create_task(self.test_hand(message))
+            case "client_log":
+                log.info("app: %s", str(message.get("text", ""))[:500])
+            case "debug_context":
+                asyncio.create_task(self.debug_context())
+            case "clear_annotations":
+                self.bus.emit("clear_annotations")
+            case "ping":
+                self.bus.emit("pong")
+            case other:
+                log.info("unknown message type %r", other)
+
+    async def handle(self, connection: ServerConnection) -> None:
+        self.clients.add(connection)
+        queue = self.bus.subscribe()
+        await connection.send(encode({"type": "hello", "version": __version__, **self.status()}))
+        await connection.send(encode({"type": "brains", **brains.describe(self.settings, self.store)}))
+
+        async def forward() -> None:
+            while True:
+                await connection.send(encode(await queue.get()))
+
+        sender = asyncio.create_task(forward())
+        try:
+            async for raw in connection:
+                try:
+                    message = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(message, dict):
+                    await self.dispatch(message)
+        except websockets.ConnectionClosed:
+            pass
+        finally:
+            sender.cancel()
+            self.bus.unsubscribe(queue)
+            self.clients.discard(connection)
+
+    async def serve_forever(self) -> None:
+        async with serve(self.handle, self.settings.host, self.settings.port, max_size=2**22) as server:
+            log.info("OPENDIVE harness listening on ws://%s:%d", self.settings.host, self.settings.port)
+            status = asyncio.create_task(self.status_loop())
+            try:
+                await server.serve_forever()
+            finally:
+                status.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await status
+

@@ -1,0 +1,14 @@
+build/
+app/.build/
+harness/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+*.log
+.env
+.env.*
+*.mov
+*.mp4
+.ruff_cache/
+.claude/settings.local.json

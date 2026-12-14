@@ -1,0 +1,829 @@
+"""macOS fast paths: the reflexes that need no model at all.
+
+Pressing a control through the Accessibility API takes ~5-30 ms, typing a whole sentence as unicode key events takes
+a few ms, and launching an app or URL is one LaunchServices call. The VLA hand is only used when none of these apply.
+
+Coordinates are global screen POINTS with the origin at the top-left of the main display (CoreGraphics / AX space).
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import plistlib
+import re
+import threading
+import subprocess
+import tempfile
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import Quartz
+from AppKit import NSRunningApplication, NSURL, NSWorkspace
+from ApplicationServices import (
+    AXIsProcessTrusted,
+    AXUIElementCopyAttributeValue,
+    AXUIElementCopyMultipleAttributeValues,
+    AXUIElementCreateApplication,
+    AXUIElementCreateSystemWide,
+    AXUIElementGetPid,
+    AXUIElementPerformAction,
+    AXUIElementSetAttributeValue,
+    AXUIElementSetMessagingTimeout,
+    AXValueCreate,
+    AXValueGetType,
+    AXValueGetValue,
+    kAXValueAXErrorType,
+    kAXValueCGPointType,
+    kAXValueCGSizeType,
+)
+
+log = logging.getLogger(__name__)
+
+AX_TIMEOUT_S = 0.3
+SNAPSHOT_BUDGET_S = 0.35
+SNAPSHOT_MAX_NODES = 2500
+SNAPSHOT_MAX_DEPTH = 40
+INTERACTIVE_ROLES = {
+    "AXButton",
+    "AXMenuButton",
+    "AXPopUpButton",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXTextField",
+    "AXSecureTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "AXLink",
+    "AXMenuItem",
+    "AXMenuBarItem",
+    "AXSlider",
+    "AXIncrementor",
+    "AXDisclosureTriangle",
+    "AXTab",
+    "AXCell",
+    "AXRow",
+    "AXDockItem",
+}
+TEXT_ROLES = {"AXStaticText", "AXHeading", "AXImage"}
+FOCUS_ROLES = {"AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"}
+ATTRS = ["AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp",
+         "AXIdentifier", "AXPosition", "AXSize", "AXEnabled", "AXChildren"]  # fmt: skip
+
+KEYCODES = {
+    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+    "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25,
+    "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38,
+    "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+    "enter": 36, "return": 36, "tab": 48, "space": 49, "backspace": 51, "delete": 51, "esc": 53, "escape": 53,
+    "forward_delete": 117, "del": 117, "home": 115, "end": 119, "pageup": 116, "page_up": 116, "pagedown": 121,
+    "page_down": 121, "left": 123, "right": 124, "down": 125, "up": 126, "f1": 122, "f2": 120, "f3": 99,
+    "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+}  # fmt: skip
+MODIFIERS = {
+    "cmd": Quartz.kCGEventFlagMaskCommand,
+    "command": Quartz.kCGEventFlagMaskCommand,
+    "meta": Quartz.kCGEventFlagMaskCommand,
+    "shift": Quartz.kCGEventFlagMaskShift,
+    "alt": Quartz.kCGEventFlagMaskAlternate,
+    "option": Quartz.kCGEventFlagMaskAlternate,
+    "opt": Quartz.kCGEventFlagMaskAlternate,
+    "ctrl": Quartz.kCGEventFlagMaskControl,
+    "control": Quartz.kCGEventFlagMaskControl,
+    "fn": Quartz.kCGEventFlagMaskSecondaryFn,
+}
+
+
+class DesktopError(RuntimeError):
+    pass
+
+
+@dataclass
+class Element:
+    ref: Any
+    role: str
+    label: str
+    value: str | None
+    frame: tuple[float, float, float, float] | None
+    enabled: bool
+
+    @property
+    def short_role(self) -> str:
+        return short_role(self.role)
+
+    @property
+    def center(self) -> tuple[float, float] | None:
+        if self.frame is None:
+            return None
+        x, y, w, h = self.frame
+        return x + w / 2, y + h / 2
+
+
+@dataclass
+class AppInfo:
+    name: str
+    pid: int
+    bundle_id: str | None
+
+
+@dataclass
+class WindowInfo:
+    app: str
+    title: str
+    pid: int
+    bounds: tuple[float, float, float, float]
+    on_screen: bool
+
+
+def short_role(role: str) -> str:
+    return {"AXStaticText": "text", "AXRadioButton": "radio", "AXPopUpButton": "popup"}.get(
+        role, role.removeprefix("AX").lower()
+    )
+
+
+def normalize(text: str) -> str:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = text.replace("…", "").replace("...", "")
+    text = re.sub(r"[\"'“”«»‘’`]", "", text)
+    return " ".join(text.split())
+
+
+# ---------------------------------------------------------------- AX plumbing
+
+
+def _attr(element: Any, name: str) -> Any:
+    error, value = AXUIElementCopyAttributeValue(element, name, None)
+    return value if error == 0 else None
+
+
+def _point(value: Any) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    ok, point = AXValueGetValue(value, kAXValueCGPointType, None)
+    return (point.x, point.y) if ok else None
+
+
+def _size(value: Any) -> tuple[float, float] | None:
+    if value is None:
+        return None
+    ok, size = AXValueGetValue(value, kAXValueCGSizeType, None)
+    return (size.width, size.height) if ok else None
+
+
+def _clean(value: Any) -> Any:
+    try:
+        if value is not None and AXValueGetType(value) == kAXValueAXErrorType:
+            return None
+    except Exception:  # noqa: BLE001 - not an AXValue at all
+        pass
+    return value
+
+
+def _string(value: Any, limit: int = 120) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return f"{value:g}"
+    try:
+        text = str(value)
+    except Exception:  # noqa: BLE001
+        return None
+    text = " ".join(text.split())
+    if not text or text.startswith("<AXUIElement"):
+        return None
+    return text[:limit]
+
+
+def is_trusted() -> bool:
+    return bool(AXIsProcessTrusted())
+
+
+def screen_capture_allowed() -> bool:
+    return bool(Quartz.CGPreflightScreenCaptureAccess())
+
+
+def main_display_size() -> tuple[float, float]:
+    bounds = Quartz.CGDisplayBounds(Quartz.CGMainDisplayID())
+    return bounds.size.width, bounds.size.height
+
+
+def frontmost_app() -> AppInfo | None:
+    system = AXUIElementCreateSystemWide()
+    app = _attr(system, "AXFocusedApplication")
+    pid = None
+    if app is not None:
+        error, pid = AXUIElementGetPid(app, None)
+        if error != 0:
+            pid = None
+    if pid is None:
+        front = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None:
+            return None
+        pid = front.processIdentifier()
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if running is None:
+        return None
+    return AppInfo(str(running.localizedName() or ""), int(pid), running.bundleIdentifier())
+
+
+def running_apps(limit: int = 20) -> list[str]:
+    apps = NSWorkspace.sharedWorkspace().runningApplications()
+    names = [str(a.localizedName()) for a in apps if a.activationPolicy() == 0 and a.localizedName()]
+    return names[:limit]
+
+
+def app_element(pid: int) -> Any:
+    element = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(element, AX_TIMEOUT_S)
+    return element
+
+
+def focused_window(pid: int) -> Any:
+    app = app_element(pid)
+    return _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
+
+
+def window_title(pid: int) -> str | None:
+    window = focused_window(pid)
+    return _string(_attr(window, "AXTitle")) if window is not None else None
+
+
+def menu_titles(pid: int) -> list[str]:
+    bar = _attr(app_element(pid), "AXMenuBar")
+    items = (_attr(bar, "AXChildren") or []) if bar is not None else []
+    titles = [_string(_attr(item, "AXTitle")) for item in items]
+    return [t for t in titles if t][1:]  # the first item is the Apple menu
+
+
+def collect(root: Any, *, budget_s: float = SNAPSHOT_BUDGET_S, max_nodes: int = SNAPSHOT_MAX_NODES) -> list[Element]:
+    """Breadth-first walk of an AX subtree with a time and node budget (web pages can be huge)."""
+    deadline = time.monotonic() + budget_s
+    found: list[Element] = []
+    queue: list[tuple[Any, int]] = [(root, 0)]
+    visited = 0
+    while queue and visited < max_nodes and time.monotonic() < deadline:
+        element, depth = queue.pop(0)
+        visited += 1
+        error, values = AXUIElementCopyMultipleAttributeValues(element, ATTRS, 0, None)
+        if error != 0 or values is None:
+            continue
+        role, subrole, title, desc, value, placeholder, help_, ident, pos, size, enabled, children = (
+            _clean(v) for v in values
+        )
+        role = str(role) if role else ""
+        if subrole == "AXTabButton":
+            role = "AXTab"
+        if children and depth < SNAPSHOT_MAX_DEPTH:
+            queue.extend((child, depth + 1) for child in children)
+        if role not in INTERACTIVE_ROLES and role not in TEXT_ROLES:
+            continue
+        point, extent = _point(pos), _size(size)
+        frame = (point[0], point[1], extent[0], extent[1]) if point and extent else None
+        if frame is not None and (frame[2] < 2 or frame[3] < 2):
+            continue
+        label = next(
+            (s for s in (_string(title), _string(desc), _string(placeholder), _string(help_)) if s),
+            None,
+        )
+        value_text = _string(value, 200)
+        if label is None and role in TEXT_ROLES:
+            label, value_text = value_text, None
+        if label is None:
+            label = _string(ident) or ""
+        if not label and role not in FOCUS_ROLES:
+            continue
+        found.append(Element(element, role, label, value_text, frame, enabled is not False))
+    return found
+
+
+def snapshot(pid: int) -> list[Element]:
+    window = focused_window(pid)
+    return collect(window) if window is not None else []
+
+
+def _score(element: Element, target: str, role: str | None) -> int:
+    label = normalize(element.label)
+    if not label:
+        return 0
+    if label == target:
+        score = 100
+    elif label.startswith(target) or (target.startswith(label) and len(label) > 3):
+        score = 70
+    elif target in label:
+        score = 55
+    elif all(word in label for word in target.split()):
+        score = 40
+    else:
+        return 0
+    if role and (role in element.short_role or element.short_role in role):
+        score += 15
+    if element.role in INTERACTIVE_ROLES:
+        score += 10
+    if not element.enabled:
+        score -= 30
+    if element.frame is None:
+        score -= 5
+    return score
+
+
+def find(target: str, role: str | None = None, elements: list[Element] | None = None) -> Element | None:
+    if elements is None:
+        app = frontmost_app()
+        if app is None:
+            return None
+        elements = snapshot(app.pid)
+    wanted, wanted_role = normalize(target), normalize(role) if role else None
+    best, best_score = None, 39
+    for element in elements:
+        score = _score(element, wanted, wanted_role)
+        if score > best_score:
+            best, best_score = element, score
+    return best
+
+
+def press(element: Element) -> bool:
+    """AX press (or focus, for text inputs). False when the element does not support it."""
+    if element.role in FOCUS_ROLES:
+        return AXUIElementSetAttributeValue(element.ref, "AXFocused", True) == 0
+    return AXUIElementPerformAction(element.ref, "AXPress") == 0
+
+
+def _match_child(children: list[Any], title: str) -> Any:
+    wanted = normalize(title)
+    best = None
+    for child in children or []:
+        text = normalize(_string(_attr(child, "AXTitle"), 200) or "")
+        if text == wanted:
+            return child
+        if best is None and text and (text.startswith(wanted) or wanted in text):
+            best = child
+    return best
+
+
+def choose_menu(path: list[str], pid: int | None = None) -> None:
+    if pid is None:
+        app = frontmost_app()
+        if app is None:
+            raise DesktopError("no frontmost app")
+        pid = app.pid
+    node = _attr(app_element(pid), "AXMenuBar")
+    if node is None:
+        raise DesktopError("the app has no menu bar")
+    for index, title in enumerate(path):
+        item = _match_child(_attr(node, "AXChildren"), title)
+        if item is None:
+            raise DesktopError(f"menu item {title!r} not found")
+        if index == len(path) - 1:
+            if AXUIElementPerformAction(item, "AXPress") != 0:
+                raise DesktopError(f"menu item {title!r} did not respond")
+            return
+        submenus = _attr(item, "AXChildren") or []
+        if not submenus:
+            raise DesktopError(f"{title!r} has no submenu")
+        node = submenus[0]
+
+
+# ---------------------------------------------------------------- synthetic input
+
+
+def _post(event: Any) -> None:
+    Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+
+
+def mouse_position() -> tuple[float, float]:
+    point = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+    return point.x, point.y
+
+
+def move(x: float, y: float) -> None:
+    _post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), Quartz.kCGMouseButtonLeft))
+
+
+def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
+    if button == "right":
+        down, up, which = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
+    else:
+        down, up, which = Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp, Quartz.kCGMouseButtonLeft
+    move(x, y)
+    for state in range(1, count + 1):
+        for kind in (down, up):
+            event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), which)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, state)
+            _post(event)
+
+
+def scroll(direction: str, amount: int) -> None:
+    dy = {"up": 3, "down": -3}.get(direction, 0)
+    dx = {"left": 3, "right": -3}.get(direction, 0)
+    for _ in range(amount):
+        _post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx))
+        time.sleep(0.004)
+
+
+def press_keys(keys: list[str]) -> None:
+    flags = 0
+    codes: list[int] = []
+    for key in keys:
+        name = key.strip().lower()
+        if name in MODIFIERS:
+            flags |= MODIFIERS[name]
+        elif name in KEYCODES:
+            codes.append(KEYCODES[name])
+        elif len(name) == 1:
+            raise DesktopError(f"no key code for {key!r}; type it instead")
+        else:
+            raise DesktopError(f"unknown key {key!r}")
+    if not codes:
+        raise DesktopError("a key line needs at least one non-modifier key")
+    for code in codes:
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+            Quartz.CGEventSetFlags(event, flags)
+            _post(event)
+
+
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _chunks(text: str, size: int) -> list[str]:
+    chunks, current = [], ""
+    for char in text:
+        if current and _utf16_len(current + char) > size:
+            chunks.append(current)
+            current = ""
+        current += char
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+SHIFTED = {
+    "!": "1", "@": "2", "#": "3", "$": "4", "%": "5", "^": "6", "&": "7", "*": "8", "(": "9", ")": "0",
+    "_": "-", "+": "=", "{": "[", "}": "]", "|": "\\", ":": ";", '"': "'", "<": ",", ">": ".", "?": "/", "~": "`",
+}  # fmt: skip
+
+
+def ascii_key(char: str) -> tuple[int, int] | None:
+    """(US key code, flags) for a printable ASCII character, so apps that read key codes (Calculator, games,
+    terminals) get real keys; the event also carries the character itself, so any keyboard layout types it right."""
+    if char == " ":
+        return KEYCODES["space"], 0
+    if char.isascii() and char.isalpha():
+        return KEYCODES[char.lower()], Quartz.kCGEventFlagMaskShift if char.isupper() else 0
+    if char in KEYCODES and len(char) == 1:
+        return KEYCODES[char], 0
+    if char in SHIFTED:
+        return KEYCODES[SHIFTED[char]], Quartz.kCGEventFlagMaskShift
+    return None
+
+
+def _post_unicode(piece: str, code: int = 0, flags: int = 0) -> None:
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+        Quartz.CGEventSetFlags(event, flags)
+        Quartz.CGEventKeyboardSetUnicodeString(event, _utf16_len(piece), piece)
+        _post(event)
+
+
+def type_text(text: str, chunk: int = 20, gap_s: float = 0.0) -> None:
+    """ASCII goes key by key with real key codes (plus the character); other scripts (Cyrillic, emoji...) go as
+    whole unicode strings in chunks. No clipboard is touched."""
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        pending = ""
+        for char in line:
+            key = ascii_key(char)
+            if key is None:
+                pending += char
+                continue
+            for piece in _chunks(pending, max(1, chunk)):
+                _post_unicode(piece)
+            pending = ""
+            _post_unicode(char, *key)
+            if gap_s:
+                time.sleep(gap_s / 4)
+        for piece in _chunks(pending, max(1, chunk)):
+            _post_unicode(piece)
+            if gap_s:
+                time.sleep(gap_s)
+        if index < len(lines) - 1:
+            press_keys(["enter"])
+
+
+def press_code(code: int, flags: int = 0) -> None:
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+        Quartz.CGEventSetFlags(event, flags)
+        _post(event)
+
+
+def hold_keys(keys: list[str], seconds: float, stop: threading.Event | None = None) -> None:
+    """Hold keys down for a while: walking in games (w, a, s, d, space, arrows)."""
+    flags, codes = 0, []
+    for key in keys:
+        name = key.strip().lower()
+        if name in MODIFIERS:
+            flags |= MODIFIERS[name]
+        elif name in KEYCODES:
+            codes.append(KEYCODES[name])
+        else:
+            raise DesktopError(f"unknown key {key!r}")
+    if not codes:
+        raise DesktopError("hold needs at least one non-modifier key")
+    for code in codes:
+        event = Quartz.CGEventCreateKeyboardEvent(None, code, True)
+        Quartz.CGEventSetFlags(event, flags)
+        _post(event)
+    try:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not (stop is not None and stop.is_set()):
+            time.sleep(0.01)
+    finally:
+        for code in reversed(codes):
+            event = Quartz.CGEventCreateKeyboardEvent(None, code, False)
+            Quartz.CGEventSetFlags(event, flags)
+            _post(event)
+
+
+# ---------------------------------------------------------------- windows (the instant version of the Window menu)
+
+
+def list_windows(limit: int = 30) -> list[WindowInfo]:
+    """Normal app windows, front to back, on every Space. Titles need Screen Recording access."""
+    options = Quartz.kCGWindowListOptionAll | Quartz.kCGWindowListExcludeDesktopElements
+    raw = Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []
+    windows: list[WindowInfo] = []
+    for info in raw:
+        if info.get("kCGWindowLayer", 1) != 0:
+            continue
+        title = str(info.get("kCGWindowName") or "").strip()
+        app = str(info.get("kCGWindowOwnerName") or "")
+        bounds = info.get("kCGWindowBounds") or {}
+        w, h = float(bounds.get("Width", 0)), float(bounds.get("Height", 0))
+        if not title or w < 120 or h < 80 or app in ("Window Server", "Dock", "OPENDIVE"):
+            continue
+        windows.append(
+            WindowInfo(app, title[:160], int(info.get("kCGWindowOwnerPID", 0)),
+                       (float(bounds.get("X", 0)), float(bounds.get("Y", 0)), w, h),
+                       bool(info.get("kCGWindowIsOnscreen", False)))  # fmt: skip
+        )
+        if len(windows) >= limit:
+            break
+    return windows
+
+
+def _find_window(title: str | None, app: str | None) -> tuple[int, str, Any, str]:
+    """(pid, app name, AX window, window title). No title: the focused window of the frontmost app."""
+    if not title:
+        front = frontmost_app()
+        if front is None or (app and normalize(app) not in normalize(front.name)):
+            raise DesktopError("no window to work with; name its title")
+        window = focused_window(front.pid)
+        if window is None:
+            raise DesktopError(f"{front.name} has no window")
+        return front.pid, front.name, window, _string(_attr(window, "AXTitle"), 300) or ""
+    wanted = normalize(title)
+    wanted_app = normalize(app) if app else None
+    candidates: list[tuple[int, str]] = []
+    seen: set[int] = set()
+    windows = [w for w in list_windows(60) if not wanted_app or wanted_app in normalize(w.app)]
+    # apps whose window titles already match go first: only they get the (slow) per-app AX walk in most cases
+    windows.sort(key=lambda w: wanted not in normalize(w.title))
+    for window in windows:
+        if window.pid in seen:
+            continue
+        seen.add(window.pid)
+        candidates.append((window.pid, window.app))
+    if not candidates:  # no Screen Recording access: fall back to every regular app
+        for running in NSWorkspace.sharedWorkspace().runningApplications():
+            if running.activationPolicy() == 0:
+                name = str(running.localizedName() or "")
+                if not wanted_app or wanted_app in normalize(name):
+                    candidates.append((int(running.processIdentifier()), name))
+    for pid, app_name in candidates:
+        for window in _attr(app_element(pid), "AXWindows") or []:
+            window_title = _string(_attr(window, "AXTitle"), 300) or ""
+            if wanted in normalize(window_title):
+                return pid, app_name, window, window_title
+    raise DesktopError(f'no window titled like "{title}"')
+
+
+def focus_window(title: str, app: str | None = None) -> str:
+    """Bring the window whose title contains `title` to the front (AX raise + activate)."""
+    pid, app_name, window, window_title = _find_window(title, app)
+    if _attr(window, "AXMinimized"):
+        AXUIElementSetAttributeValue(window, "AXMinimized", False)
+    AXUIElementPerformAction(window, "AXRaise")
+    AXUIElementSetAttributeValue(window, "AXMain", True)
+    _activate(pid)
+    _wait_front(lambda front: front.pid == pid, 1.5)
+    return f'{app_name} - "{window_title}"'
+
+
+def _activate(pid: int) -> None:
+    """Bring an app forward in a way macOS honours from a background process (open -a goes through LaunchServices)."""
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    if running is None:
+        return
+    bundle = running.bundleURL()
+    if bundle is not None:
+        subprocess.run(["open", "-a", str(bundle.path())], capture_output=True, timeout=10, check=False)
+    else:
+        running.activateWithOptions_(0)
+
+
+def displays() -> list[tuple[float, float, float, float]]:
+    """Display frames in points (main display first), top-left origin."""
+    error, ids, count = Quartz.CGGetActiveDisplayList(16, None, None)
+    if error != 0 or not ids:
+        ids = [Quartz.CGMainDisplayID()]
+    main = Quartz.CGMainDisplayID()
+    ordered = sorted(ids[: count or len(ids)], key=lambda d: d != main)
+    frames = []
+    for display in ordered:
+        b = Quartz.CGDisplayBounds(display)
+        frames.append((b.origin.x, b.origin.y, b.size.width, b.size.height))
+    return frames
+
+
+MENU_BAR_H = 38  # menu bar plus a little air
+
+
+def arrange_window(title: str | None, app: str | None, display: str | int = "current", position: str = "center") -> str:
+    """Move/resize a window: center, maximize, left, right, top, bottom - on the main, current or Nth display."""
+    pid, app_name, window, window_title = _find_window(title, app)
+    origin, size = _point(_attr(window, "AXPosition")), _size(_attr(window, "AXSize"))
+    if origin is None or size is None:
+        raise DesktopError("the window cannot be moved")
+    screens = displays()
+    if display == "main":
+        target = screens[0]
+    elif isinstance(display, int) or str(display).isdigit():
+        index = int(display)
+        if not 0 <= index < len(screens):
+            raise DesktopError(f"there are {len(screens)} displays")
+        target = screens[index]
+    else:  # the display the window is on now
+        cx, cy = origin[0] + size[0] / 2, origin[1] + size[1] / 2
+        target = next((d for d in screens if d[0] <= cx < d[0] + d[2] and d[1] <= cy < d[1] + d[3]), screens[0])
+    dx, dy, dw, dh = target
+    dy, dh = dy + MENU_BAR_H, dh - MENU_BAR_H
+    w, h = min(size[0], dw), min(size[1], dh)
+    frames = {
+        "center": (dx + (dw - w) / 2, dy + (dh - h) / 2, w, h),
+        "maximize": (dx, dy, dw, dh),
+        "left": (dx, dy, dw / 2, dh),
+        "right": (dx + dw / 2, dy, dw / 2, dh),
+        "top": (dx, dy, dw, dh / 2),
+        "bottom": (dx, dy + dh / 2, dw, dh / 2),
+    }
+    if position not in frames:
+        raise DesktopError(f"position must be one of {', '.join(frames)}")
+    x, y, w, h = frames[position]
+    AXUIElementSetAttributeValue(window, "AXPosition", AXValueCreate(kAXValueCGPointType, Quartz.CGPoint(x, y)))
+    AXUIElementSetAttributeValue(window, "AXSize", AXValueCreate(kAXValueCGSizeType, Quartz.CGSize(w, h)))
+    AXUIElementSetAttributeValue(window, "AXPosition", AXValueCreate(kAXValueCGPointType, Quartz.CGPoint(x, y)))
+    AXUIElementPerformAction(window, "AXRaise")
+    _activate(pid)
+    return f'{app_name} - "{window_title}" {position} on display {screens.index(target)}'
+
+
+# ---------------------------------------------------------------- Spotlight
+
+SYMBOLIC_HOTKEYS = Path.home() / "Library" / "Preferences" / "com.apple.symbolichotkeys.plist"
+SPOTLIGHT_HOTKEY_ID = "64"
+
+
+def spotlight_shortcut() -> tuple[int, int]:
+    """The user's real Spotlight shortcut (many Russian layouts move ⌘Space to input switching)."""
+    try:
+        with SYMBOLIC_HOTKEYS.open("rb") as handle:
+            entry = plistlib.load(handle)["AppleSymbolicHotKeys"][SPOTLIGHT_HOTKEY_ID]
+    except (OSError, KeyError, plistlib.InvalidFileException):
+        return KEYCODES["space"], int(Quartz.kCGEventFlagMaskCommand)
+    if not entry.get("enabled", True):
+        raise DesktopError("the Spotlight shortcut is turned off in Keyboard settings")
+    _, code, modifiers = entry["value"]["parameters"]
+    return int(code), int(modifiers)  # NSEvent modifier bits == CGEventFlags bits
+
+
+def spotlight(query: str, enter: bool = True, chunk: int = 20, app_wait_s: float = 3.0) -> AppInfo | None:
+    before = frontmost_app()
+    code, flags = spotlight_shortcut()
+    press_code(code, flags)
+    time.sleep(0.22)  # the Spotlight panel animates in
+    type_text(query, chunk)
+    if not enter:
+        return None
+    time.sleep(0.45)  # results settle (the top hit changes while typing)
+    press_keys(["enter"])
+    _wait_front(lambda app: before is None or app.pid != before.pid, app_wait_s)
+    return frontmost_app()
+
+
+# ---------------------------------------------------------------- apps and URLs
+
+
+def _wait_front(predicate, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        app = frontmost_app()
+        if app is not None and predicate(app):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> AppInfo:
+    """LaunchServices first (fastest); Spotlight when the name is localized or unknown, or when asked to."""
+    wanted = normalize(name)
+    if via_spotlight:
+        app = spotlight(name, app_wait_s=timeout_s)
+        if app is None:
+            raise DesktopError(f"Spotlight did not open {name!r}")
+        return app
+    result = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=10, check=False)
+    if result.returncode != 0:
+        log.info("open -a %r failed (%s); trying Spotlight", name, result.stderr.strip())
+        app = spotlight(name, app_wait_s=timeout_s)
+        if app is None:
+            raise DesktopError(f"cannot open {name!r}")
+        return app
+
+    def matches(app: AppInfo) -> bool:
+        return wanted in normalize(app.name) or normalize(app.name) in wanted
+
+    if not _wait_front(matches, timeout_s):
+        raise DesktopError(f"{name} did not come to the front within {timeout_s:g} s")
+    app = frontmost_app()
+    assert app is not None
+    window = focused_window(app.pid)
+    deadline = time.monotonic() + timeout_s
+    while window is None and time.monotonic() < deadline:  # a freshly launched app needs a moment for a window
+        time.sleep(0.03)
+        window = focused_window(app.pid)
+    return app
+
+
+def default_app_for(url: str) -> str | None:
+    """Path of the app that opens this URL (the default browser for http/https)."""
+    target = NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(NSURL.URLWithString_(url))
+    return str(target.path()) if target is not None else None
+
+
+def _wait_title_settles(pid: int, before: str | None, timeout_s: float, settle_s: float = 0.3) -> str | None:
+    """Wait until the front window's title changes from `before` and stops changing (the page has loaded)."""
+    deadline = time.monotonic() + timeout_s
+    last, stable_since = None, time.monotonic()
+    while time.monotonic() < deadline:
+        title = window_title(pid)
+        if title != last:
+            last, stable_since = title, time.monotonic()
+        elif title and title != before and time.monotonic() - stable_since >= settle_s:
+            return title
+        time.sleep(0.05)
+    return last
+
+
+def open_url(url: str, timeout_s: float = 4.0) -> str:
+    """Open a URL in its default app and bring that app forward.
+
+    A plain `open URL` from a background process lets macOS (cooperative activation) load the page in the background
+    without raising the browser, so the planner would look at the wrong app. `open -a <browser> URL` activates it.
+    """
+    front = frontmost_app()
+    app_path = default_app_for(url)
+    command = ["open", "-a", app_path, url] if app_path else ["open", url]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    if result.returncode != 0:
+        raise DesktopError(f"cannot open {url}: {result.stderr.strip()}")
+    app_name = normalize(Path(app_path).stem) if app_path else None
+    if app_name:
+        _wait_front(lambda app: normalize(app.name) == app_name, min(2.0, timeout_s))
+    browser = frontmost_app()
+    if browser is None:
+        return "opened"
+    before = window_title(browser.pid) if front is None or front.pid == browser.pid else None
+    title = _wait_title_settles(browser.pid, before, timeout_s)
+    return f'{browser.name} - "{title}"' if title else f"{browser.name} - page opened"
+
+
+def screenshot_jpeg(max_side: int = 1280, quality: int = 60) -> bytes | None:
+    """Fallback screenshot when the VLA's live stream is not running."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "screen.png"
+        result = subprocess.run(["screencapture", "-x", "-m", str(path)], capture_output=True, timeout=10, check=False)
+        if result.returncode != 0 or not path.exists():
+            return None
+        image = Image.open(path).convert("RGB")
+    image.thumbnail((max_side, max_side))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return buffer.getvalue()

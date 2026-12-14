@@ -1,0 +1,325 @@
+"""The planner's output language: one JSON object per line (JSONL).
+
+The planner streams lines; every complete line becomes a plan item the moment its
+newline arrives, so the first action starts while the model is still writing the rest.
+That pipelining is the single biggest latency win of the harness.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+MAX_WAIT_S = 10.0
+MAX_POINTER_TIMEOUT_S = 60.0
+MAX_SCROLL = 30
+SHAPES = ("circle", "box", "arrow", "label")
+SCROLL_DIRECTIONS = ("up", "down", "left", "right")
+URL_SCHEMES = ("http://", "https://", "mailto:")
+
+
+class PlanError(ValueError):
+    """A line looked like an instruction but broke the contract."""
+
+
+@dataclass(frozen=True)
+class Action:
+    kind: str
+    args: dict[str, Any] = field(default_factory=dict)
+    sensitive: bool = False
+
+    @property
+    def label(self) -> str:
+        return describe(self)
+
+
+@dataclass(frozen=True)
+class Title:
+    """A 2-4 word name for the task, shown in the pill (like Skydive's "Draw usage diagram")."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class Say:
+    text: str
+
+
+@dataclass(frozen=True)
+class Ignore:
+    """The utterance was not addressed to OPENDIVE (talking to a chat, a call, someone in the room)."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Remember:
+    """A fact to keep in long-term memory across sessions."""
+
+    fact: str
+
+
+@dataclass(frozen=True)
+class Check:
+    reason: str
+
+
+@dataclass(frozen=True)
+class Done:
+    summary: str
+
+
+PlanItem = Action | Title | Say | Remember | Ignore | Check | Done
+
+
+def _text(raw: dict, name: str, *, required: bool = True, limit: int = 2000) -> str | None:
+    value = raw.get(name)
+    if value is None:
+        if required:
+            raise PlanError(f"missing {name!r}")
+        return None
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise PlanError(f"{name!r} must be a non-empty string")
+    return value[:limit]
+
+
+def _number(raw: dict, name: str, default: float, low: float, high: float) -> float:
+    value = raw.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise PlanError(f"{name!r} must be a number")
+    return float(min(max(value, low), high))
+
+
+def _str_list(raw: dict, name: str) -> list[str]:
+    value = raw.get(name)
+    if not isinstance(value, list) or not value or not all(isinstance(v, str) and v for v in value):
+        raise PlanError(f"{name!r} must be a non-empty list of strings")
+    return value
+
+
+def _validate(kind: str, raw: dict) -> dict[str, Any]:
+    match kind:
+        case "open_app":
+            return {"app": _text(raw, "app", limit=200)}
+        case "open_url":
+            url = _text(raw, "url")
+            if not url.lower().startswith(URL_SCHEMES):
+                raise PlanError("open_url takes http(s) or mailto URLs only")
+            return {"url": url}
+        case "press":
+            return {
+                "target": _text(raw, "target", limit=300),
+                "role": _text(raw, "role", required=False, limit=40),
+                "fallback": _text(raw, "fallback", required=False, limit=400),
+                "count": int(_number(raw, "count", 1, 1, 3)),
+            }
+        case "pointer":
+            end = raw.get("end", "release")
+            if end not in ("release", "status"):
+                raise PlanError("pointer end must be 'release' or 'status'")
+            return {
+                "instruction": _text(raw, "instruction", limit=400),
+                "end": end,
+                "timeout_s": _number(raw, "timeout_s", 15.0, 1.0, MAX_POINTER_TIMEOUT_S),
+            }
+        case "click":
+            button = raw.get("button", "left")
+            if button not in ("left", "right"):
+                raise PlanError("click button must be 'left' or 'right'")
+            common = {"button": button, "count": int(_number(raw, "count", 1, 1, 3))}
+            if "sx" in raw or "sy" in raw:  # pixels of the attached screenshot; the harness maps them to points
+                return {"sx": _number(raw, "sx", 0, 0, 100000), "sy": _number(raw, "sy", 0, 0, 100000), **common}
+            if "x" not in raw or "y" not in raw:
+                raise PlanError("click needs sx/sy (screenshot pixels) or x/y (screen points)")
+            return {"x": _number(raw, "x", 0, -100000, 100000), "y": _number(raw, "y", 0, -100000, 100000), **common}
+        case "type":
+            text = raw.get("text")
+            if not isinstance(text, str) or text == "":
+                raise PlanError("type needs non-empty 'text'")
+            return {"text": text[:20000], "enter": bool(raw.get("enter", False))}
+        case "key":
+            return {"keys": [k.lower() for k in _str_list(raw, "keys")]}
+        case "menu":
+            return {"path": _str_list(raw, "path")}
+        case "scroll":
+            direction = raw.get("direction", "down")
+            if direction not in SCROLL_DIRECTIONS:
+                raise PlanError(f"scroll direction must be one of {SCROLL_DIRECTIONS}")
+            return {
+                "direction": direction,
+                "amount": int(_number(raw, "amount", 5, 1, MAX_SCROLL)),
+                "until": _text(raw, "until", required=False, limit=300),
+            }
+        case "wait":
+            return {"seconds": _number(raw, "seconds", 0.5, 0.0, MAX_WAIT_S)}
+        case "spotlight":
+            return {"query": _text(raw, "query", limit=200), "enter": bool(raw.get("enter", True))}
+        case "focus_window":
+            return {"title": _text(raw, "title", limit=200), "app": _text(raw, "app", required=False, limit=100)}
+        case "arrange_window":
+            position = raw.get("position", "center")
+            if position not in ("center", "maximize", "left", "right", "top", "bottom"):
+                raise PlanError("arrange_window position: center, maximize, left, right, top or bottom")
+            display = raw.get("display", "current")
+            if not (display in ("main", "current") or (isinstance(display, int) and not isinstance(display, bool))):
+                raise PlanError("arrange_window display: main, current or a display number")
+            return {"title": _text(raw, "title", required=False, limit=200),
+                    "app": _text(raw, "app", required=False, limit=100), "display": display, "position": position}
+        case "play":
+            keys = [k.lower() for k in raw.get("keys", ["left", "right", "up", "down", "space"]) if isinstance(k, str)]
+            return {"goal": _text(raw, "goal", limit=300), "seconds": _number(raw, "seconds", 20, 1, 120),
+                    "keys": keys or ["left", "right", "space"]}
+        case "hold":
+            keys = [k.lower() for k in _str_list(raw, "keys")]
+            return {"keys": keys, "seconds": _number(raw, "seconds", 0.5, 0.05, MAX_WAIT_S)}
+        case "annotate":
+            shape = raw.get("shape", "circle")
+            if shape not in SHAPES:
+                raise PlanError(f"annotate shape must be one of {SHAPES}")
+            args: dict[str, Any] = {
+                "shape": shape,
+                "target": _text(raw, "target", required=False, limit=300),
+                "text": _text(raw, "text", required=False, limit=500),
+            }
+            if all(k in raw for k in ("x", "y")):
+                args["rect"] = [
+                    _number(raw, "x", 0, -100000, 100000),
+                    _number(raw, "y", 0, -100000, 100000),
+                    _number(raw, "w", 80, 1, 100000),
+                    _number(raw, "h", 80, 1, 100000),
+                ]
+            if args["target"] is None and "rect" not in args:
+                raise PlanError("annotate needs 'target' or x/y")
+            return args
+        case "clear_annotations":
+            return {}
+    raise PlanError(f"unknown action {kind!r}")
+
+
+ACTION_KINDS = (
+    "open_app",
+    "open_url",
+    "press",
+    "pointer",
+    "click",
+    "type",
+    "key",
+    "menu",
+    "scroll",
+    "wait",
+    "spotlight",
+    "focus_window",
+    "arrange_window",
+    "play",
+    "hold",
+    "annotate",
+    "clear_annotations",
+)
+
+
+def parse_item(raw: Any) -> PlanItem:
+    if not isinstance(raw, dict):
+        raise PlanError("a plan line must be a JSON object")
+    if "do" in raw:
+        kind = raw["do"]
+        if not isinstance(kind, str):
+            raise PlanError("'do' must be a string")
+        return Action(kind, _validate(kind, raw), sensitive=bool(raw.get("sensitive", False)))
+    if "title" in raw:
+        return Title(_text(raw, "title", limit=60))
+    if "say" in raw:
+        return Say(_text(raw, "say", limit=600))
+    if "ignore" in raw:
+        reason = raw["ignore"]
+        return Ignore(reason if isinstance(reason, str) else "not addressed to me")
+    if "remember" in raw:
+        return Remember(_text(raw, "remember", limit=300))
+    if "check" in raw:
+        reason = raw["check"]
+        return Check(reason if isinstance(reason, str) else "verify the screen")
+    if "done" in raw:
+        summary = raw["done"]
+        return Done(summary if isinstance(summary, str) else "")
+    raise PlanError(f"unrecognised line keys {sorted(raw)}")
+
+
+_FENCE = re.compile(r"^```")
+
+
+def parse_line(line: str) -> PlanItem | None:
+    """Parse one streamed line; returns None for blank lines, fences and chatter."""
+    line = line.strip().rstrip(",")
+    if not line or _FENCE.match(line) or not line.startswith("{"):
+        return None
+    try:
+        raw = json.loads(line)
+    except json.JSONDecodeError as error:
+        raise PlanError(f"not JSON: {error.msg}") from error
+    return parse_item(raw)
+
+
+class LineSplitter:
+    """Turns a stream of text chunks into complete lines as soon as each newline arrives."""
+
+    def __init__(self) -> None:
+        self.buffer = ""
+
+    def feed(self, chunk: str) -> list[str]:
+        self.buffer += chunk
+        if "\n" not in self.buffer:
+            return []
+        *lines, self.buffer = self.buffer.split("\n")
+        return lines
+
+    def flush(self) -> list[str]:
+        rest, self.buffer = self.buffer, ""
+        return [rest] if rest.strip() else []
+
+
+def _short(text: str, limit: int = 40) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def describe(action: Action) -> str:
+    a = action.args
+    match action.kind:
+        case "open_app":
+            return f"Open {a['app']}"
+        case "open_url":
+            return f"Open {_short(a['url'], 48)}"
+        case "press":
+            return f"Click “{_short(a['target'])}”"
+        case "pointer":
+            return _short(a["instruction"], 60)
+        case "click":
+            if "sx" in a:
+                return f"Click at {round(a['sx'])}, {round(a['sy'])} px"
+            return f"Click at {round(a['x'])}, {round(a['y'])}"
+        case "type":
+            return f"Type “{_short(a['text'])}”"
+        case "key":
+            return "Press " + "+".join(a["keys"])
+        case "menu":
+            return " › ".join(a["path"])
+        case "scroll":
+            return f"Scroll {a['direction']}" + (f" to “{_short(a['until'])}”" if a.get("until") else "")
+        case "wait":
+            return f"Wait {a['seconds']:g}s"
+        case "spotlight":
+            return f"Spotlight “{_short(a['query'])}”"
+        case "focus_window":
+            return f"Switch to “{_short(a['title'])}”"
+        case "hold":
+            return "Hold " + "+".join(a["keys"]) + f" {a['seconds']:g}s"
+        case "arrange_window":
+            return f"Move “{_short(a.get('title') or 'window')}” {a['position']}"
+        case "play":
+            return f"Play: {_short(a['goal'])}"
+        case "annotate":
+            return f"Mark {_short(a.get('target') or a.get('text') or 'area')}"
+        case "clear_annotations":
+            return "Clear drawings"
+    return action.kind

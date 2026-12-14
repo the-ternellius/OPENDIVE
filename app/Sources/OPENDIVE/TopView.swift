@@ -1,0 +1,212 @@
+import SwiftUI
+
+/// The pill under the mascot: dark capsule, white semibold text, white stop button. Same anatomy as Skydive's.
+struct Pill: View {
+    var text: String
+    var showStop: Bool
+    var onStop: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: 300)
+                .fixedSize(horizontal: true, vertical: false)
+            if showStop {
+                StopButton(action: onStop)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, showStop ? 5 : 12)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color(white: 0.20, opacity: 0.92)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.10), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+    }
+}
+
+struct StopButton: View {
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                Circle().fill(.white)
+                RoundedRectangle(cornerRadius: 2.5).fill(Color(white: 0.15)).frame(width: 8, height: 8)
+            }
+            .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.plain)
+        .help("Stop (Esc Esc)")
+    }
+}
+
+/// "Talk or type": the mascot turns into this field in typing mode (⌘D).
+struct TalkField: View {
+    @ObservedObject var state: AppState
+    var onSubmit: (String) -> Void
+    var onStop: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PipMascot(phase: state.busy ? .acting : .listening, level: state.audioLevel, size: 22)
+            TextField("Talk or type", text: $state.typed)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundStyle(.white)
+                .focused($focused)
+                .onSubmit {
+                    let text = state.typed.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !text.isEmpty { onSubmit(text) }
+                    state.typed = ""
+                }
+            LevelDots(level: state.muted ? 0 : state.audioLevel)
+            StopButton(action: onStop)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .frame(width: 300)
+        .background(Capsule().fill(Color(white: 0.16, opacity: 0.95)))
+        .overlay(Capsule().strokeBorder(Color(red: 0.25, green: 0.55, blue: 1.0), lineWidth: 2))
+        .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
+        .onAppear { focused = true }
+    }
+}
+
+/// The "····" in Skydive's field: four dots that bounce with the microphone level.
+struct LevelDots: View {
+    var level: Double
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ForEach(0..<4, id: \.self) { i in
+                Capsule()
+                    .fill(.white.opacity(0.85))
+                    .frame(width: 2.5, height: 2.5 + CGFloat(level) * CGFloat([6, 10, 8, 5][i]))
+            }
+        }
+        .frame(width: 20, height: 14)
+        .animation(.easeOut(duration: 0.08), value: level)
+    }
+}
+
+/// The review pause before a sensitive step.
+struct ConfirmCard: View {
+    var request: ConfirmRequest
+    var onAnswer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Review before I continue")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+            Text(request.label)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            Text(request.reason.prefix(1).uppercased() + request.reason.dropFirst())
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 8) {
+                Spacer()
+                Button { onAnswer(false) } label: {
+                    Text("Stop").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Capsule().fill(.white.opacity(0.14)))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                Button { onAnswer(true) } label: {
+                    HStack(spacing: 4) {
+                        Text("Continue")
+                        Image(systemName: "return")
+                    }
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Capsule().fill(.white))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(RoundedRectangle(cornerRadius: 18).fill(Color.black.opacity(0.94)))
+        .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.amber.opacity(0.6), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+    }
+}
+
+/// Everything in the floating panel at the top center of the screen.
+struct TopView: View {
+    @ObservedObject var state: AppState
+    var actions: TopActions
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if state.inputMode == .typing && !state.busy {
+                TalkField(state: state, onSubmit: actions.submit, onStop: actions.stop)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else {
+                ZStack(alignment: .topLeading) {
+                    PipMascot(phase: state.phase, level: state.audioLevel, size: 46)
+                        .onTapGesture { actions.toggleMute() }
+                    if hovering {
+                        Button(action: actions.hide) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 16, height: 16)
+                                .background(Circle().fill(Color(white: 0.25)))
+                        }
+                        .buttonStyle(.plain)
+                        .offset(x: -4, y: -2)
+                        .help("Hide (⌃Space)")
+                    }
+                }
+                .onHover { hovering = $0 }
+                Pill(text: state.pillText, showStop: true, onStop: actions.stop)
+                    .transition(.opacity)
+            }
+            if let request = state.confirm {
+                ConfirmCard(request: request, onAnswer: { actions.answer(request.id, $0) })
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            if let toast = state.toast {
+                Text(toast)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .frame(maxWidth: 300)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Capsule().fill(Palette.teal.opacity(0.9)))
+                    .transition(.opacity)
+            }
+            if let metrics = state.lastMetrics, !state.busy {
+                Text(metrics)
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white.opacity(0.85))
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color(white: 0.2, opacity: 0.85)))
+                    .transition(.opacity)
+            }
+        }
+        .padding(10)
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: state.inputMode)
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: state.confirm)
+        .animation(.easeInOut(duration: 0.2), value: state.phase)
+        .fixedSize()
+    }
+}
+
+struct TopActions {
+    var submit: (String) -> Void
+    var stop: () -> Void
+    var hide: () -> Void
+    var toggleMute: () -> Void
+    var answer: (String, Bool) -> Void
+}

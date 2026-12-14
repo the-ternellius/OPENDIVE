@@ -1,0 +1,65 @@
+#!/bin/zsh
+# Builds build/OPENDIVE.app (release, ad-hoc signed) from app/ and points it at harness/.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APP="$ROOT/build/OPENDIVE.app"
+WORK="$ROOT/build/work"
+
+cd "$ROOT/app"
+swift build -c release
+BIN="$ROOT/app/.build/release/OPENDIVE"
+
+if [[ -d "$APP" && "$APP" == "$ROOT/build/OPENDIVE.app" ]]; then
+  rm -r "$APP"
+fi
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
+cp "$BIN" "$APP/Contents/MacOS/OPENDIVE"
+
+# Icon: Pip, rendered by the app itself
+"$BIN" --snapshot "$WORK/snapshots" > /dev/null
+ICONSET="$WORK/AppIcon.iconset"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$WORK/snapshots/app-icon.png" --out "$ICONSET/icon_${size}x${size}.png" > /dev/null
+  sips -z $((size * 2)) $((size * 2)) "$WORK/snapshots/app-icon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" > /dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>dev.opendive.app</string>
+  <key>CFBundleName</key><string>OPENDIVE</string>
+  <key>CFBundleDisplayName</key><string>OPENDIVE</string>
+  <key>CFBundleExecutable</key><string>OPENDIVE</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>OPENDIVE listens to your voice instructions while it is open.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>OPENDIVE turns your voice into instructions, on this Mac.</string>
+  <key>OPENDIVEHarnessPath</key><string>$ROOT/harness</string>
+</dict>
+</plist>
+PLIST
+
+# Signing: a real identity keeps macOS privacy permissions (Screen Recording, Accessibility) across rebuilds,
+# because they are tied to the signature. Ad-hoc signatures change with every build.
+# Override with OPENDIVE_SIGN_IDENTITY="<name or SHA-1>"; "-" forces ad-hoc.
+IDENTITY="${OPENDIVE_SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ {print $2; exit}')"
+fi
+if [[ -n "$IDENTITY" && "$IDENTITY" != "-" ]]; then
+  codesign --force --deep --timestamp=none --identifier dev.opendive.app --sign "$IDENTITY" "$APP" > /dev/null
+  echo "Signed with the Apple Development identity"
+else
+  codesign --force --deep --sign - "$APP" > /dev/null
+  echo "Signed ad-hoc (permissions will need re-granting after each rebuild)"
+fi
+echo "Built $APP"
