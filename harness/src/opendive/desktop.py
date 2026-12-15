@@ -1142,6 +1142,23 @@ def quit_app(name: str, timeout_s: float = 5.0) -> str:
     return f"{label} was asked to quit and is still open (it may be asking to save)"
 
 
+def display_preview(index: int, max_side: int = 768, quality: int = 50) -> bytes | None:
+    """A small JPEG of display `index` (as in displays(): 0 is the main one), for the planner to read."""
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "display.png"
+        result = subprocess.run(["screencapture", "-x", "-D", str(index + 1), str(path)], capture_output=True,
+                                timeout=10, check=False)  # fmt: skip
+        if result.returncode != 0 or not path.exists():
+            return None
+        image = Image.open(path).convert("RGB")
+    image.thumbnail((max_side, max_side))
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=quality)
+    return buffer.getvalue()
+
+
 def screenshot_jpeg(max_side: int = 1280, quality: int = 60) -> bytes | None:
     """Fallback screenshot when the VLA's live stream is not running."""
     from PIL import Image

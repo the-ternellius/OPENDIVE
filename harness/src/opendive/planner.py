@@ -46,6 +46,7 @@ class Turn:
     text: str
     image: bytes | None = None  # JPEG, user turns only
     raw: Any = None  # provider-native assistant content, passed back unchanged
+    previews: list = field(default_factory=list)  # (caption, JPEG) of other displays: the newest user turn only
     # text[:head] is a stable prefix (memory and the screen digest): it goes first, then the image, then the rest,
     # so providers can cache everything up to the request. None: the image goes first, then the text.
     head: int | None = None
@@ -164,6 +165,11 @@ class AnthropicPlanner:
                 if image is not None:
                     content.append(image)
                 content.append({"type": "text", "text": turn.text})
+            if index == last_user and self.settings.vision:  # the other displays, small, after everything cached
+                for caption, jpeg in turn.previews:
+                    content.append({"type": "text", "text": caption})
+                    content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                                "data": _b64(jpeg)}})  # fmt: skip
             out.append({"role": "user", "content": content})
         if last_user >= 1 and PREFIX_CACHE:
             _mark_last_block(out[last_user - 1])

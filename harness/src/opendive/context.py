@@ -30,6 +30,7 @@ class ScreenContext:
     # prefix and sends the rest after it.
     stable_len: int | None = None
     window_frame: tuple[float, float, float, float] | None = None  # the focused window when the screenshot was taken
+    previews: list[tuple[str, bytes]] = field(default_factory=list)  # (caption, JPEG) of the other displays
 
     def age(self) -> float:
         return time.monotonic() - self.taken_at
@@ -76,7 +77,7 @@ def same_screen(old: ScreenContext, new: ScreenContext) -> bool:
 def reuse(old: ScreenContext, new: ScreenContext) -> ScreenContext:
     """The old context's stable digest and frame with the new one's live lines and elements."""
     return ScreenContext(old.stable + new.live, old.image, new.elements, new.app_name, new.taken_at,
-                         new.points_per_pixel, old.stable_len, new.window_frame)  # fmt: skip
+                         new.points_per_pixel, old.stable_len, new.window_frame, old.previews)  # fmt: skip
 
 
 def _frame(frame: tuple[float, float, float, float] | None) -> str:
@@ -133,11 +134,21 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
           recent: list[str] | None = None, drawings: list[str] | None = None,
           waiting: list[str] | None = None) -> ScreenContext:
     started = time.monotonic()
+    screens = _displays(desktop)
+    previews = _start_previews(desktop, screens) if with_image and len(screens) > 1 else None
     app = desktop.frontmost_app()
     elements = desktop.snapshot(app.pid) if app is not None else []
     width, height = desktop.main_display_size()
     mouse = desktop.mouse_position()
     lines = ["## Screen", f"Display: {round(width)}x{round(height)} points, origin top-left"]
+    if len(screens) > 1:
+        lines[-1] = f"Main display: {round(width)}x{round(height)} points, origin top-left (the screenshot)"
+        lines.append(f"{len(screens)} displays, in global points (index for arrange_window):")
+        for index, (x, y, w, h) in enumerate(screens):
+            lines.append(f"- display {index}{' (main)' if index == 0 else ''}: {round(w)}x{round(h)} at "
+                         f"{round(x)},{round(y)}")  # fmt: skip
+        lines.append("Pixel clicks (sx/sy) and the vision hand act on the main display. On another display act by "
+                     "element, keys or x/y points, or move the window to the main one (arrange_window display 0).")
     if app is not None:
         title = desktop.window_title(app.pid)
         lines.append(f"Frontmost app: {app.name}" + (f' - window "{title}"' if title else " - no window"))
@@ -152,6 +163,8 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         lines.append("## Open windows (front to back)")
         for window in windows[:25]:
             where = "" if window.on_screen else " (hidden: other Space or minimized)"
+            if len(screens) > 1 and window.on_screen:
+                where = f" (display {_display_of(screens, getattr(window, 'bounds', None))})"
             lines.append(f'{window.app} - "{window.title}"{where}')
     if waiting:
         lines.append("## Waiting in the background (each runs its follow-up by itself when it happens)")
@@ -170,6 +183,11 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         if size:
             scale = (width / size[0], height / size[1])
             lines.append(f"Screenshot attached: {size[0]}x{size[1]} px (click with sx/sy in these pixels)")
+    shots: list[tuple[str, bytes]] = []
+    if previews is not None:
+        shots = _finish_previews(previews)
+        if shots:
+            lines.append("Previews of the other displays are attached after the screenshot (for reading only).")
     described = describe_elements(elements)
     lines.append(f"## Elements of the focused window ({len(described)} shown)")
     lines.extend(described or ["(no accessibility elements - use the screenshot and the vision hand)"])
@@ -188,7 +206,45 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     scale = locals().get("scale")
     text = stable + "\n" + "\n".join(live)
     return ScreenContext(text, image, elements, app.name if app else None, points_per_pixel=scale,
-                         stable_len=len(stable) + 1, window_frame=locals().get("frame"))  # fmt: skip
+                         stable_len=len(stable) + 1, window_frame=locals().get("frame"), previews=shots)  # fmt: skip
+
+
+def _displays(desktop: Any) -> list[tuple[float, float, float, float]]:
+    try:
+        return list(getattr(desktop, "displays", lambda: [])()) or []
+    except Exception:  # noqa: BLE001 - one display is the safe guess
+        return []
+
+
+def _display_of(screens: list[tuple[float, float, float, float]], bounds) -> int:
+    if not bounds:
+        return 0
+    cx, cy = bounds[0] + bounds[2] / 2, bounds[1] + bounds[3] / 2
+    return next((i for i, (x, y, w, h) in enumerate(screens) if x <= cx < x + w and y <= cy < y + h), 0)
+
+
+def _start_previews(desktop: Any, screens: list) -> list:
+    """Small pictures of the displays other than the main one, taken in the background while the rest of the
+    context is read (a capture takes ~0.2 s)."""
+    import concurrent.futures
+
+    grab = getattr(desktop, "display_preview", None)
+    if grab is None:
+        return []
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(screens) - 1))
+    jobs = [(index, pool.submit(grab, index)) for index in range(1, min(len(screens), 4))]
+    pool.shutdown(wait=False)
+    return jobs
+
+
+def _finish_previews(jobs: list) -> list[tuple[str, bytes]]:
+    shots = []
+    for index, job in jobs:
+        with contextlib.suppress(Exception):
+            jpeg = job.result(timeout=1.5)
+            if jpeg:
+                shots.append((f"Preview of display {index} (for reading; not for pixel clicks)", jpeg))
+    return shots
 
 
 async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,

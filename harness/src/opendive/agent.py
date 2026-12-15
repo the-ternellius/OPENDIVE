@@ -485,7 +485,7 @@ class Agent:
             # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
                      'Words to find go into it: {"do":"spotlight","query":"…"} (not the browser).')
-        return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
+        return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None, previews=ctx.previews)
 
     def _open_parts(self, since: float) -> list[str]:
         """The [ ] lines of the checklist written during this task."""
@@ -937,7 +937,7 @@ class Agent:
                 message += ("\n\n## The user added, while you were working\n" + "\n".join(f"- {s}" for s in said)
                             + "\nFollow this from here on: it changes the request; keep what is already done if it "
                             "still fits.")  # fmt: skip
-            follow = Turn("user", message, ctx.image)
+            follow = Turn("user", message, ctx.image, previews=ctx.previews)
             turns.append(follow)
             record.turns.append(follow)
         return "Stopped after too many rounds"

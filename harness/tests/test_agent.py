@@ -1137,3 +1137,39 @@ def test_app_memory_keeps_how_not_what_was_typed():
 
     assert _without_typed_text('{"do":"type","text":"Anna, I am late"}') == '{"do": "type", "text": "…"}'
     assert _without_typed_text('{"do":"click","x":1,"y":2}') == '{"do":"click","x":1,"y":2}'
+
+
+def test_several_displays_are_listed_and_previewed():
+    from opendive import context
+    from opendive.desktop import WindowInfo
+
+    desktop = FakeDesktop()
+    desktop.displays = lambda: [(0.0, 0.0, 1512.0, 982.0), (1512.0, 0.0, 1920.0, 1080.0)]
+    desktop.display_preview = lambda index: b"preview-%d" % index
+    desktop.list_windows = lambda: [WindowInfo("Notes", "Shopping", 1, (1600.0, 100.0, 800.0, 600.0), True)]
+    ctx = context.build(desktop, None, with_image=True)
+    assert "2 displays" in ctx.text and "display 1: 1920x1080 at 1512,0" in ctx.text
+    assert 'Notes - "Shopping" (display 1)' in ctx.text
+    assert ctx.previews == [("Preview of display 1 (for reading; not for pixel clicks)", b"preview-1")]
+
+
+def test_one_display_adds_nothing():
+    from opendive import context
+
+    desktop = FakeDesktop()
+    desktop.displays = lambda: [(0.0, 0.0, 1512.0, 982.0)]
+    ctx = context.build(desktop, None, with_image=True)
+    assert "displays" not in ctx.text and ctx.previews == []
+
+
+def test_previews_reach_only_the_newest_request():
+    from opendive.config import Settings
+    from opendive.planner import AnthropicPlanner, Turn
+
+    planner = AnthropicPlanner.__new__(AnthropicPlanner)
+    planner.settings = Settings()
+    turns = [Turn("user", "old", b"img", previews=[("Preview of display 1", b"old")]),
+             Turn("assistant", "ok"), Turn("user", "new", b"img", previews=[("Preview of display 1", b"new")])]
+    messages = planner.messages(turns)
+    images = lambda m: [c for c in m["content"] if c.get("type") == "image"]  # noqa: E731
+    assert len(images(messages[0])) == 1 and len(images(messages[2])) == 2
