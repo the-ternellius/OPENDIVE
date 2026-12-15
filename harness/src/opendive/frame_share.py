@@ -61,15 +61,17 @@ class Writer:
         frame = height * width * 4
         self.buffers = [np.ndarray((height, width, 4), np.uint8, self.shm.buf, HEADER_BYTES + k * frame) for k in (0, 1)]
 
-    def offer(self, pixels: np.ndarray, at: float) -> None:
+    def offer(self, pixels: np.ndarray, at: float) -> bool:
+        """Write the frame if a reader wants frames now; whether it was written."""
         wanted = HEADER.unpack_from(self.shm.buf, 0)[4]
         if time.monotonic() > wanted or pixels.shape != (self.height, self.width, 4):
-            return
+            return False
         seq = self.seq + 1
         np.copyto(self.buffers[seq % 2], pixels)
         struct.pack_into("<dII", self.shm.buf, 8, at, self.height, self.width)
         struct.pack_into("<Q", self.shm.buf, 0, seq)  # last: a reader that sees seq finds the frame complete
         self.seq = seq
+        return True
 
 
 class Reader:

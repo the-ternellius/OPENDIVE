@@ -39,6 +39,8 @@ _share: dict = {}
 
 
 def _offer(slot, pixels, captured_at) -> None:
+    if _share.pop("offered", False):
+        return  # already shared straight from the capture buffer (_copy below)
     captured_at = _share.get("pts") or captured_at  # when ScreenCaptureKit captured it, not when it reached us
     try:
         writer = _share.get("writer")
@@ -74,6 +76,28 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
         return _stock_read(sample_buffer)
 
     capture.read_complete_frame = _read
+
+    _stock_copy = capture.copy_pixels
+
+    def _copy(image):
+        # share the frame from ScreenCaptureKit's own buffer first, before the client's copy: the reflex gets it ~1 ms
+        # sooner, and nothing is copied twice for it
+        try:
+            writer = _share.get("writer")
+            if writer is not None:
+                import numpy as np
+
+                width, height = capture.Quartz.CVPixelBufferGetWidth(image), capture.Quartz.CVPixelBufferGetHeight(image)
+                row = capture.Quartz.CVPixelBufferGetBytesPerRow(image)
+                base = capture.Quartz.CVPixelBufferGetBaseAddress(image)
+                view = np.frombuffer(base.as_buffer(row * height), dtype=np.uint8).reshape(height, row)[:, : width * 4]
+                if writer.offer(view.reshape(height, width, 4), _share.get("pts") or 0.0):
+                    _share["offered"] = True
+        except Exception:  # noqa: BLE001
+            pass
+        return _stock_copy(image)
+
+    capture.copy_pixels = _copy
 
 # ScreenCaptureKit hands frames over on this process's dispatch queue: give it the user-interactive service class
 # (the class of the UI's own threads), so a busy Mac does not delay the frames the reflex waits for.
