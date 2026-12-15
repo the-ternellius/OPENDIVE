@@ -36,11 +36,11 @@ REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex 
 # (13x13 click test: 486 hits, 115 ms avg vs 885 hits, 60 ms), its frame copies compete with the reflex for the
 # interpreter. Off unless OPENDIVE_REFLEX_STREAM=1.
 REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
-REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"
+REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"  # frames through shared memory (frame_share.py)
 # How the reflex clicks. Measured on the native reaction test (time from the click to the window receiving it):
 # move + down + up through the HID stream 9.8 ms, down + up through HID 7.4, through the session stream 6.7;
 # straight to the app (pid) was ignored by the window. full | hid | session | pid
-REFLEX_CLICK = os.environ.get("OPENDIVE_REFLEX_CLICK", "session")  # frames through shared memory (frame_share.py)
+REFLEX_CLICK = os.environ.get("OPENDIVE_REFLEX_CLICK", "session")
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
