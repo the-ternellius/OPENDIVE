@@ -3,8 +3,9 @@
 Nexting-ai's and Rikinshah787's open-skydive numbers come from native test windows: a 16 x 16 grid where one square
 lights up at a time, timed until the click the window receives. As in Rikinshah787's src/bench.rs, the window repaints
 continuously at the display's rate (so a ProMotion screen stays at 120 Hz) and the clock starts once the new square
-has been painted. --on-change repaints only when the square moves and starts the clock at the draw command (stricter:
-macOS then lowers the refresh rate between changes). A web page adds the browser's own
+has been painted. --clock command starts the clock at the draw command instead (Nexting-ai's way: "the time from
+submitting each draw command to receiving the correct click"). --on-change also repaints only when the square moves
+(strictest: macOS then lowers the refresh rate between changes). A web page adds the browser's own
 rendering (Safari draws pages at about 60 fps) to every reaction, so this window lets OPENDIVE be compared on the same
 terms. The web replica of OpenAI's test (docs/bench/click-test.html) stays the comparison with Skydive.
 
@@ -49,6 +50,7 @@ class Board(NSView):
             return None
         self.grid, self.cell, self.drawn_at, self.reactions = 16, -1, 0.0, []
         self.continuous, self.pending = True, False  # pending: the new square is not painted yet
+        self.clock_from_paint = True  # False: from the draw command (Nexting-ai's way)
         self.hits = self.misses = 0
         self.times = []  # (drawn_at, handled) per hit, time.monotonic
         self.running, self.ends_at = False, 0.0
@@ -74,7 +76,8 @@ class Board(NSView):
             NSRectFill(NSMakeRect(col * step + 1, row * step + 1, step - 1, step - 1))
             if self.pending and self.continuous:
                 self.pending = False
-                self.drawn_at = time.monotonic()  # the square counts as shown once it has been painted
+                if self.clock_from_paint:
+                    self.drawn_at = time.monotonic()  # the square counts as shown once it has been painted
 
     def light(self):
         cell = self.cell
@@ -127,7 +130,8 @@ class Board(NSView):
         RESULT.parent.mkdir(parents=True, exist_ok=True)
         RESULT.write_text(json.dumps({
             "grid": self.grid, "hits": self.hits, "misses": self.misses,
-            "clock": "from the paint, continuous repaint" if self.continuous else "from the draw command, repaint on change",
+            "clock": ("from the paint" if self.clock_from_paint else "from the draw command")
+                     + (", continuous repaint" if self.continuous else ", repaint on change"),
             "avg_ms": round(sum(ordered) / len(ordered), 2) if ordered else None,
             "median_ms": round(ordered[len(ordered) // 2], 2) if ordered else None,
             "p90_ms": round(ordered[int(len(ordered) * 0.9)], 2) if ordered else None,
@@ -142,6 +146,8 @@ def main() -> None:
     parser.add_argument("--grid", type=int, default=16)
     parser.add_argument("--start-after", type=float, default=3)
     parser.add_argument("--on-change", action="store_true", help="repaint only on changes; clock from the draw command")
+    parser.add_argument("--clock", choices=("paint", "command"), default="paint",
+                        help="start each reaction when the square is painted (Rikinshah787) or at the draw command (Nexting)")
     args = parser.parse_args()
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
@@ -150,6 +156,7 @@ def main() -> None:
     board = Board.alloc().initWithFrame_(NSMakeRect(0, 0, SIDE, SIDE))
     board.grid = args.grid
     board.continuous = not args.on_change
+    board.clock_from_paint = board.continuous and args.clock == "paint"
     if board.continuous:  # repaint every frame, like an immediate-mode test window
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 120, board, "repaint:", None, True)
     window.setContentView_(board)

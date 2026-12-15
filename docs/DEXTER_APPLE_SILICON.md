@@ -107,6 +107,14 @@ every few minutes (load average 5-25); on the quiet Mac every link but the refle
 
 Web replica (13x13, Safari) on the same quiet Mac: **1,407 hits, 36 ms average, median 28, 1 miss**.
 
+Like for like, on the quiet Mac, the native test run with each project's own clock (16x16, 60 s, the average after
+three warm-up hits, as Nexting reports it):
+
+| Clock | OPENDIVE | Hits / min | Theirs |
+|---|---|---|---|
+| from the paint (Rikinshah787's src/bench.rs) | **27.0 ms** (median 23.4) | 1,760, 1 miss | Rikinshah787 reflex: 42 ms (on an M5) |
+| from the draw command (Nexting's blue-grid method) | **31.3 ms** (median 30.5) | 1,787, 1 miss | Nexting Realtime: 26.4 ms (Mac not given); Cua Driver: 118 ms |
+
 The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
 capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.
 
@@ -122,9 +130,9 @@ Published results of others on this test (average reaction):
 | Skydive Fastest / Default | a model | 178 / 276 ms | 322 / 210 |
 | ChatGPT Computer Use | a model per click | 4,656 ms | 12 |
 
-So OPENDIVE is second overall, behind Nexting's colour search (26 ms, timed from the draw command), ahead of
-Rikinshah787's colour reflex (42 ms on an M5, timed from the paint as ours is), and the fastest of the agents that find
-their target with a model: about 6x Skydive Fastest's reaction. Their machines differ (Nexting does not say which Mac). On a 60 Hz screen, waiting for the
+So, measured each project's own way, OPENDIVE is second: behind Nexting's colour search (26.4 vs 31.3 ms from the
+draw command), ahead of Rikinshah787's colour reflex (42 vs 27.0 ms from the paint, theirs on a faster M5) and of Cua
+Driver (118 ms), and the fastest of the agents that find their target with a model: about 6x Skydive Fastest. On a 60 Hz screen, waiting for the
 next refresh and the capture's own frame of delay take about 25 ms of every reaction before any code runs; a 120 Hz
 screen halves that. This Mac (MacBook Pro 14", M3) has a 120 Hz ProMotion screen, but Safari draws pages at about
 60 fps, and capturing at 120 fps did not change the result in Safari.
