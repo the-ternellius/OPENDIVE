@@ -37,6 +37,9 @@ REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex 
 # interpreter. Off unless OPENDIVE_REFLEX_STREAM=1.
 REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
 REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"  # frames through shared memory (frame_share.py)
+# The reflex runs in the capture child, on each frame as it arrives (capture_child._Reflex), with this process keeping
+# its guard; 0 keeps it in this process.
+REFLEX_CHILD = os.environ.get("OPENDIVE_REFLEX_CHILD", "0") == "1"
 # How the reflex clicks. Measured on the native reaction test (time from the click to the window receiving it):
 # move + down + up through the HID stream 9.8 ms, down + up through HID 7.4, through the session stream 6.7;
 # straight to the app (pid) was ignored by the window. full | hid | session | pid
@@ -164,6 +167,20 @@ class _WindowWatch:
 
     def stop(self) -> None:
         self.done.set()
+
+
+def _blocked_rects(windows: list[dict], app: str, known: set) -> list[tuple[float, float, float, float]]:
+    """Where a reflex click may not land, for a reflex that runs in the capture child: the windows in front of the
+    app's window that the in-process guard (Executor._reflex's click) refuses, as rects in points."""
+    rects = []
+    for window in windows:  # front to back
+        if window["owner"] in SELF_APP_NAMES or window["alpha"] <= 0.01:
+            continue
+        if window["owner"] == app and window["layer"] == 0:
+            break  # clicks stay inside the app's window (the search region): what is behind it does not matter
+        if window["layer"] == 0 or window["id"] not in known:
+            rects.append((window["x"], window["y"], window["x"] + window["w"], window["y"] + window["h"]))
+    return rects
 
 
 def _rounded(region: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
@@ -693,10 +710,16 @@ class Executor:
                     self._reflex_stream = await asyncio.to_thread(RegionStream, box, (0.0, 0.0, width, height))
             if self._reflex_stream is not None:
                 frames = self._reflex_stream.next
+        in_child = REFLEX_CHILD and self._frame_reader is not None and self._frame_reader.runs_jobs()
         self.pointer_interrupted.clear()
         self.bus.emit("cursor", action="idle")  # hide Pip's pointer while the reflex clicks (see click above)
         try:
-            clicks, reason = await asyncio.to_thread(reflex.run, frames, click, target, final, deadline, check, region)
+            if in_child:
+                clicks, reason = await asyncio.to_thread(self._reflex_in_child, target, final, region, deadline, check,
+                                                         watch, known, app, app_pid)  # fmt: skip
+            else:
+                clicks, reason = await asyncio.to_thread(reflex.run, frames, click, target, final, deadline, check,
+                                                         region)  # fmt: skip
         finally:
             watch.stop()
         stats = {k: (sorted(v)[len(v) // 2] if v else None) for k, v in reflex.STATS.items() if k != "clicks"}
@@ -707,10 +730,61 @@ class Executor:
                 log_file = Path.home() / "Library/Logs/OPENDIVE/reflex-clicks.jsonl"
                 with log_file.open("a") as out:
                     out.write(json.dumps(reflex.STATS.get("clicks", [])) + "\n")
-        log.info("reflex timings (median ms): %s", stats)
+        log.info("reflex timings (median ms)%s: %s", " in the capture child" if in_child else "", stats)
         log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s)", len(clicks), reason, target.width,
                  target.height, "flat" if target.flat else "box", before.pixels.shape, press)  # fmt: skip
         return clicks, reason
+
+    def _reflex_in_child(self, target, final, region, until: float, check, watch, known: set, app: str,
+                         app_pid: int | None) -> tuple[list[float], str]:  # fmt: skip
+        """The reflex as a job for the capture child: this side keeps the guard current (where clicks may not land,
+        from the window watch), stops the job on the same checks as the in-process loop, and reads the click log."""
+        from opendive import reflex
+
+        reader = self._frame_reader
+        started = time.monotonic()
+        deadline = min(until, started + reflex.VERIFY_S)
+        height, width = final.pixels.shape[:2]
+        bounds = (0.0, 0.0, float(width), float(height))
+        if region is not None:
+            (l, t), (r, b) = final.to_pixels(region[0], region[1]), final.to_pixels(region[2], region[3])
+            bounds = (l, t, r, b)
+        windows = watch.windows
+        reader.block(_blocked_rects(windows, app, known))
+        job = reader.arm(target, bounds, final.display, deadline, app_pid, REFLEX_CLICK, reflex.LOST_S,
+                         reflex.ANSWER_WAIT_S)  # fmt: skip
+        reason, count, last_change = None, 0, started
+        try:
+            while reason is None:
+                time.sleep(0.002)
+                reason = check()
+                if reason:
+                    break
+                if watch.windows is not windows:  # the watch saw the window list change
+                    windows = watch.windows
+                    reader.block(_blocked_rects(windows, app, known))
+                clicks, why, taken = reader.job_state(job)
+                now = time.monotonic()
+                if why:
+                    reason = "time to look again" if why == "time is up" and deadline < until else why
+                elif clicks != count:
+                    count, last_change = clicks, now
+                elif now - last_change > reflex.LOST_S + 0.5:  # the child is not working on it
+                    reason = "lost the target" if taken else "the capture child did not take the job"
+                elif now > deadline + 0.5:
+                    reason = "time is up"
+        finally:
+            reader.disarm()
+            reader.block([])
+        log_ = reader.clicks(reader.job_state(job)[0])
+        gaps, previous = [], started
+        for _, _, clicked in log_:
+            gaps.append(round((clicked - previous) * 1000, 1))
+            previous = clicked
+        reflex.STATS.clear()
+        reflex.STATS.update(age=[round((got - captured) * 1000, 1) for captured, got, _ in log_],
+                            work=[round((clicked - got) * 1000, 1) for _, got, clicked in log_], clicks=log_)  # fmt: skip
+        return gaps, reason
 
     def _click_point(self, a: dict) -> tuple[float, float]:
         if "sx" in a:

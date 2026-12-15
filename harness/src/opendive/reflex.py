@@ -192,16 +192,30 @@ def same_element(bgra: np.ndarray, match: Match, target: Target, tolerance: floa
     return abs(w - target.width) <= tolerance * target.width + 2 and abs(h - target.height) <= tolerance * target.height + 2
 
 
-def changed_at(before: np.ndarray, after: np.ndarray, x: float, y: float, w: int, h: int, level: float = 12.0) -> bool:
-    """Whether the box of w x h around (x, y) looks different in `after` than in `before` (mean abs difference)."""
-    height, width = before.shape[:2]
+CHANGE_LEVEL = 12.0  # mean abs difference (0-255) of a box that counts as a change: the screen answered a click
+
+
+def box_around(shape, x: float, y: float, w: int, h: int) -> tuple[int, int, int, int] | None:
+    """The w x h box around (x, y), clipped to a frame of `shape`: (x0, y0, x1, y1), or None when nothing is left."""
+    height, width = shape[:2]
     x0, y0 = max(0, int(x - w / 2)), max(0, int(y - h / 2))
     x1, y1 = min(width, int(x + w / 2) + 1), min(height, int(y + h / 2) + 1)
-    if x1 <= x0 or y1 <= y0 or after.shape[:2] != before.shape[:2]:
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
+
+
+def look_in(bgra: np.ndarray, box: tuple[int, int, int, int]) -> np.ndarray:
+    """Every second pixel of the box, to compare with the same box in a later frame."""
+    x0, y0, x1, y1 = box
+    return rgb(bgra[y0:y1:2, x0:x1:2]).astype(np.int16)
+
+
+def changed_at(before: np.ndarray, after: np.ndarray, x: float, y: float, w: int, h: int,
+               level: float = CHANGE_LEVEL) -> bool:  # fmt: skip
+    """Whether the box of w x h around (x, y) looks different in `after` than in `before` (mean abs difference)."""
+    box = box_around(before.shape, x, y, w, h)
+    if box is None or after.shape[:2] != before.shape[:2]:
         return True
-    a = rgb(before[y0:y1:2, x0:x1:2]).astype(np.int16)
-    b = rgb(after[y0:y1:2, x0:x1:2]).astype(np.int16)
-    return float(np.abs(a - b).mean()) > level
+    return float(np.abs(look_in(before, box) - look_in(after, box)).mean()) > level
 
 
 # -- the loop: frames in, clicks out

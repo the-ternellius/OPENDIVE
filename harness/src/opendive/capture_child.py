@@ -38,6 +38,80 @@ def _without_pip(screen):
 _share: dict = {}
 
 
+class _Reflex:
+    """Reflex jobs run right here, on each frame as ScreenCaptureKit hands it over (frame_share.JOB): find the target,
+    check the harness's guard, click. Through the harness each click also waited for the frame to be copied out and
+    for the harness to wake up and see it (~1.5 ms); a frame that arrives ~4.75 ms after it was captured or later
+    misses the next refresh, so that time decides whether a reaction takes 3 screen frames or 4."""
+
+    def __init__(self, buf) -> None:
+        import numpy as np
+
+        from opendive import desktop, frame_share, reflex
+
+        self.np, self.reflex, self.quick_click = np, reflex, desktop.quick_click
+        self.job = frame_share.Job(buf)
+        self.running = None
+
+    def step(self, view, captured: float) -> None:
+        import gc
+        import time
+
+        job = self.job.current()
+        if job is None:
+            if self.running is not None:
+                self.running = None
+                gc.enable()
+            return
+        now = time.monotonic()
+        if job["id"] != self.running:  # a new job: the clock for "lost" starts now
+            self.running, self.clicks, self.last, self.answer, self.held = job["id"], 0, now, None, None
+            gc.disable()  # no collector pauses while it reacts
+        try:
+            self._step(job, view, captured, now)
+        except Exception:  # noqa: BLE001 - never break the capture: end the job, the harness looks again
+            self._finish(3)
+
+    def _step(self, job: dict, view, captured: float, now: float) -> None:
+        import time
+
+        r, np = self.reflex, self.np
+        if now > job["deadline"]:
+            return self._finish(0)
+        if self.answer is not None and now - self.answer[2] < job["answer_s"]:
+            box, look, _ = self.answer
+            if float(np.abs(r.look_in(view, box) - look).mean()) <= r.CHANGE_LEVEL:
+                return  # captured before the screen answered the last click
+        target = job["target"]
+        match = r.find(view, target, job["region"])
+        if not r.sure(match) or not r.same_element(view, match, target):
+            if now - self.last > job["lost_s"]:
+                self._finish(1)
+            return
+        dx, dy, dw, dh = job["display"]
+        x, y = dx + match.x * dw / view.shape[1], dy + match.y * dh / view.shape[0]
+        if not self.job.may_click(x, y):  # a window the guard does not trust is over the target
+            self.held = self.held or now
+            if now - self.held > job["lost_s"]:
+                self._finish(2)
+            return
+        self.held = None
+        self.quick_click(x, y, job["method"], job["pid"])
+        clicked = time.monotonic()
+        self.clicks += 1
+        self.job.report_click(self.clicks, captured, now, clicked)
+        box = r.box_around(view.shape, match.x, match.y, target.width, target.height)
+        self.answer = (box, r.look_in(view, box), clicked) if box is not None else None
+        self.last = clicked
+
+    def _finish(self, why: int) -> None:
+        import gc
+
+        self.job.finish(self.clicks, why, self.last)
+        self.running = None
+        gc.enable()
+
+
 def _offer(slot, pixels, captured_at) -> None:
     if _share.pop("offered", False):
         return  # already shared straight from the capture buffer (_copy below)
@@ -48,6 +122,8 @@ def _offer(slot, pixels, captured_at) -> None:
             from opendive import frame_share
 
             writer = _share["writer"] = frame_share.Writer(frame_share.name_for(os.getppid()), *pixels.shape[:2])
+            if os.environ.get("OPENDIVE_REFLEX_CHILD", "1") != "0":
+                _share["reflex"] = _Reflex(writer.shm.buf)
         writer.offer(pixels, captured_at)
     except Exception:  # noqa: BLE001 - sharing is an extra; the client's own frames never depend on it
         _share["writer"] = _share.get("writer")
@@ -80,8 +156,8 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
     _stock_copy = capture.copy_pixels
 
     def _copy(image):
-        # share the frame from ScreenCaptureKit's own buffer first, before the client's copy: the reflex gets it ~1 ms
-        # sooner, and nothing is copied twice for it
+        # a reflex job and the shared frame both work on ScreenCaptureKit's own buffer, before the client's copy: the
+        # reflex gets the frame ~1 ms sooner, and nothing is copied twice for it
         try:
             writer = _share.get("writer")
             if writer is not None:
@@ -91,7 +167,11 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
                 row = capture.Quartz.CVPixelBufferGetBytesPerRow(image)
                 base = capture.Quartz.CVPixelBufferGetBaseAddress(image)
                 view = np.frombuffer(base.as_buffer(row * height), dtype=np.uint8).reshape(height, row)[:, : width * 4]
-                if writer.offer(view.reshape(height, width, 4), _share.get("pts") or 0.0):
+                view = view.reshape(height, width, 4)
+                reflex = _share.get("reflex")
+                if reflex is not None and view.shape == (writer.height, writer.width, 4):
+                    reflex.step(view, _share.get("pts") or 0.0)
+                if writer.offer(view, _share.get("pts") or 0.0):
                     _share["offered"] = True
         except Exception:  # noqa: BLE001
             pass
