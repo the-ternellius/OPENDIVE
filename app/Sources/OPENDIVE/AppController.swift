@@ -246,6 +246,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         voice.onError = { [weak self] message in
             self?.state.say(message)
+            self?.scheduleCaptionsHide()
             self?.link.send(["type": "client_log", "text": "voice error shown: " + message])
         }
         voice.onLog = { [weak self] message in
@@ -328,6 +329,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 state.phase = .error
                 state.detail = detail
                 state.say(detail)
+                scheduleCaptionsHide()  // an error card goes away like any other card
                 scheduleIdle(after: 6)
             default: break
             }

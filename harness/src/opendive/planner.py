@@ -95,6 +95,14 @@ def _mark_last_block(message: dict) -> None:
     message["content"] = blocks
 
 
+def _rate_limited(error: Exception) -> str:
+    """A short, readable line for the card (the full API error goes to the log)."""
+    log.warning("rate limited: %s", error)
+    if "concurrent" in str(error).lower():
+        return "Claude's API is busy: too many requests at once on this key. Try again in a moment."
+    return "Claude's API is rate-limiting this key right now. Try again in a moment."
+
+
 def _log_usage(what: str, usage: dict) -> None:
     if usage:
         log.info("%s tokens: input %s new + %s from cache + %s written to cache, output %s", what,
@@ -214,7 +222,7 @@ class AnthropicPlanner:
             except anthropic.RateLimitError as error:
                 fast_sent = speed is ModelSpeed.FASTEST and self.fast_ok and supports_fast_mode(self.settings.model)
                 if emitted or not fast_sent:
-                    raise PlannerError(f"rate limited: {error}") from error
+                    raise PlannerError(_rate_limited(error)) from error
                 log.warning("fast mode is rate limited, falling back to standard speed")
                 self.fast_ok = False
             except anthropic.BadRequestError as error:
