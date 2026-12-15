@@ -194,3 +194,19 @@ def test_the_client_asks_for_no_model_call_once_a_status_ends_the_pointer_action
     other = object.__new__(session.StepPlayer)  # the next play's player asks as usual
     other.last_request_frame = None
     assert session.StepPlayer.request_due(other, 0) is True
+
+
+def test_a_gesture_starts_with_the_cursor_inside_the_hands_view(monkeypatch):
+    from vla_protocol import Rect
+
+    from opendive import desktop, vla
+
+    moved = []
+    monkeypatch.setattr(desktop, "move", lambda x, y: moved.append((x, y)))
+    view = Rect(436, 84, 640, 668)
+    monkeypatch.setattr(desktop, "mouse_position", lambda: (700.0, 400.0))
+    vla._cursor_into(view)
+    assert moved == []  # already inside: left where it is
+    monkeypatch.setattr(desktop, "mouse_position", lambda: (1400.0, 960.0))  # on the Dock, outside the view
+    vla._cursor_into(view)
+    assert moved == [(756.0, 418.0)]  # the view's centre

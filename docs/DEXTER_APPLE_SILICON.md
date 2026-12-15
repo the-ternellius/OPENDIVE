@@ -155,7 +155,13 @@ reached the window in 2.4-2.6 ms instead of 4.4, and some reactions took only 2 
 from their own event source (no 0.25 s hold-back of the user's input after each click): **25.35 ms** (median 24.91,
 2,233 hits) and **25.37 ms** (median 24.91, 2,292 hits), 0 misses, click 2.2 ms, 91% of reactions in 3 frames, p90
 28.5 ms. The four runs average 25.3 ms. Nexting Realtime publishes 26.43 ms (median 24.43, 2,237 hits) on its own Mac
-at 75 Hz.
+at 75 Hz. `opendive bench` (the same test in one command), started with the cursor on the Dock: **24.68 ms** (median
+24.84, p90 28.36), **2,343 hits, 0 misses**.
+
+The runs where every press of the vision hand missed (3 of ~40, presses along the bottom row) had the cursor outside
+the hand's view when the gesture began: the model knows the cursor only from its history in the view's coordinates,
+and a start outside the view was off its training. A gesture with a window view now starts with the cursor moved to
+the view's centre (opendive/vla.py, _cursor_into); started from the Dock, the hand hit at once.
 
 Nexting's 26.43 ms, link by link, from their own per-click data (docs/blue-grid/nexting-60s.csv in
 Nexting-ai/open-skydive):

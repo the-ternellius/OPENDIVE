@@ -252,6 +252,10 @@ def main() -> None:
     p_dexter = sub.add_parser("dexter-server")
     p_dexter.add_argument("--port", type=int, default=8765)
     sub.add_parser("doctor")
+    p_bench = sub.add_parser("bench", help="the reaction test: a 16x16 grid, the blue square clicked again and again")
+    p_bench.add_argument("--seconds", type=float, default=60)
+    p_bench.add_argument("--clock", choices=("command", "paint", "flush"), default="command",
+                         help="command: Nexting's timing; paint: Rikinshah787's; flush: AshtonVaughan's")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -288,6 +292,10 @@ def main() -> None:
             code = _dexter_server(args.port)
         case "doctor":
             code = _doctor(settings)
+        case "bench":
+            from opendive import bench
+
+            code = bench.run(args.seconds, args.clock)
         case _:
             code = 2
     sys.exit(code)

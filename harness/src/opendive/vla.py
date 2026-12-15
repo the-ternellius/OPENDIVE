@@ -375,6 +375,8 @@ class VlaHand:
         if view != getattr(self, "_last_view", None):  # which part of the screen the model sees, when it changes
             self._last_view = view
             log.info("the hand's view: %s", f"{app}'s window {view}" if view is not None else "the whole screen")
+        if view is not None:
+            _cursor_into(view)
         try:
             result = self.session.play_pointer(instruction, view, timeout_s, halt, rule)
         except Refused as error:
@@ -423,6 +425,24 @@ class VlaHand:
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=quality)
         return buffer.getvalue()
+
+
+def _cursor_into(view) -> None:
+    """Start a gesture with the cursor inside the hand's view. The model knows where the cursor is only from its cursor
+    history, in the view's coordinates: one outside the view (on the Dock, on another screen) was off its training,
+    and the hand then pressed again and again along the bottom edge of the view (3 of ~40 test runs, every press
+    missed). The cursor goes to the view's centre; the gesture moves it from there anyway."""
+    try:
+        from opendive import desktop
+
+        x, y = desktop.mouse_position()
+        if view.x + 4 <= x < view.x + view.w - 4 and view.y + 4 <= y < view.y + view.h - 4:
+            return
+        desktop.move(view.x + view.w / 2, view.y + view.h / 2)
+        time.sleep(0.03)  # the next captured frame and the cursor history start from there
+        log.info("cursor moved into the hand's view from %.0f,%.0f", x, y)
+    except Exception:  # noqa: BLE001 - never a reason not to play the gesture
+        pass
 
 
 def _window_of(app: str):
