@@ -302,6 +302,17 @@ struct Ripple: View {
     }
 }
 
+/// A soft light around the agent's hand, so the eye finds it at once while it moves fast.
+struct CursorGlow: View {
+    var body: some View {
+        Circle()
+            .fill(RadialGradient(colors: [Palette.coral.opacity(0.38), Palette.coral.opacity(0)],
+                                 center: .center, startRadius: 2, endRadius: 46))
+            .frame(width: 92, height: 92)
+            .allowsHitTesting(false)
+    }
+}
+
 struct AgentCursorLayer: View {
     var cursor: AgentCursor
     var screenHeight: CGFloat
@@ -313,6 +324,8 @@ struct AgentCursorLayer: View {
         case .fly:
             ZStack {
                 Ripple().id(cursor.clicks).position(cursor.point)
+                CursorGlow().position(cursor.point)
+                    .animation(.spring(response: 0.12, dampingFraction: 0.9), value: cursor.point)
                 AgentPointer(size: 28)
                     .position(x: cursor.point.x + 10, y: cursor.point.y + 12)
                     .animation(.spring(response: 0.12, dampingFraction: 0.9), value: cursor.point)  // keeps up
@@ -323,6 +336,7 @@ struct AgentCursorLayer: View {
                 let m = NSEvent.mouseLocation
                 let p = CGPoint(x: m.x, y: screenHeight - m.y)
                 ZStack {
+                    CursorGlow()
                     Circle().stroke(Palette.coral, lineWidth: 3).frame(width: 34, height: 34)
                         .shadow(color: Palette.coral.opacity(0.7), radius: 8)
                     PipMascot(phase: .acting, size: 18, animated: false).offset(x: 22, y: 20)

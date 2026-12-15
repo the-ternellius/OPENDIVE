@@ -135,6 +135,8 @@ final class VoiceInput {
         newUtterance()
     }
 
+    private var toldServerRecognition = false
+
     private func newUtterance() {
         guard running, let recognizer else { return }
         task?.cancel()
@@ -143,6 +145,13 @@ final class VoiceInput {
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if onDevice && recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+        if onDevice && !recognizer.supportsOnDeviceRecognition && !toldServerRecognition {
+            // say it once: speech in a language with no on-device model goes to Apple's servers
+            toldServerRecognition = true
+            onLog?("no on-device speech model for \(recognizer.locale.identifier): Apple server recognition")
+            onError?("Speech in \(recognizer.locale.identifier) is recognised on Apple's servers: this Mac has no "
+                     + "on-device model for it (System Settings → Keyboard → Dictation can add one)")
+        }
         request.addsPunctuation = true
         self.request = request
         lastText = ""
