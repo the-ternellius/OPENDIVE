@@ -85,6 +85,19 @@ front stop it.
 Runs vary with what else the Mac is doing: the same code gave 885 hits at 60 ms and, while another app compiled and
 ran tests (load average 12), 629 hits at 87 ms.
 
+**Native reaction test** (`python -m opendive.reaction_test`, 16x16, timed from the draw command to the click the
+window receives, the way Nexting-ai and Rikinshah787 measure; MacBook Pro 14", M3, 120 Hz):
+
+| Run | Hits | Avg. reaction | Median | Where the time went (median) |
+|---|---|---|---|---|
+| reflex, clicks with a move + down + up through the HID stream, 30 s | 536, 0 misses | 56 ms | 48 ms | screen 33, capture to reflex 4, reflex 2, click to window 10 |
+| bare down + up through the HID stream, 20 s | 399, 0 misses | 50 ms | 41 ms | screen 29, 4, 3, click 7 |
+| **down + up through the session stream, 20 s** | **423, 0 misses** | **47 ms** | **40 ms** | screen 27, 5, 3, click 7 |
+| same, 60 s, while the Mac compiled another project | 998, 0 misses | 60 ms | 57 ms | screen 36, capture to reflex 12, reflex 3, click 6 |
+
+The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
+capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.
+
 Published results of others on this test (average reaction):
 
 | Project | How it clicks | Avg. reaction | Hits / min |
