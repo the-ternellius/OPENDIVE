@@ -135,6 +135,11 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 "timeout_s": _number(raw, "timeout_s", 15.0, 1.0, MAX_POINTER_TIMEOUT_S),
                 "outside": bool(raw.get("outside", False)),
             }
+            area = raw.get("area")
+            if area not in (None, "screen", "window"):
+                raise PlanError('pointer "area" is "window" (only the app\'s front window) or "screen"')
+            if area == "window":
+                args["window_only"] = True
             # "repeat_s": play the instruction again and again for that long, each time from a fresh look at the
             # live screen (a target that moves or changes after each click); "until" ends it early (as in wait_for)
             if "repeat_s" in raw:

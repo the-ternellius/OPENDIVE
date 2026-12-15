@@ -311,8 +311,10 @@ class VlaHand:
     # -- actions
 
     def pointer(self, instruction: str, timeout_s: float, end: str, stopped: threading.Event,
-                app: str | None = None) -> tuple[bool, str]:  # fmt: skip
-        """Play one instruction. Presses land only in `app` when it is given. Returns (succeeded, how)."""
+                app: str | None = None, window_only: bool = False) -> tuple[bool, str]:  # fmt: skip
+        """Play one instruction. Presses land only in `app` when it is given. With window_only, the model sees only
+        that app's front window (as Steelman-Labs' own open-skydive scopes Dexter): the Dock and other apps are out of
+        its view. Returns (succeeded, how)."""
         self.ensure_open()
         if not self.wait_ready(min(30.0, timeout_s + 15.0)):
             raise VlaUnavailable(f"the Dexter-1 session is not ready ({self.phase()})")
@@ -326,7 +328,8 @@ class VlaHand:
         if guard is not None:
             guard.arm(halt, app)
         try:
-            result = self.session.play_pointer(instruction, None, timeout_s, halt, rule)
+            result = self.session.play_pointer(instruction, _window_of(app) if window_only and app else None,
+                                               timeout_s, halt, rule)  # fmt: skip
         except Refused as error:
             raise VlaUnavailable(str(error)) from error
         finally:
@@ -373,6 +376,27 @@ class VlaHand:
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=quality)
         return buffer.getvalue()
+
+
+def _window_of(app: str):
+    """The app's front ordinary window, clipped to the main display, as the model's view (a vla_protocol.Rect);
+    None (the whole screen) when there is none. A rect rather than the window's number: the client refuses a window
+    that reaches past the screen's edge by a few points."""
+    try:
+        from opendive import desktop
+        from vla_protocol import Rect
+
+        width, height = desktop.main_display_size()
+        for w in on_screen_windows():  # front to back
+            if w["owner"] != app or w["alpha"] <= 0.01 or w["w"] < 120 or w["h"] < 120:
+                continue
+            x0, y0 = max(0.0, w["x"]), max(0.0, w["y"])
+            x1, y1 = min(width, w["x"] + w["w"]), min(height, w["y"] + w["h"])
+            if x1 - x0 >= 120 and y1 - y0 >= 120:
+                return Rect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+    except Exception:  # noqa: BLE001
+        pass
+    return None
 
 
 def _frame_of(stream_frame):

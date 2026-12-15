@@ -782,3 +782,13 @@ async def test_paste_puts_long_text_through_the_clipboard_and_a_press_keeps_its_
     agent.executor.pointer_app = "Safari"  # left over from an older pointer step
     await agent.executor.run(parse_item({"do": "key", "keys": ["cmd", "n"]}), "Finder")
     assert agent.executor.pointer_app == "Finder"
+
+
+def test_a_pointer_can_be_limited_to_the_apps_window():
+    import pytest
+    from opendive.plan import PlanError, parse_item
+
+    assert parse_item({"do": "pointer", "instruction": "Click the square", "area": "window"}).args["window_only"]
+    assert "window_only" not in parse_item({"do": "pointer", "instruction": "Click the square"}).args
+    with pytest.raises(PlanError):
+        parse_item({"do": "pointer", "instruction": "Click the square", "area": "dock"})

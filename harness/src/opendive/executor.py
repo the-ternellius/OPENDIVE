@@ -200,7 +200,8 @@ class Executor:
         self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
         self.repeat_ms: list[int] = []
         self._reflex_stream = None  # opendive.reflex_capture.RegionStream while a pointer repeat runs
-        self._frame_reader = None  # opendive.frame_share.Reader while a pointer repeat runs  # how long each gesture of the last pointer repeat took, settle included
+        self._frame_reader = None  # opendive.frame_share.Reader while a pointer repeat runs
+        self.pointer_window_only = False  # the vision hand sees only the app's front window (pointer "area":"window")  # how long each gesture of the last pointer repeat took, settle included
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
@@ -258,6 +259,7 @@ class Executor:
         # presses of this step stay in its app; a press that falls back to the vision hand must not keep the app of
         # an older step (it once checked a Blender dialog against Safari, from a click test before it)
         self.pointer_app = None if action.args.get("outside") else frontmost
+        self.pointer_window_only = bool(action.args.get("window_only"))
         if (action.kind in CLICKING_KINDS or action.kind == "paste") and frontmost and not action.args.get("outside"):
             front = await asyncio.to_thread(self.desktop.frontmost_app)
             if front is not None and front.name != frontmost and front.name not in SELF_APP_NAMES:
@@ -365,8 +367,9 @@ class Executor:
             relay_thread = threading.Thread(target=relay, daemon=True)
             relay_thread.start()
             try:
+                extra = {"window_only": True} if self.pointer_window_only and self.pointer_app else {}
                 ok, how = await asyncio.to_thread(self.hand.pointer, instruction, timeout_s, end, stop,
-                                                  *([self.pointer_app] if self.pointer_app else []))  # fmt: skip
+                                                  *([self.pointer_app] if self.pointer_app else []), **extra)  # fmt: skip
             finally:
                 stop.set()
                 self.bus.emit("cursor", action="idle")

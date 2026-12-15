@@ -325,7 +325,8 @@ class LinkServer:
         executor.reset([])
         # the same repeating pointer step Pip plans for "keep clicking X", so this measures what Pip does
         result = await executor.run(Action("pointer", {"instruction": instruction, "end": "release", "timeout_s": 5.0,
-                                                       "repeat_s": max(1.0, seconds), "outside": False}), app)  # fmt: skip
+                                                       "repeat_s": max(1.0, seconds), "outside": False,
+                                                       "window_only": True}), app)  # fmt: skip
         times = list(executor.repeat_ms)
         self.bus.emit("debug_pointer_loop", ok=result.ok, actions=len(times), succeeded=len(times), ms=times,
                       detail=result.detail)  # fmt: skip
