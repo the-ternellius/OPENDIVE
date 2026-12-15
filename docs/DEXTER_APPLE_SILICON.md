@@ -48,6 +48,8 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | ChatGPT Computer Use (OpenAI's video) | 12 | 4,656 ms | — |
 | OPENDIVE, before the frame-cache fix | 6 | 1,201 ms | 6 of 84 clicks hit: a jumped square changed ≤8 patches, so the old frame was reused |
 | **OPENDIVE, hand alone** | **55** | **1,061 ms** | 55 of 56 |
+| OPENDIVE, hand alone, client clock 2x (Action speed: Fast) | 72 | 819 ms | 36 of 37 (30 s run) |
+| same, clock 3x | 60 | 979 ms | 30 of 31: the client asks faster than the model answers |
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
 
 A click takes ~1.04 s inside the gesture: ~400 ms for the first step on a new frame (Neural Engine frame encoding plus the

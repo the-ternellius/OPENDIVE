@@ -448,6 +448,15 @@ def make_encode_prefix(backbone, cache: PrefixCache | None = None, ane: AneFrame
         return compiled_vision[key](mx.array(image.patches).astype(dtype))
 
     def encode_prefix(inputs):
+        started = time.monotonic()
+        hits_before = cache.hits
+        out = _encode_prefix(inputs)
+        if PROFILE:
+            log.info("step %s in %.0f ms", "hit" if cache.hits > hits_before else "miss",
+                     (time.monotonic() - started) * 1000)  # fmt: skip
+        return out
+
+    def _encode_prefix(inputs):
         dtype = backbone.embed_tokens.weight.dtype
         segments = inputs.segments
         sources = {
@@ -522,10 +531,12 @@ def speed_up(runner) -> PrefixCache:
 # input: OPENDIVE_DEXTER_FOVEA=trained (or e.g. 224:672) and OPENDIVE_DEXTER_HISTORY=60 restore the trained input.
 FOVEA = os.environ.get("OPENDIVE_DEXTER_FOVEA", "128:192")
 HISTORY = os.environ.get("OPENDIVE_DEXTER_HISTORY", "8")
+PROFILE = os.environ.get("OPENDIVE_DEXTER_PROFILE", "0") == "1"  # log every step: cache hit or miss, and its time
+FRAME_PIXELS = os.environ.get("OPENDIVE_DEXTER_FRAME_PIXELS", "")  # the frame's pixel budget (trained: 518400)
 INPUT_DIR = os.path.join(os.path.expanduser("~"), ".cache", "opendive", "dexter-input")
 
 
-def input_overrides(fovea: str = FOVEA, history: str = HISTORY) -> dict:
+def input_overrides(fovea: str = FOVEA, history: str = HISTORY, frame_pixels: str = FRAME_PIXELS) -> dict:
     """Config values that replace the trained input size ({} keeps it)."""
     out: dict = {}
     if fovea and fovea.lower() not in ("trained", "off", "0"):
@@ -535,6 +546,8 @@ def input_overrides(fovea: str = FOVEA, history: str = HISTORY) -> dict:
             raise ValueError(f"the fovea render size must be a multiple of 32, not {out['fovea_render_px']}")
     if history and history.lower() not in ("trained", "off", "0"):
         out["n_history_cursor_states"] = int(history)
+    if frame_pixels and frame_pixels.lower() not in ("trained", "off", "0"):
+        out["max_image_pixels"] = int(frame_pixels)
     return out
 
 

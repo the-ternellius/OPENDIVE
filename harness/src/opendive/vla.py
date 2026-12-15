@@ -34,6 +34,38 @@ class VlaUnavailable(RuntimeError):
     pass
 
 
+# The Dexter client plays the model's trajectory at its control rate (30 Hz) and asks for the next step when a chunk is
+# nearly played; on the fast path the model answers in ~75 ms. A faster client clock plays the same trajectory in
+# less time (the server skips the rows that went by while it was thinking). Measured on the click test: 2x took 55
+# to 72 clicks a minute with the same hits; 3x was worse (the client then asks faster than the model answers).
+# The pace follows the action speed (Fast: 2x); OPENDIVE_DEXTER_CLOCK fixes it.
+CLOCK_BY_SPEED = {"deliberate": 1.0, "balanced": 1.0, "fast": 2.0}
+_CLOCK_ENV = os.environ.get("OPENDIVE_DEXTER_CLOCK")
+_clock = {"factor": float(_CLOCK_ENV) if _CLOCK_ENV else 1.0}
+
+
+def set_pace(action_speed: str) -> None:
+    """The clock factor for the gestures that start from now on."""
+    if not _CLOCK_ENV:
+        _clock["factor"] = CLOCK_BY_SPEED.get(action_speed, 1.0)
+
+
+def _install_clock() -> None:
+    import vla_client.session as session
+
+    stock = session.LiveClock
+    if getattr(stock, "opendive_paced", False):
+        return
+
+    class PacedClock(stock):  # type: ignore[misc, valid-type]
+        opendive_paced = True
+
+        def __init__(self, hz, *args, **kwargs):
+            super().__init__(max(1, round(hz * _clock["factor"])), *args, **kwargs)
+
+    session.LiveClock = PacedClock
+
+
 PRESS_GUARD = os.environ.get("OPENDIVE_PRESS_GUARD", "1") != "0"  # see PressGuard
 OWN_WINDOWS = {"OPENDIVE"}
 # A press while the cursor is still flying toward a target is premature: the model decided from a frame where the
@@ -156,6 +188,7 @@ class PressGuard:
 
 class VlaHand:
     def __init__(self, url: str, key: str | None = None) -> None:
+        _install_clock()
         self.url = url
         self.address = ServerAddress(url, key)
         self.backend = LiveBackend(self.address, KeyStatus(), takeover_s=1.0)

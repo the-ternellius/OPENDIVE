@@ -287,6 +287,10 @@ class Executor:
                     time.sleep(0.02)
 
             self.bus.emit("cursor", action="follow")
+            with contextlib.suppress(Exception):  # the gesture's pace follows the action speed (Fast plays it 2x)
+                from opendive import vla
+
+                vla.set_pace(self.settings.action_speed.value)
             relay_thread = threading.Thread(target=relay, daemon=True)
             relay_thread.start()
             try:
