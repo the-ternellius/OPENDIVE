@@ -313,12 +313,12 @@ def _score(element: Element, target: str, role: str | None) -> int:
         score = 100
     elif label.startswith(target) or (target.startswith(label) and len(label) > 3):
         score = 70
-    elif target in label:
-        score = 55
-    elif all(word in label for word in target.split()):
+    elif re.search(rf"(?<!\w){re.escape(target)}(?!\w)", label):
+        score = 55  # the target as whole words inside a longer label
+    elif all(re.search(rf"(?<!\w){re.escape(word)}(?!\w)", label) for word in target.split()):
         score = 40
     else:
-        return 0
+        return 0  # "play" must not match "multiplayer"
     if role and (role in element.short_role or element.short_role in role):
         score += 15
     if element.role in INTERACTIVE_ROLES:
@@ -578,7 +578,17 @@ def list_windows(limit: int = 30) -> list[WindowInfo]:
 
 
 def _find_window(title: str | None, app: str | None) -> tuple[int, str, Any, str]:
-    """(pid, app name, AX window, window title). No title: the focused window of the frontmost app."""
+    """(pid, app name, AX window, window title). No title: that app's main window, or the frontmost app's."""
+    if not title and app:  # "the browser", "Dia": the app's own focused (or first) window, wherever it is
+        pid = running_pid(app)
+        if pid is None:
+            raise DesktopError(f"{app} is not running")
+        window = focused_window(pid) or next(iter(_attr(app_element(pid), "AXWindows") or []), None)
+        if window is None:
+            raise DesktopError(f"{app} has no window")
+        running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        name = str(running.localizedName()) if running is not None else app
+        return pid, name, window, _string(_attr(window, "AXTitle"), 300) or ""
     if not title:
         front = frontmost_app()
         if front is None or (app and normalize(app) not in normalize(front.name)):
@@ -613,7 +623,7 @@ def _find_window(title: str | None, app: str | None) -> tuple[int, str, Any, str
     raise DesktopError(f'no window titled like "{title}"')
 
 
-def focus_window(title: str, app: str | None = None) -> str:
+def focus_window(title: str | None, app: str | None = None) -> str:
     """Bring the window whose title contains `title` to the front (AX raise + activate)."""
     pid, app_name, window, window_title = _find_window(title, app)
     if _attr(window, "AXMinimized"):
@@ -650,8 +660,14 @@ def _activate(pid: int) -> None:
         running.activateWithOptions_(0)
 
 
+BROWSER_WORDS = {"browser", "the browser", "web browser", "браузер"}
+
+
 def running_pid(name: str) -> int | None:
-    """Pid of a running regular app by its name (exact match first, then a containing one)."""
+    """Pid of a running regular app by its name (exact match first, then a containing one); "browser" = the default."""
+    if normalize(name) in BROWSER_WORDS:
+        path = default_app_for("https://example.com")
+        name = Path(path).stem if path else name
     wanted = normalize(name)
     if not wanted:
         return None

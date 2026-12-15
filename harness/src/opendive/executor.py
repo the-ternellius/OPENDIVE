@@ -243,7 +243,7 @@ class Executor:
         return f"{app.name} is in front" if app is not None else "typed into Spotlight"
 
     async def do_focus_window(self, a: dict) -> str:
-        detail = await asyncio.to_thread(self.desktop.focus_window, a["title"], a.get("app"))
+        detail = await asyncio.to_thread(self.desktop.focus_window, a.get("title"), a.get("app"))
         self.elements = []
         return f"in front: {detail}"
 

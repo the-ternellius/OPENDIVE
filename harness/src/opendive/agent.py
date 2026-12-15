@@ -383,10 +383,10 @@ class Agent:
             self.bus.emit("heard", text=task, verdict=verdict.value)
             if verdict is addressing.Verdict.NOT_FOR_ME:
                 return
-            if verdict is addressing.Verdict.STOP:
-                if self.busy():
-                    self.stop()
+            if verdict is addressing.Verdict.STOP and self.busy():
+                self.stop()
                 return
+            # idle: "pause it" / "stop the music" is a request about the screen, so the planner decides
             if verdict is addressing.Verdict.FOR_ME:
                 task = addressing.strip_name(task)
             elif self.busy():

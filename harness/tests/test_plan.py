@@ -72,3 +72,12 @@ def test_bad_lines_raise(line):
 )
 def test_review_rules(line, app, asks):
     assert (review_reason(parse_line(line), app) is not None) is asks
+
+
+def test_window_steps_can_name_just_the_app():
+    from opendive.plan import parse_line
+
+    focus = parse_line('{"do":"focus_window","app":"Dia"}')
+    assert focus.args == {"title": None, "app": "Dia"}
+    arrange = parse_line('{"do":"arrange_window","app":"Dia","position":"right"}')
+    assert arrange.args["app"] == "Dia" and arrange.args["title"] is None

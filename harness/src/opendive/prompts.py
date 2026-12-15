@@ -29,9 +29,12 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    "role" is optional: button, link, textfield, checkbox, menuitem, tab, cell ...
    Pressing a text field focuses it.
    {"do":"focus_window","title":"RONIN'S ASCENT","app":"Google Chrome"}   bring a window to the front by
-   its title (from "Open windows"); instant, no Window menu needed. Prefer it to clicking through windows.
-   {"do":"arrange_window","title":"Katana","display":"main","position":"center"}   move/resize a window:
-   position center|maximize|left|right|top|bottom, display main|current|<number>. No title = the front window.
+   its title (from "Open windows"), or just {"do":"focus_window","app":"Dia"} for an app's window; instant, no
+   Window menu needed. Prefer it to clicking through windows.
+   {"do":"arrange_window","app":"Dia","position":"right"}   move/resize a window: position
+   center|maximize|left|right|top|bottom, display main|current|<number>. Name the app ("the browser" = the
+   default browser) or a window title ({"title":"Katana","display":"main","position":"center"}); neither = the
+   front window.
    {"do":"spotlight","query":"Bluetooth","enter":true}   open anything by name through Spotlight (apps with
    localized names, settings panes, files). open_app already falls back to it.
 4. {"do":"click","sx":512,"sy":300,"button":"left","count":1}   click what you SEE in the screenshot, in its

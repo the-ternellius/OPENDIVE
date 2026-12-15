@@ -422,3 +422,20 @@ async def test_keyboard_and_app_steps_do_not_wait_for_the_users_mouse():
     agent.executor.user_mouse = BusyMouse()
     await asyncio.wait_for(agent.run("open calculator and type"), 2)
     assert [what for _, what in desktop.log] == ["open Calculator", "type 12*12"]
+
+
+async def test_pause_when_idle_is_a_request_not_a_stop():
+    agent, desktop, planner, events, _ = make([['{"title":"Pause"}', '{"do":"key","keys":["k"]}', '{"done":"paused"}']])
+    await agent.submit("Pause it", "voice")
+    await agent.running
+    assert planner.calls == 1
+    assert [what for _, what in desktop.log] == ["key k"]
+
+
+def test_labels_match_whole_words_only():
+    from opendive.desktop import _score
+
+    tab = FakeElement(object(), "AXRadioButton", "SkyDive Pro 500: Building a Multiplayer Game", None, (0, 0, 10, 10))
+    play = FakeElement(object(), "AXButton", "Play (k)", None, (0, 0, 10, 10))
+    assert _score(tab, "play", "button") == 0
+    assert _score(play, "play", "button") > 39

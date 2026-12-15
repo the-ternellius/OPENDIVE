@@ -157,7 +157,11 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
         case "spotlight":
             return {"query": _text(raw, "query", limit=200), "enter": bool(raw.get("enter", True))}
         case "focus_window":
-            return {"title": _text(raw, "title", limit=200), "app": _text(raw, "app", required=False, limit=100)}
+            title = _text(raw, "title", required=False, limit=200)
+            app = _text(raw, "app", required=False, limit=100)
+            if not title and not app:
+                raise PlanError("focus_window needs a title or an app")
+            return {"title": title, "app": app}
         case "arrange_window":
             position = raw.get("position", "center")
             if position not in ("center", "maximize", "left", "right", "top", "bottom"):
