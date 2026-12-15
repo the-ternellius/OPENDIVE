@@ -560,6 +560,25 @@ def glide(x: float, y: float, seconds: float) -> None:
             time.sleep(wait)
 
 
+_reflex_source: dict = {}
+
+
+def _quick_source():
+    """The event source of the reflex's clicks. Events made with no source get macOS's default: the user's own mouse and
+    keys are held back for 0.25 s after each one. During a burst of reflex clicks (30 a second) the user's mouse then
+    barely moved, so taking over was harder than it should be. This source holds nothing back."""
+    if "source" not in _reflex_source:
+        source = None
+        try:
+            source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+            if source is not None:
+                Quartz.CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0)
+        except Exception:  # noqa: BLE001 - the default source still clicks
+            source = None
+        _reflex_source["source"] = source
+    return _reflex_source["source"]
+
+
 def quick_click(x: float, y: float, how: str = "hid", pid: int | None = None) -> None:
     """One left click for the reflex, as fast as macOS delivers it. how: "hid" (the system's input stream, like
     click), "session" (the login session's stream, one stage later), "pid" (straight to the app's own queue; the
@@ -572,8 +591,9 @@ def quick_click(x: float, y: float, how: str = "hid", pid: int | None = None) ->
             Quartz.CGEventPostToPid(pid, event)
         return
     tap = Quartz.kCGSessionEventTap if how == "session" else Quartz.kCGHIDEventTap
+    source = _quick_source()
     for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):  # a press carries its place: no separate move
-        event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
+        event = Quartz.CGEventCreateMouseEvent(source, kind, (x, y), Quartz.kCGMouseButtonLeft)
         Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
         Quartz.CGEventPost(tap, event)
 

@@ -151,8 +151,11 @@ Only running both agents on the same Mac compares them.
 
 With fewer apps open (the window server at ~40% CPU instead of 55-65%), the same test, Nexting's timing, 60 s each:
 **25.73 ms** (median 24.86, 2,228 hits) and **24.75 ms** (median 24.77, 2,345 hits), 0 misses in both. The click now
-reached the window in 2.4-2.6 ms instead of 4.4, and some reactions took only 2 frames. Nexting Realtime publishes
-26.43 ms (median 24.43, 2,237 hits) on its own Mac at 75 Hz.
+reached the window in 2.4-2.6 ms instead of 4.4, and some reactions took only 2 frames. Then with the reflex's clicks
+from their own event source (no 0.25 s hold-back of the user's input after each click): **25.35 ms** (median 24.91,
+2,233 hits) and **25.37 ms** (median 24.91, 2,292 hits), 0 misses, click 2.2 ms, 91% of reactions in 3 frames, p90
+28.5 ms. The four runs average 25.3 ms. Nexting Realtime publishes 26.43 ms (median 24.43, 2,237 hits) on its own Mac
+at 75 Hz.
 
 Nexting's 26.43 ms, link by link, from their own per-click data (docs/blue-grid/nexting-60s.csv in
 Nexting-ai/open-skydive):
