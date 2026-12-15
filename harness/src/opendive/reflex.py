@@ -231,8 +231,10 @@ class Frame:
 STATS: dict = {}  # timings of the last run (ms): frame age on arrival, matching work, guard and click
 ANSWER_WAIT_S = 0.25  # after a click, wait this long at most for the screen to change where it clicked
 LOST_S = 0.6  # no sure match for this long after the last click: the target is gone, look again with the model
-VERIFY_EVERY = 1000  # after this many reflex clicks ...
-VERIFY_S = 60.0  # ... or this long, the model looks again (and teaches the reflex anew; it also does when unsure)
+# The model looks again (and teaches the reflex anew) after VERIFY_S, and whenever the reflex is unsure. Not after a
+# count of clicks: at ~30 clicks a second a count fired mid-run and its one-second look stalled the clicking.
+VERIFY_EVERY = 10**9
+VERIFY_S = 120.0
 
 
 class Recorder:

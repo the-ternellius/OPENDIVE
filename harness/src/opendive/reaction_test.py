@@ -52,7 +52,8 @@ class Board(NSView):
         self.continuous, self.pending = True, False  # pending: the new square is not painted yet
         self.clock_from_paint = True  # False: from the draw command (Nexting-ai's way)
         self.hits = self.misses = 0
-        self.times = []  # (drawn_at, handled) per hit, time.monotonic
+        self.times = []  # (drawn_at, handled, event timestamp) per hit, time.monotonic / system uptime
+        self.skip, self.refresh = 3, 120.0
         self.running, self.ends_at = False, 0.0
         return self
 
@@ -98,7 +99,7 @@ class Board(NSView):
         if cell == self.cell:
             self.hits += 1
             self.reactions.append((now - self.drawn_at) * 1000)
-            self.times.append((self.drawn_at, now))
+            self.times.append((self.drawn_at, now, float(event.timestamp())))  # the system's own time of the event
             self.light()
         else:
             self.misses += 1
@@ -126,10 +127,18 @@ class Board(NSView):
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(5.0, NSApp, "terminate:", None, False)
         self.setNeedsDisplay_(True)
         self.show()
-        ordered = sorted(self.reactions)
+        counted = self.reactions[self.skip:]  # after the warm-up hits, as Nexting averages
+        ordered = sorted(counted)
+        frame_ms = 1000.0 / self.refresh
+        frames: dict[str, int] = {}
+        for r in counted:  # how many display frames each reaction took: the result moves a whole frame at a time
+            key = str(max(1, round(r / frame_ms)))
+            frames[key] = frames.get(key, 0) + 1
         RESULT.parent.mkdir(parents=True, exist_ok=True)
         RESULT.write_text(json.dumps({
-            "grid": self.grid, "hits": self.hits, "misses": self.misses,
+            "grid": self.grid, "hits": self.hits, "misses": self.misses, "warm_up_skipped": self.skip,
+            "refresh_hz": self.refresh, "frames": dict(sorted(frames.items(), key=lambda kv: int(kv[0]))),
+            "avg_all_ms": round(sum(self.reactions) / len(self.reactions), 2) if self.reactions else None,
             "clock": ("from the paint" if self.clock_from_paint else "from the draw command")
                      + (", continuous repaint" if self.continuous else ", repaint on change"),
             "avg_ms": round(sum(ordered) / len(ordered), 2) if ordered else None,
@@ -146,6 +155,7 @@ def main() -> None:
     parser.add_argument("--grid", type=int, default=16)
     parser.add_argument("--start-after", type=float, default=3)
     parser.add_argument("--on-change", action="store_true", help="repaint only on changes; clock from the draw command")
+    parser.add_argument("--skip", type=int, default=3, help="warm-up hits left out of the averages (Nexting: 3)")
     parser.add_argument("--clock", choices=("paint", "command"), default="paint",
                         help="start each reaction when the square is painted (Rikinshah787) or at the draw command (Nexting)")
     args = parser.parse_args()
@@ -155,6 +165,10 @@ def main() -> None:
         NSMakeRect(300, 200, SIDE, SIDE), NSWindowStyleMaskTitled | NSWindowStyleMaskClosable, NSBackingStoreBuffered, False)
     board = Board.alloc().initWithFrame_(NSMakeRect(0, 0, SIDE, SIDE))
     board.grid = args.grid
+    board.skip = max(0, args.skip)
+    from AppKit import NSScreen
+
+    board.refresh = float(NSScreen.mainScreen().maximumFramesPerSecond() or 60)
     board.continuous = not args.on_change
     board.clock_from_paint = board.continuous and args.clock == "paint"
     if board.continuous:  # repaint every frame, like an immediate-mode test window

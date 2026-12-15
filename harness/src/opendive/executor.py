@@ -610,7 +610,7 @@ class Executor:
         if target is None:
             return [], "no target learned"
         app = self.pointer_app
-        state = {"windows": [], "seen": 0.0, "front": 0.0, "condition": 0.0}
+        state: dict = {"windows": [], "seen": 0.0, "reason": None}
 
         def windows() -> list[dict]:
             if time.monotonic() - state["seen"] > 0.3:
@@ -620,25 +620,29 @@ class Executor:
         own = next((w for w in windows() if w["owner"] == app and w["w"] > 80 and w["h"] > 80), None)
         region = (own["x"], own["y"], own["x"] + own["w"], own["y"] + own["h"]) if own else None
 
+        # The slower checks (the app in front, the step's end condition) run on their own thread and leave a reason:
+        # on the reflex's thread each one could hold a frame past its click (Fable's review of the click logs).
+        def watch_checks() -> None:
+            while not watch.done.wait(0.25):
+                with contextlib.suppress(Exception):
+                    front = self.desktop.frontmost_app()  # None (a moment the system could not say) is not a change
+                    if front is not None and front.name != app and front.name not in SELF_APP_NAMES:
+                        state["reason"] = f"{front.name} came to the front"
+                        return
+                    if until and self._condition(until)[0]:
+                        state["reason"] = "the end condition is met"
+                        return
+
         def check() -> str | None:
             if self.stopped.is_set():
                 return "stopped"
             if self.user_mouse is not None and self.pointer_interrupted.is_set():
                 return "interrupted by the user's mouse"
-            now = time.monotonic()
-            if now - state["front"] > 0.3:
-                state["front"] = now
-                front = self.desktop.frontmost_app()  # None (a moment the system could not say) is not a change
-                if front is not None and front.name != app and front.name not in SELF_APP_NAMES:
-                    return f"{front.name} came to the front"
-            if until and now - state["condition"] > 0.5:
-                state["condition"] = now
-                if self._condition(until)[0]:
-                    return "the end condition is met"
-            return None
+            return state.get("reason")
 
         watch = _WindowWatch()
         known = {w["id"] for w in watch.windows}
+        threading.Thread(target=watch_checks, daemon=True).start()  # stops with the window watch (watch.done)
         front_now = await asyncio.to_thread(self.desktop.frontmost_app)
         app_pid = getattr(front_now, "pid", None) if front_now is not None and front_now.name == app else None
 
