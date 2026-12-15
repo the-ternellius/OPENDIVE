@@ -33,15 +33,15 @@ class ActionSpeed(str, Enum):
 
 @dataclass(frozen=True)
 class Pace:
-    settle_s: float  # pause after each action so the UI can catch up
+    settle_s: float  # after each action: wait until the screen stops changing, at most this long
     type_chunk: int  # UTF-16 units per synthetic key event
     type_gap_s: float  # gap between typing chunks
     app_wait_s: float  # longest wait for an app to come to the front
 
 
 PACES = {
-    ActionSpeed.DELIBERATE: Pace(settle_s=0.35, type_chunk=1, type_gap_s=0.02, app_wait_s=4.0),
-    ActionSpeed.BALANCED: Pace(settle_s=0.08, type_chunk=8, type_gap_s=0.004, app_wait_s=3.0),
+    ActionSpeed.DELIBERATE: Pace(settle_s=1.2, type_chunk=1, type_gap_s=0.02, app_wait_s=4.0),
+    ActionSpeed.BALANCED: Pace(settle_s=0.4, type_chunk=8, type_gap_s=0.004, app_wait_s=3.0),
     ActionSpeed.FAST: Pace(settle_s=0.0, type_chunk=20, type_gap_s=0.0, app_wait_s=2.5),
 }
 

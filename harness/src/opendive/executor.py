@@ -45,6 +45,29 @@ class StepFailed(RuntimeError):
     pass
 
 
+SETTLE_POLL_S = 0.035  # about one frame of the 30 fps live stream
+SETTLE_FALLBACK_S = 0.08  # without a live stream: a short fixed pause
+SETTLE_MIN_S = 0.04  # always give the app this long to start reacting
+
+
+def _fingerprint(jpeg: bytes) -> bytes:
+    import io
+
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(jpeg))
+    image.draft("L", (64, 40))
+    return image.convert("L").resize((64, 40)).tobytes()
+
+
+def _same(a: bytes, b: bytes, level: int = 10, share: float = 0.002) -> bool:
+    """Two small grey frames are the same screen when at most `share` of their pixels moved more than `level`."""
+    if len(a) != len(b):
+        return False
+    changed = sum(1 for x, y in zip(a, b) if abs(x - y) > level)
+    return changed <= share * len(a)
+
+
 MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
 
 
@@ -177,10 +200,34 @@ class Executor:
         self.bus.emit("step", id=step_id, label=action.label, status="ok" if result.ok else "fail", ms=ms,
                       detail=result.detail)  # fmt: skip
         if result.ok and self.settings.pace.settle_s:
-            await asyncio.sleep(self.settings.pace.settle_s)
+            await self._settle(self.settings.pace.settle_s)
         return result
 
     # -- helpers
+
+    async def _settle(self, longest_s: float) -> None:
+        """Wait until the screen stops changing after a step (two fresh frames in a row look the same), at most
+        longest_s. A quick UI costs a frame or two (~70 ms); a slow one gets the time it needs to finish drawing."""
+        frames = getattr(self.hand, "frame_jpeg", None) if self.hand is not None else None
+        if frames is None:
+            await asyncio.sleep(min(longest_s, SETTLE_FALLBACK_S))
+            return
+        deadline = time.monotonic() + longest_s
+        await asyncio.sleep(SETTLE_MIN_S)  # let the app start reacting before judging stillness
+        previous, last_bytes = None, None
+        while time.monotonic() < deadline and not self.stopped.is_set():
+            await asyncio.sleep(SETTLE_POLL_S)
+            jpeg = await asyncio.to_thread(frames, 256, 50)
+            if jpeg is None:
+                await asyncio.sleep(min(longest_s, SETTLE_FALLBACK_S))
+                return
+            if jpeg is last_bytes:
+                continue  # not a new frame yet
+            last_bytes = jpeg
+            current = await asyncio.to_thread(_fingerprint, jpeg)
+            if previous is not None and _same(previous, current):
+                return
+            previous = current
 
     def _cursor(self, x: float, y: float, action: str) -> None:
         self.focus = (x, y)
