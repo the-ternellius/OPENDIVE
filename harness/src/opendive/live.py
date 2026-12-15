@@ -50,6 +50,8 @@ FRAME_MIN_GAP_S = 1.0  # Gemini Live takes at most one frame a second
 KEY_FRAME_S = 20.0  # an unchanged screen is still sent this often (keeps the session from timing out idle)
 FRAME_CHANGE = 2.0  # mean absolute difference (0-255) of a small grey thumbnail that counts as a change
 FRAME_SIDE = 1024
+HOLD_CHANGE = 30.0  # a step that changes the thumbnail this much (a new page, a dialog) holds the rest of its lines
+LOOKING_KINDS = frozenset({"click", "pointer", "press"})  # steps that should visibly change something
 LOOK_LIMIT = 6000  # characters of the screen digest returned by `look`
 RECONNECT_DELAYS = (0.2, 1.0, 3.0, 8.0)
 
@@ -329,6 +331,27 @@ class LiveMode:
                 shot = self.agent.desktop.screenshot_jpeg(FRAME_SIDE)
         return shot
 
+    async def _thumb(self) -> Any:
+        try:
+            jpeg = await asyncio.to_thread(self._frame)
+            return await asyncio.to_thread(thumbnail, jpeg) if jpeg is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _push_frame(self) -> None:
+        """Send the current frame now, outside the once-a-second schedule (after actions)."""
+        if not self.ready.is_set():
+            return
+        try:
+            jpeg = await asyncio.to_thread(self._frame)
+            if jpeg is None:
+                return
+            self.last_thumb, self.last_frame_at = await asyncio.to_thread(thumbnail, jpeg), time.monotonic()
+        except Exception:  # noqa: BLE001
+            return
+        self.stats["frames"] += 1
+        await self._send({"realtimeInput": {"video": {"data": base64.b64encode(jpeg).decode(), "mimeType": "image/jpeg"}}})
+
     async def _frame_loop(self) -> None:
         while self.on:
             await asyncio.sleep(FRAME_MIN_GAP_S)
@@ -452,15 +475,25 @@ class LiveMode:
                         continue
                     if not isinstance(item, Action):
                         continue  # title, say, check, done: the live model talks and decides by itself
+                    before = await self._thumb()
                     result = await executor.run(item, frontmost)
-                    results.append(f"{item.label}: {'ok' if result.ok else 'FAILED'} - {result.detail}")
+                    after = await self._thumb()
+                    moved = changed(before, after) if before is not None and after is not None else None  # None: no frames
+                    quiet = moved is not None and moved < FRAME_CHANGE
+                    note = " (the screen did not change)" if result.ok and item.kind in LOOKING_KINDS and quiet else ""
+                    results.append(f"{item.label}: {'ok' if result.ok else 'FAILED'} - {result.detail}{note}")
                     if item.kind in ("open_app", "open_url", "spotlight", "focus_window"):
                         front = await asyncio.to_thread(agent.desktop.frontmost_app)
                         frontmost = front.name if front is not None else frontmost
                     if not result.ok:
                         break
+                    if moved is not None and moved >= HOLD_CHANGE and line is not steps.splitlines()[-1]:
+                        # planned blind: the lines after this one were written for a screen that is gone (Rikinshah787)
+                        results.append("held the remaining lines: the screen changed a lot, look at the new frame first")
+                        break
             finally:
                 self.emit("state", state="done", detail=results[-1][:200] if results else "")
+            await self._push_frame()  # the result goes back with the picture it describes, not up to a second later
         return "\n".join(results) or "no action lines"
 
     async def _look(self) -> str:

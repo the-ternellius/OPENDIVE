@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from opendive.config import Settings
+from opendive.config import glide_seconds, Settings
 from opendive.events import EventBus
 from opendive.plan import Action
 from opendive.safety import review_label, review_reason
@@ -627,6 +627,13 @@ class Executor:
 
     async def do_click(self, a: dict) -> str:
         x, y = self._click_point(a)
+        at_600 = self.settings.pace.glide_600_s
+        if at_600 > 0 and hasattr(self.desktop, "glide"):  # steerable, like Skydive's Balanced and Deliberate
+            with contextlib.suppress(Exception):
+                x0, y0 = await asyncio.to_thread(self.desktop.mouse_position)
+                seconds = glide_seconds(((x - x0) ** 2 + (y - y0) ** 2) ** 0.5, at_600)
+                self.bus.emit("cursor", action="follow")  # Pip's pointer rides on the real one while it glides
+                await asyncio.to_thread(self.desktop.glide, x, y, seconds)
         self._cursor(x, y, "click")
         await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
         self.elements = []

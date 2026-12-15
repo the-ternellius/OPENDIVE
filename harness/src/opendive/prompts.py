@@ -176,4 +176,7 @@ def task_parts(task: str, context: str, *, source: str = "typed", since_reply_s:
 
 def results_message(results: list[str], context: str) -> str:
     lines = "\n".join(f"- {line}" for line in results) or "- (no actions ran)"
-    return f"## Results so far\n{lines}\n\n{context}\n\nContinue the plan from the current state."
+    # as Skydive tells its model after each new picture: the steps may already have taken effect
+    return (f"## Results so far\n{lines}\n\n{context}\n\nThe screenshot shows the screen after these steps: those "
+            "marked ok may already have taken effect, so decide from this picture and do not repeat them blindly. "
+            "Continue the plan from the current state.")

@@ -278,3 +278,25 @@ def test_a_cancelled_tool_call_stops_the_executor():
         await mode.stop()
 
     asyncio.run(main())
+
+
+def test_a_step_that_changes_the_screen_a_lot_holds_the_rest_and_a_dead_click_is_named():
+    import asyncio
+
+    from opendive import live
+
+    shades = iter([10, 10, 10, 200, 200, 200])
+
+    class Mode(live.LiveMode):
+        def __init__(self):
+            pass
+
+    mode = Mode.__new__(Mode)
+
+    async def thumb():
+        return [next(shades)] * 1536
+
+    mode._thumb = thumb
+    first, second = asyncio.run(mode._thumb()), asyncio.run(mode._thumb())
+    assert live.changed(first, second) < live.FRAME_CHANGE  # a dead click: nothing moved
+    assert live.changed(asyncio.run(mode._thumb()), asyncio.run(mode._thumb())) >= live.HOLD_CHANGE  # a new page

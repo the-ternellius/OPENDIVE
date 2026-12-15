@@ -37,13 +37,26 @@ class Pace:
     type_chunk: int  # UTF-16 units per synthetic key event
     type_gap_s: float  # gap between typing chunks
     app_wait_s: float  # longest wait for an app to come to the front
+    # Pip's own pointer moves (clicks by pixels or points) glide to the target over this long for 600 points, timed by
+    # the logarithm of the distance like a hand (Skydive's ClickPacing); 0 jumps there at once, as Skydive's Fast does
+    glide_600_s: float = 0.0
 
 
 PACES = {
-    ActionSpeed.DELIBERATE: Pace(settle_s=1.2, type_chunk=1, type_gap_s=0.02, app_wait_s=4.0),
-    ActionSpeed.BALANCED: Pace(settle_s=0.4, type_chunk=8, type_gap_s=0.004, app_wait_s=3.0),
-    ActionSpeed.FAST: Pace(settle_s=0.0, type_chunk=20, type_gap_s=0.0, app_wait_s=2.5),
+    ActionSpeed.DELIBERATE: Pace(settle_s=1.2, type_chunk=1, type_gap_s=0.02, app_wait_s=4.0, glide_600_s=0.45),
+    ActionSpeed.BALANCED: Pace(settle_s=0.4, type_chunk=8, type_gap_s=0.004, app_wait_s=3.0, glide_600_s=0.15),
+    ActionSpeed.FAST: Pace(settle_s=0.0, type_chunk=20, type_gap_s=0.0, app_wait_s=2.5, glide_600_s=0.0),
 }
+
+
+def glide_seconds(distance: float, at_600: float) -> float:
+    """How long a pointer move of `distance` points takes: logarithmic in the distance (a short hop is slower per
+    point than a long sweep), calibrated so 600 points take `at_600`."""
+    import math
+
+    if at_600 <= 0 or distance < 2:
+        return 0.0
+    return at_600 * math.log2(1 + distance / 40) / math.log2(1 + 600 / 40)
 
 
 def load_env_file(path: Path = ENV_FILE) -> None:

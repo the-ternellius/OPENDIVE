@@ -534,6 +534,23 @@ def move(x: float, y: float) -> None:
     _post(Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, y), Quartz.kCGMouseButtonLeft))
 
 
+def glide(x: float, y: float, seconds: float) -> None:
+    """Move the pointer to (x, y) over `seconds`, easing out, in ~8 ms steps; at once when seconds is 0."""
+    if seconds <= 0:
+        move(x, y)
+        return
+    x0, y0 = mouse_position()
+    steps = max(2, int(seconds / 0.008))
+    started = time.monotonic()
+    for step in range(1, steps + 1):
+        t = step / steps
+        ease = 1 - (1 - t) ** 3
+        move(x0 + (x - x0) * ease, y0 + (y - y0) * ease)
+        wait = started + seconds * t - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+
+
 def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
     if button == "right":
         down, up, which = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight
@@ -621,9 +638,35 @@ def _post_unicode(piece: str, code: int = 0, flags: int = 0) -> None:
         _post(event)
 
 
-def type_text(text: str, chunk: int = 20, gap_s: float = 0.0) -> None:
+class TypingInterrupted(RuntimeError):
+    """Another app came to the front while typing: the rest was not typed."""
+
+
+def _front_pid() -> int | None:
+    front = NSWorkspace.sharedWorkspace().frontmostApplication()
+    return int(front.processIdentifier()) if front is not None else None
+
+
+TYPE_CHECK_EVERY = 40  # characters between checks that the same app is still in front
+
+
+def type_text(text: str, chunk: int = 20, gap_s: float = 0.0, front_pid=_front_pid) -> None:
     """ASCII goes key by key with real key codes (plus the character); other scripts (Cyrillic, emoji...) go as
-    whole unicode strings in chunks. No clipboard is touched."""
+    whole unicode strings in chunks. No clipboard is touched. If another app comes to the front while typing (a
+    dialog, the user switching apps), typing stops before the next piece and before any Enter, so the rest never
+    lands in the wrong window."""
+    start = front_pid()
+    typed = 0
+
+    def still_there(next_count: int) -> None:
+        nonlocal typed
+        if next_count // TYPE_CHECK_EVERY != typed // TYPE_CHECK_EVERY or next_count == -1:
+            now = front_pid()
+            if start is not None and now is not None and now != start:
+                raise TypingInterrupted(f"another app came to the front: typing stopped after {typed} characters")
+        if next_count >= 0:
+            typed = next_count
+
     lines = text.split("\n")
     for index, line in enumerate(lines):
         pending = ""
@@ -633,16 +676,20 @@ def type_text(text: str, chunk: int = 20, gap_s: float = 0.0) -> None:
                 pending += char
                 continue
             for piece in _chunks(pending, max(1, chunk)):
+                still_there(typed + len(piece))
                 _post_unicode(piece)
             pending = ""
+            still_there(typed + 1)
             _post_unicode(char, *key)
             if gap_s:
                 time.sleep(gap_s / 4)
         for piece in _chunks(pending, max(1, chunk)):
+            still_there(typed + len(piece))
             _post_unicode(piece)
             if gap_s:
                 time.sleep(gap_s)
         if index < len(lines) - 1:
+            still_there(-1)  # never press Enter into another app
             press_keys(["enter"])
 
 
