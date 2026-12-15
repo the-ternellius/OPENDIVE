@@ -14,8 +14,8 @@
   h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; text-align: center; letter-spacing: -0.01em; }
   #board { position: relative; width: 100%; aspect-ratio: 1; background: #0b1220;
     background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-    background-size: calc(100% / 13) calc(100% / 13); border: 1px solid var(--line); cursor: crosshair; }
-  #target { position: absolute; width: calc(100% / 13); height: calc(100% / 13); background: var(--target);
+    background-size: calc(100% / var(--n, 13)) calc(100% / var(--n, 13)); border: 1px solid var(--line); cursor: crosshair; }
+  #target { position: absolute; width: calc(100% / var(--n, 13)); height: calc(100% / var(--n, 13)); background: var(--target);
     border-radius: 2px; display: none; }
   .stats { display: grid; grid-template-columns: 64px 1fr 1fr; align-items: center; gap: 12px; margin-top: 14px; }
   .ring { width: 56px; height: 56px; border-radius: 50%; border: 3px solid var(--text); display: grid; place-items: center;
@@ -49,6 +49,7 @@
         <div>Duration<b id="final-dur">60 s</b></div>
         <div>Hits<b id="final-hits">0</b></div>
         <div>Avg. reaction<b id="final-avg">—</b></div>
+        <div>Median / p90<b id="final-median">—</b></div>
       </div>
     </div>
   </div>
@@ -57,7 +58,10 @@
   // A replica of the speed test from OpenAI's Skydive launch: a blue square jumps to a random cell of a 13x13 grid;
   // every hit moves it; 60 seconds. Reaction = from the square appearing to the click that hits it.
   // Results are also in window.clickTest and in document.title, so a harness can read them.
-  const N = 13, DURATION_S = Number(new URLSearchParams(location.search).get("s") || 60);
+  // ?n=16 gives the 16 x 16 grid other open-source projects publish their numbers on (13 is OpenAI's video)
+  const params = new URLSearchParams(location.search);
+  const N = Math.max(4, Math.min(32, Number(params.get("n")) || 13)), DURATION_S = Number(params.get("s") || 60);
+  document.documentElement.style.setProperty("--n", N);
   const board = document.getElementById("board"), target = document.getElementById("target");
   const $ = (id) => document.getElementById(id);
   const state = { running: false, started: 0, shownAt: 0, hits: 0, misses: 0, reactions: [], cell: -1 };
@@ -93,10 +97,15 @@
     $("final-dur").textContent = `${DURATION_S} s`;
     $("final-hits").textContent = state.hits;
     $("final-avg").textContent = avg === null ? "—" : `${Math.round(avg).toLocaleString()} ms`;
+    const sorted = [...state.reactions].sort((a, b) => a - b);
+    const at = (q) => sorted.length ? Math.round(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]) : null;
+    $("final-median").textContent = sorted.length ? `${at(0.5)} / ${at(0.9)} ms` : "—";
+    state.result_median_ms = at(0.5);
     $("done").style.display = "block";
     state.result = { duration_s: DURATION_S, hits: state.hits, misses: state.misses,
                      clicks_per_min: state.hits / (DURATION_S / 60), avg_reaction_ms: avg };
-    document.title = `Click test · done · ${state.hits} hits · ${avg === null ? "—" : Math.round(avg) + " ms"}`;
+    document.title = `Click test · done · ${state.hits} hits · ${avg === null ? "—" : Math.round(avg) + " ms"}` +
+      (sorted.length ? ` · median ${at(0.5)} ms · misses ${state.misses}` : "");
   }
 
   target.addEventListener("pointerdown", (event) => {
