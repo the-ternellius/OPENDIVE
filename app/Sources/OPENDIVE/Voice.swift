@@ -33,8 +33,38 @@ final class VoiceInput {
     private var onDevice = true
     private var retryWork: DispatchWorkItem?
 
+    // the fast recognizer (tinyasr helper), when installed
+    private var fast: FastRecognizer?
+    private var fastSingleLanguage = true
+    private var fastCommitted: [String] = []
+    private var fastPartial: [String] = []
+    private var fastFinalUntil = 0.0  // audio time already delivered as a final phrase
+    private var fastLastEnd = 0.0
+    private var fastAwaitingCommit = false
+    private var fastTimer: Timer?
+    private var localeIdentifier: String?
+
     func start(localeIdentifier: String?) {
         guard !running else { return }
+        self.localeIdentifier = localeIdentifier
+        if FastRecognizer.isWanted {
+            AVCaptureDevice.requestAccess(for: .audio) { granted in
+                Task { @MainActor in
+                    guard granted else {
+                        self.onError?("Microphone access is off (System Settings → Privacy → Microphone)")
+                        return
+                    }
+                    if !self.beginFast(localeIdentifier: localeIdentifier) {
+                        self.startApple(localeIdentifier: localeIdentifier)
+                    }
+                }
+            }
+            return
+        }
+        startApple(localeIdentifier: localeIdentifier)
+    }
+
+    private func startApple(localeIdentifier: String?) {
         SFSpeechRecognizer.requestAuthorization { status in
             Task { @MainActor in
                 guard status == .authorized else {
@@ -145,6 +175,153 @@ final class VoiceInput {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
+    // MARK: - fast recognizer (tinyasr)
+
+    /// A chosen voice language means one language: the end of a phrase is final about 0.3 s after the last word.
+    /// "System" listens in all of the user's languages and waits for the surest text (about 0.6-0.9 s).
+    private func beginFast(localeIdentifier: String?) -> Bool {
+        let langs: [String]
+        if let localeIdentifier, let code = Locale(identifier: localeIdentifier).language.languageCode?.identifier {
+            langs = [code]
+        } else {
+            var codes: [String] = []
+            for id in Locale.preferredLanguages {
+                if let code = Locale(identifier: id).language.languageCode?.identifier, !codes.contains(code) {
+                    codes.append(code)
+                }
+            }
+            langs = Array(codes.prefix(3))
+        }
+        fastSingleLanguage = langs.count == 1
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        let recognizer = FastRecognizer()
+        recognizer.onEvents = { [weak self] events in self?.handleFast(events) }
+        recognizer.onExit = { [weak self, weak recognizer] status in
+            guard let self, let recognizer, self.fast === recognizer else { return }
+            self.onLog?("fast recognizer exited (\(status)); using Apple's")
+            self.stop()
+            self.startApple(localeIdentifier: self.localeIdentifier)
+        }
+        do {
+            try recognizer.start(langs: langs, inputFormat: format)
+        } catch {
+            onLog?("fast recognizer did not start: \(error.localizedDescription)")
+            return false
+        }
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            recognizer.feed(buffer)
+            let level = Self.rms(buffer)
+            Task { @MainActor in
+                guard let self else { return }
+                self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
+            }
+        }
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            recognizer.stop()
+            onError?("Microphone failed: \(error.localizedDescription)")
+            return false
+        }
+        fast = recognizer
+        running = true
+        resetFastPhrase()
+        fastFinalUntil = 0
+        onLog?("voice started: fast recognizer (tinyasr), languages \(langs.joined(separator: ","))")
+        return true
+    }
+
+    private var fastText: String {
+        var text = (fastCommitted + fastPartial).filter { $0 != "\n" }.joined(separator: " ")
+        while text.hasSuffix(".") && text.hasSuffix("...") { text.removeLast(3) }  // "...": the speaker goes on
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func words(_ list: Any?) -> [[String: Any]] { list as? [[String: Any]] ?? [] }
+
+    private func handleFast(_ events: [[String: Any]]) {
+        guard fast != nil else { return }
+        for event in events {
+            switch event["type"] as? String {
+            case "partial":
+                let open = words(event["open"]) + words(event["tail"])
+                fastPartial = open.compactMap { $0["text"] as? String }
+                if let end = open.last?["end"] as? Double { fastLastEnd = max(fastLastEnd, end) }
+                fastChanged()
+            case "commit":
+                let fresh = words(event["words"]).filter { ($0["start"] as? Double ?? 0) >= fastFinalUntil - 0.05 }
+                fastCommitted += fresh.compactMap { $0["text"] as? String }
+                fastPartial = []
+                if let end = fresh.last?["end"] as? Double { fastLastEnd = max(fastLastEnd, end) }
+                if fastAwaitingCommit {
+                    finishFast(until: fastLastEnd)
+                } else {
+                    fastChanged()
+                }
+            case "eou":
+                let p = event["p"] as? Double ?? 0
+                let at = event["at"] as? Double ?? fastLastEnd
+                guard !fastText.isEmpty else { continue }
+                if p > 0.5 {
+                    if fastSingleLanguage {
+                        finishFast(until: at)
+                    } else {  // several languages: the surest text comes with the commit, a moment later
+                        fastAwaitingCommit = true
+                        armFastTimer(1.0) { $0.finishFast(until: at) }
+                    }
+                } else {
+                    onPause?(fastText)
+                }
+            case "language":
+                onLog?("fast recognizer: language \(event["lang"] as? String ?? "?")")
+            case "ready":
+                onLog?("fast recognizer ready: \(event["langs"] ?? "")")
+            case "error":
+                onLog?("fast recognizer error: \(event["detail"] as? String ?? "?")")
+            default:
+                break
+            }
+        }
+    }
+
+    private func fastChanged() {
+        let text = fastText
+        guard Date() >= suppressedUntil, !text.isEmpty, text != lastText else { return }
+        lastText = text
+        onPartial?(text)
+        if !fastAwaitingCommit {
+            armFastTimer(1.6) { $0.finishFast(until: $0.fastLastEnd) }  // no end-of-turn signal: end it anyway
+        }
+    }
+
+    private func armFastTimer(_ seconds: TimeInterval, _ action: @escaping @MainActor (VoiceInput) -> Void) {
+        fastTimer?.invalidate()
+        fastTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                action(self)
+            }
+        }
+    }
+
+    private func finishFast(until: Double) {
+        let text = fastText
+        fastFinalUntil = max(fastFinalUntil, until)
+        resetFastPhrase()
+        if !text.isEmpty && Date() >= suppressedUntil { onFinal?(text) }
+    }
+
+    private func resetFastPhrase() {
+        fastTimer?.invalidate()
+        fastCommitted = []
+        fastPartial = []
+        fastAwaitingCommit = false
+        lastText = ""
+    }
+
     private func armSilenceTimer() {
         silenceTimer?.invalidate()
         pauseTimer?.invalidate()
@@ -170,12 +347,22 @@ final class VoiceInput {
     /// Ignore the microphone for a while (while OPENDIVE itself speaks).
     func suppress(for seconds: TimeInterval) {
         suppressedUntil = Date().addingTimeInterval(seconds)
-        if !lastText.isEmpty { newUtterance() }
+        if fast != nil {
+            fastFinalUntil = max(fastFinalUntil, fastLastEnd + seconds)  // OPENDIVE's own voice is not a request
+            resetFastPhrase()
+        } else if !lastText.isEmpty {
+            newUtterance()
+        }
     }
 
     func stop() {
         guard running else { return }
         running = false
+        if let fast {
+            self.fast = nil
+            fast.stop()
+            resetFastPhrase()
+        }
         retryWork?.cancel()
         silenceTimer?.invalidate()
         task?.cancel()

@@ -33,7 +33,7 @@ Say what you want in your own words. OPENDIVE plans it with a streaming LLM, run
 ## Highlights
 
 - **Always listening, acts only when you mean it.** Talk to your stream chat or a friend; Pip acts on requests meant for him, and "Pip, …" always counts.
-- **Starts before you finish.** The plan is drafted during pauses in your speech and runs as soon as the sentence matches.
+- **Starts before you finish.** Pip plans while you talk and opens the app or page before your last word; the sentence is over about 0.3 s after you stop, thanks to the on-device [tinyasr](asr/README.md) recognizer.
 - **Fast paths first.** Accessibility presses, real key-code typing, menus and LaunchServices take milliseconds; the VLA handles only gestures.
 - **Shows its work.** A coral agent cursor, word-by-word captions where it worked, and circles, boxes and arrows over any app.
 - **Remembers and finds its way.** Session and long-term memory, instant window switching across desktops and displays, games with timed key holds.
@@ -98,4 +98,4 @@ Risky steps wait for your confirmation, flagged by the planner and by an indepen
 
 Dexter-1 is by Steelman Labs (Apache-2.0). OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Pip, the palette and the cursor are OPENDIVE's own.
 
-OPENDIVE is licensed under the [Apache License 2.0](LICENSE).
+OPENDIVE is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.

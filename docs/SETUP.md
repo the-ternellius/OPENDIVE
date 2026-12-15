@@ -38,6 +38,16 @@ To measure the planner's speed without acting on the screen:
 cd harness && uv run opendive run "Open Safari and search for the weather in Moscow" --dry-run --repeat 5
 ```
 
+## Fast voice (tinyasr)
+
+`./scripts/setup.sh` also builds the fast on-device recognizer when Rust is installed; on its own:
+
+```bash
+./scripts/setup-asr.sh
+```
+
+It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Pip listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OPENDIVE uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
+
 ## Settings window (menu bar → Settings…)
 
 In Pip's menu in the menu bar, choose **Settings…** (⌘,):

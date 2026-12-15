@@ -11,6 +11,12 @@ echo "→ harness"
 
 echo "→ app"
 "$ROOT/scripts/build-app.sh"
+echo "→ fast speech recognizer (tinyasr)"
+if command -v cargo > /dev/null; then
+  "$ROOT/scripts/setup-asr.sh" || echo "   skipped: setup-asr.sh failed; OPENDIVE will use Apple's recognizer"
+else
+  echo "   skipped: install Rust (https://rustup.rs) and run scripts/setup-asr.sh for faster, multilingual voice"
+fi
 
 mkdir -p "$HOME/.opendive"
 if [[ ! -f "$HOME/.opendive/env" ]]; then

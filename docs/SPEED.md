@@ -14,4 +14,6 @@ Skydive is fast because it doesn't loop "screenshot → think → click → scre
 
 The honest truth about Dexter: according to its authors, one VLA step takes 700 ms or more on a Mac (MLX), and some gestures fail. We measured about 1 s per step on a base M3. On a 4090-class GPU a prediction comes roughly every 133 ms. For the hand to move at Skydive's pace, run the Dexter server on a GPU (for example RunPod; see Dexter's README) or use their hosted Dexter-1 4B. Many tasks don't need the VLA at all: the fast paths from point 3 cover them.
 
+8. **Acting before the last word.** Every partial transcript is planned (a few plans a second at most), and safe first steps (open an app or a page, bring a window forward) start before you finish talking. The on-device tinyasr recognizer ends a phrase about 0.3 s after the last word instead of waiting for a fixed silence.
+
 Measured numbers for OPENDIVE and for Skydive are in [SKYDIVE_TIMING.md](SKYDIVE_TIMING.md).
