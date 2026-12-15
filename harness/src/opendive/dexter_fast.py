@@ -153,6 +153,118 @@ def _attention(attn, x, cos, sin, cache, offset: int):
     return attn.o_proj(out * mx.sigmoid(gate.reshape(batch, length, -1))), (key, value)
 
 
+# One Metal kernel for a whole gated-delta layer step, in place of the stock path (which runs L2 normalization,
+# exp and float32 casts as separate passes over q, k and v, then a kernel with one thread per state element).
+# It reads q, k and v straight out of the layer's mixed projection, normalizes them and takes exp of the decay as it
+# goes, keeps R rows of the state per SIMD group so the whole grid is resident on the GPU at once, and fetches step
+# t + 1 while step t is computed. Same recurrence, same float32 state; results match the stock kernel to ~2e-7.
+# About 2x faster per layer at 600-1100 tokens on a base M3. Turn it off with OPENDIVE_DEXTER_FUSED_DELTA=0.
+FUSED_DELTA = os.environ.get("OPENDIVE_DEXTER_FUSED_DELTA", "1") != "0"
+FUSED_ROWS, FUSED_GROUPS = 8, 2
+FUSED_DELTA_SOURCE = """
+    auto n = thread_position_in_grid.z;
+    auto b_idx = n / Hv;
+    auto hv_idx = n % Hv;
+    auto hk_idx = hv_idx / (Hv / Hk);
+    auto lane = thread_position_in_threadgroup.x;
+    auto row0 = thread_position_in_grid.y * R;
+    const float qscale = 1.0f / metal::precise::sqrt(float(Dk));
+
+    auto base = mixed + b_idx * T * W;
+    auto q_ = base + hk_idx * Dk + PER_LANE * lane;
+    auto k_ = base + Hk * Dk + hk_idx * Dk + PER_LANE * lane;
+    auto v_ = base + 2 * Hk * Dk + hv_idx * Dv + row0;
+    auto ld_ = log_decay + b_idx * T * Hv + hv_idx;
+    auto beta_ = beta + b_idx * T * Hv + hv_idx;
+    auto y_ = y + (b_idx * T * Hv + hv_idx) * Dv + row0;
+
+    float state[R][PER_LANE];
+    for (int r = 0; r < R; ++r) {
+        auto row_in = state_in + (n * Dv + row0 + r) * Dk + PER_LANE * lane;
+        for (int i = 0; i < PER_LANE; ++i) state[r][i] = row_in[i];
+    }
+    float kk[PER_LANE], qq[PER_LANE], vv[R];
+    float gate = 0.0f, bt = 0.0f, kq = 0.0f;
+    #define FETCH(t, KK, QQ, VV, GATE, BT, KQ) { \\
+        float ksum = 0.0f, qsum = 0.0f; \\
+        for (int i = 0; i < PER_LANE; ++i) { \\
+            KK[i] = static_cast<float>(k_[(t) * W + i]); \\
+            QQ[i] = static_cast<float>(q_[(t) * W + i]); \\
+            ksum += KK[i] * KK[i]; qsum += QQ[i] * QQ[i]; \\
+        } \\
+        float kn = metal::precise::rsqrt(simd_sum(ksum) + 1e-6f); \\
+        float qn = metal::precise::rsqrt(simd_sum(qsum) + 1e-6f) * qscale; \\
+        float dot = 0.0f; \\
+        for (int i = 0; i < PER_LANE; ++i) { KK[i] *= kn; QQ[i] *= qn; dot += KK[i] * QQ[i]; } \\
+        KQ = simd_sum(dot); \\
+        for (int r = 0; r < R; ++r) VV[r] = static_cast<float>(v_[(t) * W + r]); \\
+        GATE = metal::precise::exp(static_cast<float>(ld_[(t) * Hv])); \\
+        BT = static_cast<float>(beta_[(t) * Hv]); \\
+    }
+    if (T > 0) FETCH(0, kk, qq, vv, gate, bt, kq);
+    for (int t = 0; t < T; ++t) {
+        float kn_[PER_LANE], qn_[PER_LANE], vn_[R], gn = 0.0f, bn = 0.0f, kqn = 0.0f;
+        int tn = min(t + 1, (int)T - 1);
+        FETCH(tn, kn_, qn_, vn_, gn, bn, kqn);
+        float sk[R], sq[R];
+        for (int r = 0; r < R; ++r) {
+            float a = 0.0f, c = 0.0f;
+            for (int i = 0; i < PER_LANE; ++i) { a += state[r][i] * kk[i]; c += state[r][i] * qq[i]; }
+            sk[r] = simd_sum(a);
+            sq[r] = simd_sum(c);
+        }
+        float out_lane = 0.0f;
+        for (int r = 0; r < R; ++r) {
+            float delta = (vv[r] - gate * sk[r]) * bt;
+            for (int i = 0; i < PER_LANE; ++i) state[r][i] = gate * state[r][i] + kk[i] * delta;
+            float o = gate * sq[r] + delta * kq;
+            if (lane == r) out_lane = o;
+        }
+        if (lane < R) y_[t * Hv * Dv + lane] = out_lane;
+        for (int i = 0; i < PER_LANE; ++i) { kk[i] = kn_[i]; qq[i] = qn_[i]; }
+        for (int r = 0; r < R; ++r) vv[r] = vn_[r];
+        gate = gn; bt = bn; kq = kqn;
+    }
+    #undef FETCH
+    for (int r = 0; r < R; ++r) {
+        auto row_out = state_out + (n * Dv + row0 + r) * Dk + PER_LANE * lane;
+        for (int i = 0; i < PER_LANE; ++i) row_out[i] = state[r][i];
+    }
+"""
+_fused_kernel = None
+
+
+def fused_delta_fits(key_heads: int, key_dim: int, value_heads: int, value_dim: int) -> bool:
+    """The fused kernel's layout assumptions: 32 lanes split the key dimension, R state rows per SIMD group."""
+    return (FUSED_DELTA and key_dim % 32 == 0 and value_dim % FUSED_ROWS == 0
+            and value_heads % key_heads == 0 and FUSED_ROWS <= 32)  # fmt: skip
+
+
+def fused_gated_delta(mixed, log_decay, beta, state, key_heads: int, key_dim: int, value_heads: int, value_dim: int):
+    """The gated-delta recurrence over (B, T, 2*Hk*Dk + Hv*Dv) `mixed` (q, k, v side by side, after conv and SiLU).
+    Returns (y as float32 (B, T, Hv, Dv), new state (B, Hv, Dv, Dk)), like dexter_mlx's gated_delta_rule."""
+    import mlx.core as mx
+
+    global _fused_kernel
+    if _fused_kernel is None:
+        _fused_kernel = mx.fast.metal_kernel(
+            name="opendive_gated_delta_fused",
+            input_names=["mixed", "log_decay", "beta", "state_in", "T"],
+            output_names=["y", "state_out"],
+            source=FUSED_DELTA_SOURCE,
+        )
+    batch, length, width = mixed.shape
+    return _fused_kernel(
+        inputs=[mixed, log_decay.astype(mx.float32), beta.astype(mx.float32), state.astype(mx.float32), length],
+        template=[("Hk", key_heads), ("Hv", value_heads), ("Dk", key_dim), ("Dv", value_dim),
+                  ("PER_LANE", key_dim // 32), ("R", FUSED_ROWS), ("W", width)],  # fmt: skip
+        grid=(32, value_dim // FUSED_ROWS, batch * value_heads),
+        threadgroup=(32, FUSED_GROUPS, 1),
+        output_shapes=[(batch, length, value_heads, value_dim), state.shape],
+        output_dtypes=[mx.float32, mx.float32],
+    )
+
+
 def _gated_delta(net, x, cache):
     import mlx.core as mx
     import mlx.nn as nn
@@ -170,14 +282,20 @@ def _gated_delta(net, x, cache):
     padded = mx.concatenate([tail.astype(mixed.dtype), mixed], axis=1)
     new_tail = padded[:, padded.shape[1] - (shape.conv_kernel - 1) :]
     mixed = nn.silu(mx.conv1d(padded, net.conv_weight.astype(mixed.dtype), groups=mixed.shape[-1]))
+    beta = mx.sigmoid(net.in_proj_b(x).astype(mx.float32))
+    softplus = nn.softplus(net.in_proj_a(x).astype(mx.float32) + net.dt_bias.astype(mx.float32))
+    log_decay = -mx.exp(net.A_log.astype(mx.float32)) * softplus
+    heads = (shape.linear_key_heads, shape.linear_key_dim, shape.linear_value_heads, shape.linear_value_dim)
+    if fused_delta_fits(*heads):
+        out, new_state = fused_gated_delta(mixed, log_decay, beta, state, *heads)
+        z = net.in_proj_z(x).reshape(batch, length, shape.linear_value_heads, shape.linear_value_dim)
+        out = net.norm(out.astype(x.dtype), z).reshape(batch, length, net.value_width)
+        return net.out_proj(out), (new_state, new_tail)
     query = mixed[..., : net.key_width].reshape(batch, length, shape.linear_key_heads, shape.linear_key_dim)
     key = mixed[..., net.key_width : 2 * net.key_width].reshape(
         batch, length, shape.linear_key_heads, shape.linear_key_dim
     )
     value = mixed[..., 2 * net.key_width :].reshape(batch, length, shape.linear_value_heads, shape.linear_value_dim)
-    beta = mx.sigmoid(net.in_proj_b(x).astype(mx.float32))
-    softplus = nn.softplus(net.in_proj_a(x).astype(mx.float32) + net.dt_bias.astype(mx.float32))
-    log_decay = -mx.exp(net.A_log.astype(mx.float32)) * softplus
     out, new_state = gated_delta_rule(query, key, value, log_decay, beta, state)
     z = net.in_proj_z(x).reshape(batch, length, shape.linear_value_heads, shape.linear_value_dim)
     out = net.norm(out.astype(x.dtype), z).reshape(batch, length, net.value_width)

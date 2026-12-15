@@ -9,9 +9,9 @@ Measured on a base MacBook with Apple M3 (16 GB), MLX 0.32.5, Dexter-1 0.8B in b
 | vision tower, frame (1,944 patches) | 222 |
 | vision tower, fovea crop (1,764 patches) | 198 |
 | language decoder, 24 layers (18 gated-delta, 6 attention) | ~660 |
-| of which the gated-delta Metal scan itself | 7 per layer, 128 in all |
+| of which the gated-delta layers' recurrence | ~6 per layer at 1,100 tokens (~2.2 of it L2 norms, exp and float32 casts before the scan) |
 
-The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-delta scan is not the bottleneck; the projections and MLPs over ~1,100 tokens are.
+The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-delta scan is not the bottleneck; the projections and MLPs over ~1,100 tokens are. The stock scan runs one thread per state element (65,536 threads, more than a base M3 keeps resident), so its strictly sequential loop runs in several waves.
 
 ## What was tried
 
@@ -26,6 +26,7 @@ The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-de
 | **Reuse the unchanged text + frame prefix**, still screen | **512** vs 1,015 | **1.98×** | pointer Δ ≤ 0.0067 on the same frames | **yes** |
 | Same, changing screen (every step a new frame) | 980 vs 1,013 | 1.03× | pointer Δ 0.0012 | (no slowdown) |
 | Same, cursor drawn into every frame, 7-step closed loop to 4 targets on a real screenshot | 657–912 vs 1,100–1,168 | 1.3–1.7× | every target reached within 1 pt (stock: 1–2 pt); waypoints Δ ≤ 0.021 | **yes** (default) |
+| **Fused gated-delta kernel** (L2 norms, exp and the scan in one Metal kernel reading q, k, v straight from the mixed projection; 8 state rows per SIMD group; next step prefetched) | per layer 3.1 vs 6.1 at 1,100 tokens, 1.8 vs 3.4 at 600; per step 530 vs 572 in the closed loop, 505 vs 536 still screen, 948 vs 1,000 changing screen | 1.9–2.0× per layer, ~1.05–1.08× per step | state Δ ~2e-7 per layer; closed loop to 12 targets on a real screenshot: the same end point as stock for every target (±1 pt) | **yes** (default) |
 | No fovea / a smaller fovea | not measured | — | the layout requires the fovea grid and the model was trained with it | not done |
 
 Δ is the largest difference of the normalized pointer (a share of the screen). The closed-loop test moves the cursor to each waypoint, draws it into the next frame as the live stream does, and checks where the cursor ends after 7 steps.
@@ -53,5 +54,6 @@ Switches (environment variables of the server process):
 | `OPENDIVE_DEXTER_FAST` | `1` | `0` runs the stock `dexter-server` command |
 | `OPENDIVE_DEXTER_CURSOR_PATCHES` | `8` | changed patches still counted as the same screen; `0` reuses only identical frames |
 | `OPENDIVE_DEXTER_MAX_REUSE` | `6` | steps a cached frame may serve |
+| `OPENDIVE_DEXTER_FUSED_DELTA` | `1` | `0` uses the stock gated-delta kernel inside the fast path |
 
 The biggest remaining costs are the fovea encoding (~200 ms) and the decoder over the fovea and history tokens (~300 ms). On Pro/Max/M5 chips every part scales with GPU size; on a 4090 the model was trained for ~133 ms per step.
