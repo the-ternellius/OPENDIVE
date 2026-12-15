@@ -21,6 +21,7 @@ from typing import Any
 
 from opendive.config import ActionSpeed, ModelSpeed, Settings
 from opendive.events import EventBus, console_printer
+from opendive.hands import DEXTER_INSTALL_HINT, dexter_client_installed, make_hand
 
 
 def build(settings: Settings, *, dry_run: bool = False, link_confirm=None):
@@ -38,11 +39,7 @@ def build(settings: Settings, *, dry_run: bool = False, link_confirm=None):
         from opendive import desktop as real_desktop
 
         desktop = real_desktop
-        hand = None
-        if settings.dexter_url:
-            from opendive.vla import VlaHand
-
-            hand = VlaHand(settings.dexter_url, settings.dexter_key)
+        hand = make_hand(settings.dexter_url, settings.dexter_key)
         user_mouse = UserMouse()
         user_mouse.start()
 
@@ -222,7 +219,9 @@ def _doctor(settings: Settings) -> int:
         except Exception as error:  # noqa: BLE001 - missing credentials raise before any request
             line(False, f"Anthropic credentials ({type(error).__name__})",
                  "run `ant auth login`, or set ANTHROPIC_API_KEY (in ~/.opendive/env)")  # fmt: skip
-    if settings.dexter_url:
+    if settings.dexter_url and not dexter_client_installed():
+        line(False, "the Dexter-1 client is not installed", DEXTER_INSTALL_HINT)
+    elif settings.dexter_url:
         from vla_client.session import probe_server
 
         result = probe_server(settings.dexter_url, settings.dexter_key)

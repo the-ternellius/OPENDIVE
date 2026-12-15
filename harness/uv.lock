@@ -299,8 +299,8 @@ name = "importlib-metadata"
 version = "10.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lazy-importer" },
-    { name = "zipp" },
+    { name = "lazy-importer", marker = "python_full_version < '3.12'" },
+    { name = "zipp", marker = "python_full_version < '3.12'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
 wheels = [
@@ -622,8 +622,6 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
-    { name = "dexter-client" },
-    { name = "dexter-interfaces", extra = ["mac"] },
     { name = "openai" },
     { name = "pillow" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'" },
@@ -637,12 +635,14 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
+dexter = [
+    { name = "dexter-client" },
+    { name = "dexter-interfaces", extra = ["mac"] },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.75" },
-    { name = "dexter-client", git = "https://github.com/Steelman-Labs/dexter?subdirectory=client_mac&rev=959f53a545d23359ad28ee374ba9b7fcd1718692" },
-    { name = "dexter-interfaces", extras = ["mac"], git = "https://github.com/Steelman-Labs/dexter?subdirectory=interfaces&rev=959f53a545d23359ad28ee374ba9b7fcd1718692" },
     { name = "openai", specifier = ">=1.60" },
     { name = "pillow", specifier = ">=10" },
     { name = "pyobjc-framework-applicationservices", marker = "sys_platform == 'darwin'", specifier = ">=12.0,<13" },
@@ -655,6 +655,10 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
+]
+dexter = [
+    { name = "dexter-client", git = "https://github.com/Steelman-Labs/dexter?subdirectory=client_mac&rev=959f53a545d23359ad28ee374ba9b7fcd1718692" },
+    { name = "dexter-interfaces", extras = ["mac"], git = "https://github.com/Steelman-Labs/dexter?subdirectory=interfaces&rev=959f53a545d23359ad28ee374ba9b7fcd1718692" },
 ]
 
 [[package]]

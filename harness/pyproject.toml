@@ -5,13 +5,23 @@ build-backend = "hatchling.build"
 [project]
 name = "opendive"
 version = "0.1.0"
-description = "OPENDIVE harness: a fast, open computer-use loop that pairs a streaming LLM planner with the Dexter-1 VLA and macOS fast paths"
+description = "OPENDIVE: open-source voice computer use for macOS. A streaming LLM planner, macOS fast paths and the Dexter-1 pointer model"
+readme = "README.md"
 requires-python = ">=3.11,<3.14"
 license = "Apache-2.0"
+authors = [{ name = "OPENDIVE contributors" }]
+keywords = ["computer-use", "agent", "macos", "voice", "accessibility", "claude", "dexter"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: MacOS X",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Desktop Environment",
+]
 dependencies = [
-    # Dexter-1 client: hot VLA session, live screen stream, mouse playback (Apache-2.0, Steelman Labs)
-    "dexter-client",
-    "dexter-interfaces[mac]",
+    # The Dexter-1 client (hot VLA session, live screen stream, mouse playback; Apache-2.0, Steelman Labs) is not on
+    # PyPI: it is the optional "dexter" group below (uv sync installs it), see opendive/hands.py.
     "anthropic>=0.75",
     "openai>=1.60",
     "websockets>=16.0,<17",
@@ -24,14 +34,20 @@ dependencies = [
 [project.scripts]
 opendive = "opendive.__main__:main"
 
+[project.urls]
+Homepage = "https://the-ternellius.github.io/OPENDIVE/"
+Source = "https://github.com/the-ternellius/OPENDIVE"
+
 [dependency-groups]
 dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+dexter = ["dexter-client", "dexter-interfaces[mac]"]
 
 [tool.uv]
 # A uv-managed CPython is a plain executable. Homebrew's framework Python re-execs into Python.app, which registers
 # as its own GUI app: it bounces in the Dock and macOS attributes Screen Recording / Accessibility to "Python"
 # instead of OPENDIVE.
 python-preference = "only-managed"
+default-groups = ["dev", "dexter"]
 
 [tool.uv.sources]
 dexter-client = { git = "https://github.com/Steelman-Labs/dexter", rev = "959f53a545d23359ad28ee374ba9b7fcd1718692", subdirectory = "client_mac" }

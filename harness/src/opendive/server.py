@@ -279,11 +279,9 @@ class LinkServer:
         if not self.demo and old.dexter_url != settings.dexter_url:
             if self.agent.hand is not None:
                 self.agent.hand.close()
-            hand = None
-            if settings.dexter_url:
-                from opendive.vla import VlaHand
+            from opendive.hands import make_hand
 
-                hand = VlaHand(settings.dexter_url, settings.dexter_key)
+            hand = make_hand(settings.dexter_url, settings.dexter_key)
             self.agent.hand = hand
             self.agent.executor.hand = hand
 

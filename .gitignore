@@ -12,3 +12,4 @@ __pycache__/
 *.mp4
 .ruff_cache/
 .claude/settings.local.json
+harness/dist/
