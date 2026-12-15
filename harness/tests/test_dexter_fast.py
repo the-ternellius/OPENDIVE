@@ -119,3 +119,13 @@ def test_the_fused_kernel_has_an_off_switch_and_layout_limits(monkeypatch):
     assert not fast.fused_delta_fits(16, 128, 24, 128)  # value heads must group over key heads
     monkeypatch.setenv("OPENDIVE_DEXTER_FUSED_DELTA", "0")
     assert not load_fast().fused_delta_fits(16, 128, 16, 128)
+
+
+def test_without_a_neural_engine_model_frames_stay_on_mlx(tmp_path):
+    fast = load_fast()
+    ane = fast.AneFrames(folder=str(tmp_path), enabled=True)  # no bridge, no models: nothing loads
+
+    class Image:
+        height, width, patches = 36, 54, None
+
+    assert ane.models == {} and ane.encode(Image(), None) is None

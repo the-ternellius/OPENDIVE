@@ -35,6 +35,7 @@ Tried on the smaller input, 24 visible-text targets on five real screens (closed
 |---|---|---|---|---|
 | Smaller input, trained prefix order | 16–17/24 | 510–534 ms | 73–75 ms | **yes** |
 | Trained input (224→672, 60 states), same test | 11/24 | — | 503 ms | no |
+| **Frame encoder on the Neural Engine** (scripts/setup-ane.sh) | 17/24 | **398 ms** (vs 512–551) | 72 ms | **yes**, when installed |
 | Frame before the instruction (so the frame's state survives a new instruction) | 0/24 | 537 ms | 93 ms | no: the model needs the instruction first |
 | Smaller frame (327,680 px instead of 518,400) | 12/24 | 335 ms | 70 ms | no: too many misses |
 | Skip decoder layers 21–22 / 17, 18, 21, 22 / 9–10 | 15/24 / 16/24 / 11/24 | 483 / 463 / 487 ms | 69 / 65 / 70 ms | no: 5–10 % faster for fewer hits |
@@ -68,5 +69,7 @@ Switches (environment variables of the server process):
 | `OPENDIVE_DEXTER_CURSOR_PATCHES` | `8` | changed patches still counted as the same screen; `0` reuses only identical frames |
 | `OPENDIVE_DEXTER_MAX_REUSE` | `6` | steps a cached frame may serve |
 | `OPENDIVE_DEXTER_FUSED_DELTA` | `1` | `0` uses the stock gated-delta kernel inside the fast path |
+| `OPENDIVE_DEXTER_FOVEA` / `OPENDIVE_DEXTER_HISTORY` | `128:192` / `8` | the model's input size; `trained` restores 224:672 and 60 |
+| `OPENDIVE_DEXTER_ANE` | `1` | `0` keeps the frame encoder on the GPU even when `scripts/setup-ane.sh` installed the Neural Engine model |
 
 The biggest remaining costs are the fovea encoding (~200 ms) and the decoder over the fovea and history tokens (~300 ms). On Pro/Max/M5 chips every part scales with GPU size; on a 4090 the model was trained for ~133 ms per step.

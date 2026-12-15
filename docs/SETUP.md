@@ -48,6 +48,10 @@ cd harness && uv run opendive run "Open Safari and search for the weather in Mos
 
 It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Pip listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OPENDIVE uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
 
+## Dexter's frame encoder on the Neural Engine (optional)
+
+`./scripts/setup-ane.sh` builds a small Core ML bridge and converts Dexter-1's vision tower for your display into `~/.opendive/ane` (a few minutes, once). The Dexter server then encodes frames on the Neural Engine, ~87 ms instead of ~200 ms on a base M3, which makes the first step of every pointer action about 25 % faster.
+
 ## Settings window (menu bar → Settings…)
 
 In Pip's menu in the menu bar, choose **Settings…** (⌘,):

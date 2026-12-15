@@ -321,7 +321,86 @@ def run_layers(language, embeds, cos, sin, caches, offset: int):
     return centred_rms_norm(hidden, language.norm.weight, eps), new_caches
 
 
-def make_encode_prefix(backbone, cache: PrefixCache | None = None):
+# The frame encoder on the Apple Neural Engine (scripts/setup-ane.sh converts it for this display's frame grid):
+# ~87 ms instead of ~200 ms on a base M3, and the GPU stays free. Loaded in the background; MLX until it is ready,
+# and for any grid without a model. OPENDIVE_DEXTER_ANE=0 turns it off.
+ANE = os.environ.get("OPENDIVE_DEXTER_ANE", "1") != "0"
+ANE_DIR = os.path.join(os.path.expanduser("~"), ".opendive", "ane")
+ANE_HIDDEN = 1024
+
+
+class AneFrames:
+    def __init__(self, folder: str = ANE_DIR, enabled: bool = ANE) -> None:
+        import threading
+
+        self.models: dict = {}  # (height, width) -> (handle, tokens)
+        self.lib = None
+        self.lock = threading.Lock()  # one prediction at a time
+        dylib = os.path.join(folder, "libane_bridge.dylib")
+        if enabled and os.path.exists(dylib):
+            threading.Thread(target=self._load, args=(folder, dylib), name="ane-load", daemon=True).start()
+
+    def _load(self, folder: str, dylib: str) -> None:
+        import ctypes
+        import glob
+        import re
+
+        try:
+            lib = ctypes.CDLL(dylib)  # CDLL releases the GIL during calls: MLX keeps running in other threads
+            lib.ane_load.restype = ctypes.c_void_p
+            lib.ane_load.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_int]
+            lib.ane_predict.restype = ctypes.c_int
+            lib.ane_predict.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_long,
+                                        ctypes.c_char_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_long, ctypes.c_char_p,
+                                        ctypes.c_int]  # fmt: skip
+            for path in glob.glob(os.path.join(folder, "frame_*x*.mlmodelc")):
+                match = re.search(r"frame_(\d+)x(\d+)\.mlmodelc$", path)
+                if not match:
+                    continue
+                height, width = int(match.group(1)), int(match.group(2))
+                error = ctypes.create_string_buffer(512)
+                started = time.monotonic()
+                handle = lib.ane_load(path.encode(), 3, error, len(error))  # 3: CPU and Neural Engine
+                if not handle:
+                    log.warning("Neural Engine model %s not loaded: %s", path, error.value.decode())
+                    continue
+                self.models[(height, width)] = (handle, height * width // 4)
+                log.info("frame encoder for grid %dx%d on the Neural Engine, ready in %.1f s", height, width,
+                         time.monotonic() - started)  # fmt: skip
+            self.lib = lib
+        except Exception:  # noqa: BLE001 - the Neural Engine is an extra, never a reason to fail
+            log.warning("the Neural Engine bridge did not load", exc_info=True)
+
+    def encode(self, image, dtype):
+        """The frame's tokens (tokens, 1024) as an mx.array, or None when there is no model for its grid."""
+        import ctypes
+
+        import mlx.core as mx
+        import numpy as np
+
+        lib = self.lib
+        entry = self.models.get((image.height, image.width))
+        if lib is None or entry is None:
+            return None
+        handle, tokens = entry
+        try:
+            import torch
+
+            patches = torch.from_numpy(np.ascontiguousarray(image.patches)).to(torch.float16).numpy()
+        except ImportError:
+            patches = np.ascontiguousarray(image.patches, dtype=np.float16)
+        out = np.empty((tokens, ANE_HIDDEN), dtype=np.float16)
+        error = ctypes.create_string_buffer(512)
+        with self.lock:
+            status = lib.ane_predict(handle, b"patches", patches.ctypes.data, patches.shape[0], patches.shape[1],
+                                     b"tokens", out.ctypes.data, tokens, ANE_HIDDEN, error, len(error))  # fmt: skip
+        if status:
+            log.warning("Neural Engine encode failed (%d): %s; using MLX", status, error.value.decode())
+            return None
+        return mx.array(out).astype(dtype)
+
+
+def make_encode_prefix(backbone, cache: PrefixCache | None = None, ane: AneFrames | None = None):
     """A replacement for MlxBackbone.encode_prefix that reuses the unchanged leading tokens."""
     import mlx.core as mx
     import numpy as np
@@ -335,6 +414,10 @@ def make_encode_prefix(backbone, cache: PrefixCache | None = None):
 
     def encode_image(image):
         dtype = backbone.embed_tokens.weight.dtype
+        if ane is not None:
+            encoded = ane.encode(image, dtype)
+            if encoded is not None:
+                return encoded
         key = (image.patches.shape, image.height, image.width)
         if key not in compiled_vision:
             height, width = image.height, image.width
@@ -395,7 +478,7 @@ def make_encode_prefix(backbone, cache: PrefixCache | None = None):
 
 def speed_up(runner) -> PrefixCache:
     """Apply the fast path to a loaded MlxRunner: reuse in encode_prefix, and tell it which step is running."""
-    encode_prefix = make_encode_prefix(runner.backbone)
+    encode_prefix = make_encode_prefix(runner.backbone, ane=AneFrames())
     runner.backbone.encode_prefix = encode_prefix
     cache = encode_prefix.cache
     original_run = runner.run
