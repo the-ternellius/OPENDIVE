@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import logging
+import contextlib
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,6 +29,7 @@ class ScreenContext:
     # position) changes by itself every second. The planner caches the stable part (and the frame) as a prompt
     # prefix and sends the rest after it.
     stable_len: int | None = None
+    window_frame: tuple[float, float, float, float] | None = None  # the focused window when the screenshot was taken
 
     def age(self) -> float:
         return time.monotonic() - self.taken_at
@@ -74,7 +76,7 @@ def same_screen(old: ScreenContext, new: ScreenContext) -> bool:
 def reuse(old: ScreenContext, new: ScreenContext) -> ScreenContext:
     """The old context's stable digest and frame with the new one's live lines and elements."""
     return ScreenContext(old.stable + new.live, old.image, new.elements, new.app_name, new.taken_at,
-                         new.points_per_pixel, old.stable_len)  # fmt: skip
+                         new.points_per_pixel, old.stable_len, new.window_frame)  # fmt: skip
 
 
 def _frame(frame: tuple[float, float, float, float] | None) -> str:
@@ -163,6 +165,8 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         if image is None:
             image = desktop.screenshot_jpeg()
         size = _image_size(image) if image else None
+        with contextlib.suppress(Exception):  # pixel clicks are refused if this window moves before they run
+            frame = desktop.window_frame(app.pid) if app is not None else None
         if size:
             scale = (width / size[0], height / size[1])
             lines.append(f"Screenshot attached: {size[0]}x{size[1]} px (click with sx/sy in these pixels)")
@@ -184,7 +188,7 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     scale = locals().get("scale")
     text = stable + "\n" + "\n".join(live)
     return ScreenContext(text, image, elements, app.name if app else None, points_per_pixel=scale,
-                         stable_len=len(stable) + 1)  # fmt: skip
+                         stable_len=len(stable) + 1, window_frame=locals().get("frame"))  # fmt: skip
 
 
 async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,

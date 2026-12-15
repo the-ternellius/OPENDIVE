@@ -265,6 +265,15 @@ def app_element(pid: int) -> Any:
     return element
 
 
+def window_frame(pid: int) -> tuple[float, float, float, float] | None:
+    """(x, y, w, h) in points of the app's focused window, or None."""
+    window = focused_window(pid)
+    if window is None:
+        return None
+    origin, size = _point(_attr(window, "AXPosition")), _size(_attr(window, "AXSize"))
+    return (*origin, *size) if origin is not None and size is not None else None
+
+
 def focused_window(pid: int) -> Any:
     app = app_element(pid)
     return _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")

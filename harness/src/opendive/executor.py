@@ -29,6 +29,7 @@ IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
 REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
+STALE_WINDOW_PT = 6.0  # a window that moved or resized by more than this since the screenshot makes sx/sy stale
 REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex (opendive/reflex.py); 0 turns it off
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
@@ -170,6 +171,7 @@ class Executor:
         self.stopped = threading.Event()
         self.focus: tuple[float, float] | None = None  # where the agent last worked: captions appear here
         self.points_per_pixel: tuple[float, float] | None = None  # of the screenshot the planner last saw
+        self.planned_window: tuple[float, float, float, float] | None = None  # its focused window, then
         self.elements: list[Any] = []
         self.step_app: str | None = None  # the app the running step was planned on
         self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
@@ -622,8 +624,24 @@ class Executor:
         if "sx" in a:
             if self.points_per_pixel is None:
                 raise StepFailed("no screenshot to map sx/sy from; use x/y in screen points")
+            self._still_where_seen(a)
             return a["sx"] * self.points_per_pixel[0], a["sy"] * self.points_per_pixel[1]
         return a["x"], a["y"]
+
+    def _still_where_seen(self, a: dict) -> None:
+        """A pixel click is aimed from the screenshot: if the window it was planned on has moved or changed size since,
+        the pixels point somewhere else now (Freefall and computah refuse such stale targets too)."""
+        if a.get("outside") or self.planned_window is None or not hasattr(self.desktop, "window_frame"):
+            return
+        try:
+            front = self.desktop.frontmost_app()
+            now = self.desktop.window_frame(front.pid) if front is not None else None
+        except Exception:  # noqa: BLE001 - a failed check never blocks the click
+            return
+        if now is None:
+            return
+        if max(abs(p - q) for p, q in zip(now, self.planned_window)) > STALE_WINDOW_PT:
+            raise StepFailed("the window moved or changed size since the screenshot: nothing was clicked (look again)")
 
     async def do_click(self, a: dict) -> str:
         x, y = self._click_point(a)

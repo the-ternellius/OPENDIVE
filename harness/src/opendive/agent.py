@@ -662,6 +662,7 @@ class Agent:
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
             self.executor.points_per_pixel = ctx.points_per_pixel
+            self.executor.planned_window = ctx.window_frame
             replay = spec if round_index == 0 else None
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
             strong = outcome.failed

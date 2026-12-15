@@ -710,3 +710,20 @@ def test_a_pointer_until_must_name_a_condition():
         parse_item({"do": "pointer", "instruction": "Click the square", "repeat_s": 5, "until": {"colour": "red"}})
     with pytest.raises(PlanError):
         parse_item({"do": "pointer", "instruction": "Click the square", "repeat_s": 5, "until": "done"})
+
+
+async def test_a_pixel_click_is_refused_when_its_window_moved_since_the_screenshot():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    executor = agent.executor
+    executor.points_per_pixel = (1.0, 1.0)
+    executor.planned_window = (100.0, 100.0, 800.0, 600.0)
+    desktop.window_frame = lambda pid: (100.0, 100.0, 800.0, 600.0)
+    ok = await executor.run(parse_item({"do": "click", "sx": 300, "sy": 200}), "Finder")
+    assert ok.ok
+    desktop.window_frame = lambda pid: (340.0, 100.0, 800.0, 600.0)  # dragged aside before the click ran
+    stale = await executor.run(parse_item({"do": "click", "sx": 300, "sy": 200}), "Finder")
+    assert not stale.ok and "moved" in stale.detail
+    outside = await executor.run(parse_item({"do": "click", "sx": 300, "sy": 950, "outside": True}), None)
+    assert outside.ok  # a click meant for the Dock is not about this window
