@@ -5,7 +5,9 @@ lights up at a time, timed until the click the window receives. As in Rikinshah7
 continuously at the display's rate (so a ProMotion screen stays at 120 Hz) and the clock starts once the new square
 has been painted. --clock command starts the clock at the draw command instead (Nexting-ai's way: "the time from
 submitting each draw command to receiving the correct click"). --on-change also repaints only when the square moves
-(strictest: macOS then lowers the refresh rate between changes). A web page adds the browser's own
+(strictest: macOS then lowers the refresh rate between changes). --clock flush draws each new square at once and
+hands it to the window server (displayIfNeeded, then a CATransaction flush) and starts the clock after that, with no
+continuous repaint: AshtonVaughan/Skydive's way, which publishes 12.87 ms on a 75 Hz screen. A web page adds the browser's own
 rendering (Safari draws pages at about 60 fps) to every reaction, so this window lets OPENDIVE be compared on the same
 terms. The web replica of OpenAI's test (docs/bench/click-test.html) stays the comparison with Skydive.
 
@@ -51,6 +53,7 @@ class Board(NSView):
         self.grid, self.cell, self.drawn_at, self.reactions = 16, -1, 0.0, []
         self.continuous, self.pending = True, False  # pending: the new square is not painted yet
         self.clock_from_paint = True  # False: from the draw command (Nexting-ai's way)
+        self.flush = False  # draw and flush each new square at once; the clock starts after the flush
         self.hits = self.misses = 0
         self.missed: list = []  # (when, clicked cell, the target's cell, x, y in the view) per miss
         self.times = []  # (drawn_at, handled, event timestamp) per hit, time.monotonic / system uptime
@@ -88,6 +91,11 @@ class Board(NSView):
         self.cell = cell
         self.setNeedsDisplay_(True)
         self.pending = True
+        if self.flush:
+            from Quartz import CATransaction
+
+            self.displayIfNeeded()
+            CATransaction.flush()
         self.drawn_at = time.monotonic()  # the draw command (the clock's start with --on-change; else when painted)
 
     def mouseDown_(self, event):
@@ -144,8 +152,9 @@ class Board(NSView):
             "grid": self.grid, "hits": self.hits, "misses": self.misses, "missed": self.missed[:200], "warm_up_skipped": self.skip,
             "refresh_hz": self.refresh, "frames": dict(sorted(frames.items(), key=lambda kv: int(kv[0]))),
             "avg_all_ms": round(sum(self.reactions) / len(self.reactions), 2) if self.reactions else None,
-            "clock": ("from the paint" if self.clock_from_paint else "from the draw command")
-                     + (", continuous repaint" if self.continuous else ", repaint on change"),
+            "clock": ("after drawing and flushing the square, repaint on change" if self.flush else
+                      ("from the paint" if self.clock_from_paint else "from the draw command")
+                      + (", continuous repaint" if self.continuous else ", repaint on change")),
             "avg_ms": round(sum(ordered) / len(ordered), 2) if ordered else None,
             "median_ms": round(ordered[len(ordered) // 2], 2) if ordered else None,
             "p90_ms": round(ordered[int(len(ordered) * 0.9)], 2) if ordered else None,
@@ -161,8 +170,9 @@ def main() -> None:
     parser.add_argument("--start-after", type=float, default=3)
     parser.add_argument("--on-change", action="store_true", help="repaint only on changes; clock from the draw command")
     parser.add_argument("--skip", type=int, default=3, help="warm-up hits left out of the averages (Nexting: 3)")
-    parser.add_argument("--clock", choices=("paint", "command"), default="paint",
-                        help="start each reaction when the square is painted (Rikinshah787) or at the draw command (Nexting)")
+    parser.add_argument("--clock", choices=("paint", "command", "flush"), default="paint",
+                        help="start each reaction when the square is painted (Rikinshah787), at the draw command "
+                             "(Nexting) or after drawing it and flushing it to the window server (AshtonVaughan)")
     args = parser.parse_args()
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
@@ -174,7 +184,8 @@ def main() -> None:
     from AppKit import NSScreen
 
     board.refresh = float(NSScreen.mainScreen().maximumFramesPerSecond() or 60)
-    board.continuous = not args.on_change
+    board.flush = args.clock == "flush"
+    board.continuous = not args.on_change and not board.flush
     board.clock_from_paint = board.continuous and args.clock == "paint"
     if board.continuous:  # repaint every frame, like an immediate-mode test window
         NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1 / 120, board, "repaint:", None, True)
