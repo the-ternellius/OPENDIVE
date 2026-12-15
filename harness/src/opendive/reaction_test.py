@@ -109,6 +109,7 @@ class Board(NSView):
 
     def finish_(self, timer):
         self.running = False
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(5.0, NSApp, "terminate:", None, False)
         self.setNeedsDisplay_(True)
         self.show()
         ordered = sorted(self.reactions)
