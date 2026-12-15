@@ -11,10 +11,13 @@ All coordinates are global screen points, origin top-left of the main display.
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import logging
+import os
 import re
+import time
 from typing import Any
 
 import websockets
@@ -68,6 +71,27 @@ class LinkServer:
         self.pending: dict[str, asyncio.Future[bool]] = {}
         self.held: set[str] = set()  # countdowns paused because the user started talking
         self.last_status: dict[str, Any] | None = None
+        from opendive.live import LiveMode
+
+        self.live = LiveMode(agent, self.bus.emit, self.live_key)
+        self._live_has_key: bool | None = None  # cached: the status loop should not hit the Keychain every time
+
+    def live_has_key(self) -> bool:
+        if self._live_has_key is None:
+            self._live_has_key = bool(self.live_key())
+        return self._live_has_key
+
+    def live_key(self) -> str | None:
+        """The Gemini API key for Live mode: the environment first, then the Keychain."""
+        from opendive.live import KEY_ACCOUNT, KEY_ENV
+
+        for name in KEY_ENV:
+            if os.environ.get(name):
+                return os.environ[name]
+        try:
+            return self.store.keys.get(KEY_ACCOUNT)
+        except Exception:  # noqa: BLE001 - no Keychain (tests, Linux)
+            return None
 
     # -- confirmation round-trip (the executor awaits this)
 
@@ -127,6 +151,8 @@ class LinkServer:
             "busy": self.agent.busy(),
             "brain": brains.current_id(self.settings),
             "permissions": self.permissions(),
+            "live": self.live.on,
+            "live_key": self.live_has_key(),
         }
 
     def permissions(self) -> dict[str, bool | None]:
@@ -151,11 +177,58 @@ class LinkServer:
             path.write_bytes(ctx.image)
         self.bus.emit("debug_context", text=ctx.text, image=str(path) if ctx.image else None)
 
+    async def debug_frames(self, count: int, every_ms: float) -> None:
+        """Save a burst of live frames next to the logs (for tuning game reflexes)."""
+        from pathlib import Path
+
+        folder = Path.home() / "Library" / "Logs" / "OPENDIVE" / "frames"
+        folder.mkdir(parents=True, exist_ok=True)
+        hand = self.agent.hand
+        saved = 0
+        for index in range(min(count, 300)):
+            session = getattr(hand, "session", None) if hand is not None else None
+            try:
+                jpeg = await asyncio.to_thread(session.frame, None) if session is not None else None
+            except Exception:  # noqa: BLE001
+                jpeg = None
+            if jpeg:
+                (folder / f"frame_{index:03d}.jpg").write_bytes(jpeg)
+                saved += 1
+            await asyncio.sleep(every_ms / 1000)
+        self.bus.emit("debug_frames", saved=saved, folder=str(folder))
+
+    async def debug_realtime(self, message: dict) -> None:
+        """Play a fixed list of acts (held keys, buttons, mouse deltas) through the real-time loop against the live
+        screen, to check that input reaches an app and to time the loop. No model is involved."""
+        import threading
+
+        from opendive import realtime
+
+        hand = self.agent.hand
+
+        def frames() -> bytes | None:
+            session = getattr(hand, "session", None) if hand is not None else None
+            try:
+                return session.frame(None) if session is not None else None
+            except Exception:  # noqa: BLE001
+                return None
+
+        if hand is not None:
+            await asyncio.to_thread(hand.ensure_open)
+        acts = [realtime.Act.of(a.get("keys", ()), a.get("buttons", ()), a.get("dx", 0), a.get("dy", 0))
+                for a in message.get("acts", [])]  # fmt: skip
+        hz = float(message.get("hz", 20))
+        loop = realtime.Loop(frames, realtime.Script(acts), realtime.Actuator(), hz=hz)
+        seconds = float(message.get("seconds", len(acts) / hz))
+        started = time.monotonic()
+        stats = await asyncio.to_thread(loop.run, seconds, None, threading.Event())
+        self.bus.emit("debug_realtime", summary=stats.summary(time.monotonic() - started))
+
     async def test_hand(self, message: dict) -> None:
         """Play one pointer instruction through the VLA and report how long it took (Settings → Hands → Test)."""
         from opendive.plan import Action
 
-        instruction = str(message.get("instruction") or "Move the cursor to the center of the screen")
+        instruction = str(message.get("instruction") or 'Move the cursor to the "File" menu in the menu bar')
         if self.agent.busy():
             self.bus.emit("hand_test", ok=False, detail="busy with a task")
             return
@@ -254,6 +327,22 @@ class LinkServer:
                 if text:
                     source = "voice" if message.get("source") == "voice" else "typed"
                     await self.agent.submit(text, source)
+            case "live":
+                if message.get("on"):
+                    await self.live.start()
+                else:
+                    await self.live.stop()
+            case "live_audio":
+                with contextlib.suppress(ValueError, TypeError):
+                    await self.live.audio(base64.b64decode(message.get("data", "")))
+            case "live_key":
+                from opendive.live import KEY_ACCOUNT
+
+                key = str(message.get("key") or "").strip()
+                self.store.keys.set(KEY_ACCOUNT, key or None)
+                self._live_has_key = None
+                self.bus.emit("live_state", on=self.live.on, detail="key saved" if key else "key removed",
+                              has_key=self.live_has_key())  # fmt: skip
             case "stop":
                 self.agent.stop()
                 for future in self.pending.values():
@@ -287,6 +376,10 @@ class LinkServer:
                 log.info("app: %s", str(message.get("text", ""))[:500])
             case "debug_context":
                 asyncio.create_task(self.debug_context())
+            case "debug_frames":
+                asyncio.create_task(self.debug_frames(int(message.get("count", 30)), float(message.get("every_ms", 100))))
+            case "debug_realtime":
+                asyncio.create_task(self.debug_realtime(message))
             case "clear_annotations":
                 self.bus.emit("clear_annotations")
             case "ping":

@@ -13,6 +13,12 @@ final class VoiceInput {
     var onPause: ((String) -> Void)?
     /// Diagnostics (forwarded to the harness log).
     var onLog: ((String) -> Void)?
+    /// Live mode (Gemini Live): the microphone also goes out as 16 kHz PCM, and the model's voice plays here.
+    /// Set before start(); changing it needs a restart of the voice input.
+    var live = false
+    var onLiveAudio: ((Data) -> Void)?
+    private let liveAudio = LiveAudio()
+    private var playerAttached = false
 
     /// Silence that ends an utterance. Shorter when the recognizer already put a full stop or a question mark.
     var endOfUtteranceSilence: TimeInterval = 0.85
@@ -22,7 +28,9 @@ final class VoiceInput {
     private(set) var running = false
     private var suppressedUntil = Date.distantPast
 
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    private var engineMode = 0  // 0: plain, 1: Live with echo cancellation, 2: Live without it
+    private var voiceProcessingFailed = false  // echo cancellation would not start on this Mac's audio setup
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -91,10 +99,15 @@ final class VoiceInput {
             onError?("Speech recognition is unavailable for \(locale.identifier)")
             return
         }
+        let live = configureLive()  // may replace the engine: take its input node only after this
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        live?.prepare(inputFormat: format)
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            if let live, let data = live.pcm16(buffer) {
+                DispatchQueue.main.async { self?.onLiveAudio?(data) }
+            }
             let level = Self.rms(buffer)
             Task { @MainActor in
                 guard let self else { return }
@@ -106,6 +119,13 @@ final class VoiceInput {
         do {
             try engine.start()
         } catch {
+            input.removeTap(onBus: 0)
+            if self.live && engineMode == 1 {
+                voiceProcessingFailed = true
+                onLog?("echo cancellation would not start (\(error.localizedDescription)); Live runs without it")
+                begin(localeIdentifier: localeIdentifier)
+                return
+            }
             onError?("Microphone failed: \(error.localizedDescription)")
             return
         }
@@ -193,8 +213,10 @@ final class VoiceInput {
             langs = Array(codes.prefix(3))
         }
         fastSingleLanguage = langs.count == 1
+        let live = configureLive()  // may replace the engine: take its input node only after this
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        live?.prepare(inputFormat: format)
         let recognizer = FastRecognizer()
         recognizer.onEvents = { [weak self] events in self?.handleFast(events) }
         recognizer.onExit = { [weak self, weak recognizer] status in
@@ -212,6 +234,9 @@ final class VoiceInput {
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             recognizer.feed(buffer)
+            if let live, let data = live.pcm16(buffer) {
+                DispatchQueue.main.async { self?.onLiveAudio?(data) }
+            }
             let level = Self.rms(buffer)
             Task { @MainActor in
                 guard let self else { return }
@@ -223,6 +248,12 @@ final class VoiceInput {
             try engine.start()
         } catch {
             recognizer.stop()
+            input.removeTap(onBus: 0)
+            if self.live && engineMode == 1 {
+                voiceProcessingFailed = true
+                onLog?("echo cancellation would not start (\(error.localizedDescription)); Live runs without it")
+                return beginFast(localeIdentifier: localeIdentifier)
+            }
             onError?("Microphone failed: \(error.localizedDescription)")
             return false
         }
@@ -344,6 +375,53 @@ final class VoiceInput {
         if !text.isEmpty { onFinal?(text) }
     }
 
+    // MARK: - Live mode audio
+
+    /// Before the engine starts: echo cancellation and the player for Live mode, or neither. Returns the live audio
+    /// path to feed from the tap (nil when Live mode is off).
+    private func configureLive() -> LiveAudio? {
+        let mode = !live ? 0 : voiceProcessingFailed ? 2 : 1
+        if engineMode != mode {
+            // voice processing cannot be switched on an engine that has already run (-10875): start afresh
+            engine.stop()
+            engine = AVAudioEngine()
+            engineMode = mode
+            playerAttached = false
+            liveAudio.renewPlayer()
+        }
+        guard live else { return nil }
+        let input = engine.inputNode
+        do {
+            guard mode == 1 else { throw NSError(domain: "OPENDIVE", code: 1, userInfo: [NSLocalizedDescriptionKey: "it did not start before"]) }
+            if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
+            if #available(macOS 14.0, *) {  // do not turn the user's music down while Pip listens
+                input.voiceProcessingOtherAudioDuckingConfiguration =
+                    AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+            }
+            liveAudio.echoCancelled = true
+        } catch {
+            liveAudio.echoCancelled = false
+            onLog?("echo cancellation unavailable (\(error.localizedDescription)); the mic pauses while Pip speaks")
+        }
+        if !playerAttached {
+            engine.attach(liveAudio.player)
+            engine.connect(liveAudio.player, to: engine.mainMixerNode, format: LiveAudio.playFormat)
+            playerAttached = true
+        }
+        return liveAudio
+    }
+
+    /// The model's voice (24 kHz 16-bit mono PCM).
+    func playLive(_ data: Data) {
+        guard running, live else { return }
+        liveAudio.play(data)
+    }
+
+    /// The user talked over the model: stop its voice at once.
+    func interruptLive() {
+        liveAudio.interrupt()
+    }
+
     /// Ignore the microphone for a while (while OPENDIVE itself speaks).
     func suppress(for seconds: TimeInterval) {
         suppressedUntil = Date().addingTimeInterval(seconds)
@@ -367,6 +445,7 @@ final class VoiceInput {
         silenceTimer?.invalidate()
         task?.cancel()
         request?.endAudio()
+        liveAudio.interrupt()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         onLevel?(0)

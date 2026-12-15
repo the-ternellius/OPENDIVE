@@ -50,6 +50,8 @@ struct SettingsActions {
     var setDexter: (_ url: String) -> Void
     var setVoice: (_ locale: String?, _ speak: Bool) -> Void
     var setShortcut: (_ title: String) -> Void
+    var setLiveKey: (_ key: String) -> Void
+    var setLive: (_ on: Bool) -> Void
 }
 
 struct SettingsView: View {
@@ -59,6 +61,7 @@ struct SettingsView: View {
     @State private var model = ""
     @State private var key = ""
     @State private var dexter = ""
+    @State private var liveKey = ""
     @State private var loaded = false
     @State private var customModel = false
     private static let custom = "__custom__"
@@ -163,6 +166,28 @@ struct SettingsView: View {
                 Text("Hands — Dexter-1 VLA")
             } footer: {
                 Text("Empty = fast paths only. On this Mac: `uv run opendive dexter-server`. A 4090 box is ~5x faster.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Live mode", isOn: Binding(get: { state.live }, set: { actions.setLive($0) }))
+                    .disabled(!state.liveHasKey && !state.live)
+                HStack {
+                    SecureField(state.liveHasKey ? "Key saved in Keychain — type to replace" : "Gemini API key",
+                                text: $liveKey)
+                    Button("Save") {
+                        actions.setLiveKey(liveKey)
+                        liveKey = ""
+                    }
+                    .disabled(liveKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if !state.liveDetail.isEmpty {
+                    Text("Status: \(state.liveDetail)").font(.callout).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Live mode — Gemini Live")
+            } footer: {
+                Text("One realtime model hears you, watches the screen (up to one frame a second, only when it changes) and acts while it talks. Your voice and screen frames go to Google while it is on. Key from aistudio.google.com.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

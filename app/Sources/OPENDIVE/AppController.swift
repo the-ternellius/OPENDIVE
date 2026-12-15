@@ -169,6 +169,24 @@ final class AppController: NSObject, NSApplicationDelegate {
         releaseKeyboard()
     }
 
+    /// Live mode switched (by the harness's live_state, or locally): the microphone restarts with echo
+    /// cancellation and the player on, or back to the local recognizer.
+    private func setLive(on: Bool) {
+        state.live = on
+        voice.stop()
+        voice.live = on
+        startOrStopVoice()
+        if !on { state.transcript = "" }
+    }
+
+    private func requestLive(_ on: Bool) {
+        if on && !state.liveHasKey {
+            settingsWindow.show()  // a Gemini key is needed first
+            return
+        }
+        link.send(["type": "live", "on": on])
+    }
+
     private func toggleMute() {
         state.muted.toggle()
         startOrStopVoice()
@@ -203,12 +221,15 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func wireVoice() {
+        voice.onLiveAudio = { [weak self] data in
+            self?.link.send(["type": "live_audio", "data": data.base64EncodedString()])
+        }
         voice.onLevel = { [weak self] level in
             guard let self else { return }
             self.state.audioLevel = self.state.audioLevel * 0.6 + level * 0.4
         }
         voice.onPartial = { [weak self] text in
-            guard let self else { return }
+            guard let self, !self.state.live else { return }
             if self.state.transcript.isEmpty { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
             self.state.transcript = text
             // plan ahead on every partial (the harness keeps it to a few plans a second); safe first steps start
@@ -216,9 +237,11 @@ final class AppController: NSObject, NSApplicationDelegate {
             if !self.state.busy { self.state.phase = .listening }
         }
         voice.onFinal = { [weak self] text in
-            self?.submitVoice(text)
+            guard let self, !self.state.live else { return }
+            self.submitVoice(text)
         }
         voice.onPause = { [weak self] text in
+            guard self?.state.live != true else { return }
             self?.link.send(["type": "speculate", "text": text, "pause": true])  // a pause: plan ahead even in chatter
         }
         voice.onError = { [weak self] message in
@@ -255,6 +278,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             state.vlaStatus = event["vla"] as? String ?? state.vlaStatus
             if let brain = event["brain"] as? String { state.brain = brain }
             if let url = event["dexter_url"] as? String { state.dexterURL = url }
+            if let hasKey = event["live_key"] as? Bool { state.liveHasKey = hasKey }
+            if let on = event["live"] as? Bool, on != state.live { setLive(on: on) }
             if let permissions = event["permissions"] as? [String: Any] {
                 state.screenRecordingOK = permissions["screen_recording"] as? Bool
                 state.accessibilityOK = permissions["accessibility"] as? Bool
@@ -324,8 +349,23 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             state.caption(id: id, text: text, anchor: anchor, streaming: type == "say_partial")
             scheduleCaptionsHide()
-            if type == "say" && speakReplies && state.inputMode == .voice && !state.muted {
+            if type == "say" && speakReplies && state.inputMode == .voice && !state.muted && !state.live {
                 speaker.say(text, language: voiceLocale)
+            }
+        case "live_state":
+            let on = event["on"] as? Bool ?? false
+            state.liveDetail = event["detail"] as? String ?? ""
+            if let hasKey = event["has_key"] as? Bool { state.liveHasKey = hasKey }
+            if on != state.live { setLive(on: on) }
+            rebuildMenu()
+        case "live_audio":
+            if let text = event["data"] as? String, let data = Data(base64Encoded: text) { voice.playLive(data) }
+        case "live_interrupted":
+            voice.interruptLive()
+        case "live_heard":
+            if state.live {
+                state.transcript = event["text"] as? String ?? ""
+                if !state.busy { state.phase = .listening }
             }
         case "remembered":
             state.toast = "Remembered: " + (event["text"] as? String ?? "")
@@ -495,7 +535,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self?.defaults.set(title, forKey: "toggleShortcut")
                 self?.registerShortcuts()
                 self?.rebuildMenu()
-            })
+            },
+            setLiveKey: { [weak self] key in
+                self?.link.send(["type": "live_key", "key": key.trimmingCharacters(in: .whitespacesAndNewlines)])
+            },
+            setLive: { [weak self] on in self?.requestLive(on) })
     }
 
     private func rebuildMenu() {
@@ -557,6 +601,10 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.defaults.set(!self.speakReplies, forKey: "speakReplies")
             self.rebuildMenu()
+        })
+        menu.addItem(item("Live mode (Gemini)", checked: state.live) { [weak self] in
+            guard let self else { return }
+            self.requestLive(!self.state.live)
         })
         menu.addItem(.separator())
         let brainMenu = NSMenuItem(title: "Brain", action: nil, keyEquivalent: "")

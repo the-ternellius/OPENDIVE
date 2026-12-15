@@ -54,6 +54,7 @@ In Pip's menu in the menu bar, choose **Settings…** (⌘,):
 - **Brain.** Pick the brain: Claude Opus 5.5, Cerebras · Qwen3.8-27B or a local Ollama. Here too: the model, the API key field (the key is kept in the macOS Keychain and never shown back in the UI), and the "Use this brain" and "Check" buttons; Check is a free test of the key and model. The brain switches on the fly and the session memory is kept.
 - **Speed.** Model speed (Default/Fastest) and Action speed (Deliberate/Balanced/Fast).
 - **Hands.** The Dexter-1 server address and its status.
+- **Live mode — Gemini Live.** The Gemini API key (from aistudio.google.com; kept in the Keychain) and the Live switch. While Live is on, your voice and screen frames go to Google.
 - **Voice and shortcut.** Voice language, spoken replies, keyboard shortcut.
 
 Your choices are stored in `~/.opendive/settings.json` and take precedence over environment variables.
@@ -81,3 +82,5 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 | `OPENDIVE_REFLEXES` | `1` | model-free reflexes |
 | `OPENDIVE_APP_LAUNCH` | `launchservices` | `spotlight` opens apps through Spotlight, like Skydive |
 | `OPENDIVE_MODEL_SPEED` / `OPENDIVE_ACTION_SPEED` | `default` / `balanced` | starting speed levels |
+| `GEMINI_API_KEY` | — | the key for Live mode (otherwise the one saved in Settings) |
+| `OPENDIVE_LIVE_MODEL` | `gemini-4-live` | the Gemini Live model |

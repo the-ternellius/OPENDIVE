@@ -87,13 +87,17 @@ final class AppState: ObservableObject {
     @Published var shortcut = "⌃Space"
     @Published var screenRecordingOK: Bool?
     @Published var accessibilityOK: Bool?
+    /// Live mode (Gemini Live): one realtime model hears, watches and acts while it talks.
+    @Published var live = false
+    @Published var liveDetail = ""
+    @Published var liveHasKey = false
 
     var busy: Bool { [.thinking, .acting, .paused, .confirming].contains(phase) }
 
     /// The text in the pill under the mascot, exactly where Skydive shows "Listening" or the task name.
     var pillText: String {
         switch phase {
-        case .idle: return muted ? "Muted" : (inputMode == .voice ? "Listening" : "Ready")
+        case .idle: return muted ? "Muted" : live ? "Live" : (inputMode == .voice ? "Listening" : "Ready")
         case .listening: return "Listening"
         case .typing: return "Talk or type"
         case .thinking: return title.isEmpty ? "Thinking…" : title
