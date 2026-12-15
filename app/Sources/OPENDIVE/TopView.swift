@@ -49,6 +49,8 @@ struct TalkField: View {
     var onSubmit: (String) -> Void
     var onStop: () -> Void
     @FocusState private var focused: Bool
+    @State private var sent = ""  // the request just sent, dissolving out of the field
+    @State private var dissolving = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -58,9 +60,26 @@ struct TalkField: View {
                 .font(.system(size: 14))
                 .foregroundStyle(.white)
                 .focused($focused)
+                .overlay(alignment: .leading) {
+                    // like Skydive: the sent words blur and drift up out of the field instead of vanishing
+                    Text(sent)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .blur(radius: dissolving ? 7 : 0)
+                        .opacity(dissolving ? 0 : 1)
+                        .offset(y: dissolving ? -9 : 0)
+                        .allowsHitTesting(false)
+                }
                 .onSubmit {
                     let text = state.typed.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !text.isEmpty { onSubmit(text) }
+                    if !text.isEmpty {
+                        onSubmit(text)
+                        sent = text
+                        dissolving = false
+                        withAnimation(.easeOut(duration: 0.45)) { dissolving = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if dissolving { sent = "" } }
+                    }
                     state.typed = ""
                 }
             LevelDots(level: state.muted ? 0 : state.audioLevel)

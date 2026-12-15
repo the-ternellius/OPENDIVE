@@ -15,27 +15,107 @@ extension View {
     }
 }
 
-/// Answer card: black, rounded, white text - like Skydive's on-screen replies.
+/// Answer card: light, rounded, dark text, the way Skydive writes on top of the screen. Text arrives in chunks from
+/// the model; it is revealed at an even pace with a breathing dot at its end, and a recolor ("make it green") fades
+/// the card into the new color.
 struct AnswerCard: View {
     var text: String
     var streaming: Bool
+    var tint: Color? = nil
 
     var body: some View {
+        let ink = CardStyle.ink(on: tint)
         HStack(alignment: .lastTextBaseline, spacing: 6) {
-            Text(text)
+            TypewriterText(target: text, streaming: streaming)
                 .font(.system(size: 16, weight: .regular))
-                .foregroundStyle(.white)
+                .foregroundStyle(ink)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             if streaming {
-                Circle().fill(.white).frame(width: 8, height: 8)
+                BreathingDot(color: ink)
+                    .transition(.scale(scale: 0.2).combined(with: .opacity))
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.94)))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint ?? CardStyle.paper))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
         .frame(maxWidth: 460, alignment: .leading)
+        .animation(.easeInOut(duration: 0.35), value: tint)
+        .animation(.easeOut(duration: 0.2), value: streaming)
+    }
+}
+
+enum CardStyle {
+    static let paper = Color(white: 0.985)
+    static let text = Color(white: 0.08)
+
+    /// Dark text on light cards (white, green, yellow), white text on dark ones (blue, purple, red, black).
+    static func ink(on tint: Color?) -> Color {
+        guard let tint, let rgb = NSColor(tint).usingColorSpace(.sRGB) else { return text }
+        let luminance = 0.2126 * rgb.redComponent + 0.7152 * rgb.greenComponent + 0.0722 * rgb.blueComponent
+        return luminance > 0.55 ? text : .white
+    }
+}
+
+/// Reveals `target` at an even pace (about 90 characters a second) instead of in the model's chunks; a text that is
+/// not a continuation of what is shown appears at once.
+struct TypewriterText: View {
+    var target: String
+    var streaming: Bool
+    @State private var shown = 0
+    @State private var startedAt = Date()
+    @State private var from = 0
+    private static let charsPerSecond = 90.0
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60, paused: shown >= target.count)) { timeline in
+            let count = visibleCount(at: timeline.date)
+            Text(String(target.prefix(count)))
+                .onChange(of: count) { _, now in if now >= target.count { shown = target.count } }
+        }
+        .onAppear { shown = streaming ? 0 : target.count; from = shown; startedAt = Date() }
+        .onChange(of: target) { old, new in
+            if !new.hasPrefix(String(old.prefix(min(old.count, shown)))) || !streaming && old.isEmpty {
+                shown = new.count  // a different text: no typing
+            }
+            from = min(shown, new.count)
+            startedAt = Date()
+        }
+    }
+
+    private func visibleCount(at date: Date) -> Int {
+        let grown = from + Int(date.timeIntervalSince(startedAt) * Self.charsPerSecond)
+        return min(target.count, max(grown, shown))
+    }
+}
+
+/// The dot at the end of text that is still being written: it breathes.
+struct BreathingDot: View {
+    var color: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
+            let phase = (sin(timeline.date.timeIntervalSinceReferenceDate * 2 * .pi / 1.1) + 1) / 2
+            Circle().fill(color)
+                .frame(width: 8, height: 8)
+                .scaleEffect(0.75 + 0.25 * phase)
+                .opacity(0.55 + 0.45 * phase)
+        }
+        .frame(width: 8, height: 8)
+    }
+}
+
+/// A card appears like Skydive's: from slightly smaller and blurred, settling with a spring.
+struct CardAppear: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.94, anchor: .topLeading)
+            .blur(radius: shown ? 0 : 6)
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) { shown = true } }
     }
 }
 
@@ -53,19 +133,23 @@ struct CaptionStack: View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(cards) { card in
                 HStack(alignment: .lastTextBaseline, spacing: 6) {
-                    Text(card.text)
+                    TypewriterText(target: card.text, streaming: card.streaming)
                         .font(.system(size: 16))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(CardStyle.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if card.streaming { Circle().fill(.white).frame(width: 8, height: 8) }
+                    if card.streaming {
+                        BreathingDot(color: CardStyle.text)
+                            .transition(.scale(scale: 0.2).combined(with: .opacity))
+                    }
                 }
-                .transition(.opacity)
+                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.94)))
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(CardStyle.paper))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+        .modifier(CardAppear())
         .frame(width: width, alignment: .leading)
         .padding(.leading, x)
         .padding(.top, below ? anchor.y + 40 : 0)
@@ -125,7 +209,8 @@ struct AnnotationView: View {
                     .opacity(drawn)
                     .allowsHitTesting(false)
             } else if let text = annotation.text, !text.isEmpty {
-                AnswerCard(text: text, streaming: false)
+                AnswerCard(text: text, streaming: false, tint: annotation.color == "coral" || annotation.color.isEmpty ? nil : ink)
+                    .modifier(CardAppear())
                     .frame(maxWidth: 320, alignment: .leading)
                     .fixedSize()
                     .position(x: frame.midX, y: frame.maxY + 34)
@@ -142,6 +227,7 @@ struct AnnotationView: View {
             .position(x: frame.minX, y: frame.minY)
         }
         .onAppear { withAnimation(.easeOut(duration: 0.45)) { drawn = 1 } }
+        .animation(.easeInOut(duration: 0.35), value: annotation.color)  // "make it green": a fade, not a jump
     }
 
     private var shape: Path {
