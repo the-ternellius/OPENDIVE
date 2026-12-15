@@ -105,7 +105,7 @@ def test_setup_asks_for_voice_transcripts_tools_and_resumption():
     setup = live.setup_message("gemini-4-live")["setup"]
     assert setup["model"] == "models/gemini-4-live"
     assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
-    assert {f["name"] for f in setup["tools"][0]["functionDeclarations"]} == {"act", "look", "task", "stop"}
+    assert {f["name"] for f in setup["tools"][0]["functionDeclarations"]} == {"act", "look", "task", "stop", "think"}
     assert setup["sessionResumption"] == {} and "slidingWindow" in setup["contextWindowCompression"]
     assert "inputAudioTranscription" in setup and "outputAudioTranscription" in setup
     assert live.setup_message("gemini-4-live", "h1")["setup"]["sessionResumption"] == {"handle": "h1"}
@@ -300,3 +300,75 @@ def test_a_step_that_changes_the_screen_a_lot_holds_the_rest_and_a_dead_click_is
     first, second = asyncio.run(mode._thumb()), asyncio.run(mode._thumb())
     assert live.changed(first, second) < live.FRAME_CHANGE  # a dead click: nothing moved
     assert live.changed(asyncio.run(mode._thumb()), asyncio.run(mode._thumb())) >= live.HOLD_CHANGE  # a new page
+
+
+class AdvisorPlanner:
+    def __init__(self, lines):
+        self.lines, self.calls, self.strong, self.seen = lines, 0, [], []
+
+    async def stream(self, turns, speed, result, strong=False):
+        self.calls += 1
+        self.strong.append(strong)
+        self.seen.append(turns[-1].text)
+        for line in self.lines:
+            result.text += line + "\n"
+            yield line + "\n"
+
+
+class RefusingExecutor(FakeExecutor):
+    async def run(self, action, frontmost):
+        self.ran.append(action.kind)
+        if action.kind == "click":
+            return StepResult(False, 'the point 10,10 is on "Cancel", not "Send", and no "Send" is within 160 pt: '
+                                     "nothing was clicked; look again")
+        return StepResult(True, f"did {action.kind}")
+
+
+def _advised(monkeypatch, lines):
+    from types import SimpleNamespace
+
+    from opendive.context import ScreenContext
+
+    async def fake_build(*args, **kwargs):
+        return ScreenContext("## Screen\nMail", b"jpeg", stable_len=12)
+
+    monkeypatch.setattr(live.screen, "build_async", fake_build)
+    agent = FakeAgent()
+    agent.executor = RefusingExecutor()
+    agent.planner = AdvisorPlanner(lines)
+    agent.settings = SimpleNamespace(vision=True, model_speed=None)
+    agent.work_app = None
+    agent._recent = lambda: []
+    mode = live.LiveMode(agent, lambda kind, **f: None, lambda: None)
+    mode._push_frame = lambda: asyncio.sleep(0)
+    mode._thumb = lambda: asyncio.sleep(0)
+    return mode, agent
+
+
+async def test_a_refused_click_brings_the_stronger_models_next_steps(monkeypatch):
+    mode, agent = _advised(monkeypatch, ['{"do":"press","target":"Send"}', '{"check":"sent?"}'])
+    mode._note_request("send the reply to Anna")
+    result = await mode._act('{"do":"click","x":10,"y":10,"target":"Send"}')
+    assert "ADVISOR (a stronger model, because a click was refused" in result
+    assert '{"do":"press","target":"Send"}' in result and '"check"' not in result.split("ADVISOR")[1]
+    assert agent.planner.strong == [True]
+    assert "send the reply to Anna" in agent.planner.seen[0] and "nothing was clicked" in agent.planner.seen[0]
+
+
+async def test_advice_is_limited_per_request_and_think_once(monkeypatch):
+    mode, agent = _advised(monkeypatch, ['{"done":"The reply shows in Sent"}'])
+    mode._note_request("send it")
+    for _ in range(3):
+        await mode._act('{"do":"click","x":10,"y":10,"target":"Send"}')
+    assert agent.planner.calls == 2  # two consults by itself per request
+    assert await mode._think("is it sent?") == "The request looks finished: The reply shows in Sent"
+    assert "already asked" in await mode._think("and now?")
+    mode._note_request("now open Notes", new=True)  # a new request: a new budget
+    await mode._act('{"do":"click","x":10,"y":10,"target":"Send"}')
+    assert agent.planner.calls == 4
+
+
+async def test_steps_that_work_ask_nobody(monkeypatch):
+    mode, agent = _advised(monkeypatch, ['{"do":"press","target":"Send"}'])
+    result = await mode._act('{"do":"key","keys":["cmd","n"]}\n{"do":"type","text":"hi"}')
+    assert "ADVISOR" not in result and agent.planner.calls == 0

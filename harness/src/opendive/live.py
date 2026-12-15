@@ -53,6 +53,15 @@ FRAME_SIDE = 1024
 HOLD_CHANGE = 30.0  # a step that changes the thumbnail this much (a new page, a dialog) holds the rest of its lines
 LOOKING_KINDS = frozenset({"click", "pointer", "press"})  # steps that should visibly change something
 LOOK_LIMIT = 6000  # characters of the screen digest returned by `look`
+# The advisor (after Rikinshah787's live advisor): Gemini Live is quick but a weak planner. When it is plainly stuck
+# (a click refused because the point was on something else, presses that change nothing, the same step failing
+# again) the planner's stronger model looks at the screen, the request and the last steps and names the next ones.
+ADVICE_AUTO_PER_REQUEST = 2  # consults OPENDIVE starts by itself, per user request
+ADVICE_THINK_PER_REQUEST = 1  # consults the live model asks for with `think`
+ADVICE_STEPS = 3  # action lines the advisor may hand back
+ADVICE_TIMEOUT_S = 20.0
+ADVICE_RECENT = 8  # steps (with their results) the advisor is shown
+REQUEST_GAP_S = 15.0  # speech this long after the last words starts a new request (and a new advice budget)
 RECONNECT_DELAYS = (0.2, 1.0, 3.0, 8.0)
 
 
@@ -76,6 +85,10 @@ You change things on the computer only through tools:
 - task(request): hands a long multi-step job (many screens, research, writing, anything you cannot finish in a
   few act calls) to OPENDIVE's planner. It works on its own; you are told when it is done.
 - stop(): stops whatever is running, at once. Use it whenever the user says stop, wait, cancel.
+- think(question): asks a stronger model, which sees the screen, the request and your last steps, what to do next.
+  Use it when you cannot tell what to click, a step failed and you do not know why, or the request needs planning.
+  It returns up to three action lines (run them with act) or says the request looks finished. When OPENDIVE sees
+  you stuck it asks by itself and adds the answer to act's result as ADVISOR: follow it.
 
 Steps that send, post, delete, buy, pay or sign are shown to the user for confirmation automatically: add
 "sensitive":true to them and tell the user what you are about to do. Never type passwords, card numbers, one-time
@@ -111,6 +124,9 @@ TOOLS = [{"functionDeclarations": [
      "parameters": _schema({"request": "The job, in the user's words plus anything you know that helps."},
                            ["request"])},
     {"name": "stop", "description": "Stop every action and task that is running."},
+    {"name": "think",
+     "description": "Ask a stronger model what to do next; it sees the screen, the request and your last steps.",
+     "parameters": _schema({"question": "What you are unsure about, in a sentence."}, ["question"])},
 ]}]  # fmt: skip
 
 
@@ -192,6 +208,27 @@ def changed(a: Any, b: Any) -> float:
 Connect = Callable[[str], Awaitable[Any]]
 
 
+def _advice_text(plan: str) -> str | None:
+    """The advisor's plan as what the live model should do: its action lines (to run with act), or that it is done."""
+    from opendive.plan import Done
+
+    actions: list[str] = []
+    for line in plan.splitlines():
+        try:
+            item = parse_line(line)
+        except PlanError:
+            continue
+        if isinstance(item, Done):
+            if not actions:
+                return f"The request looks finished: {item.summary}"
+            break
+        if isinstance(item, Action) and len(actions) < ADVICE_STEPS:
+            actions.append(line.strip().rstrip(","))
+    if not actions:
+        return None
+    return "Run these steps with act, then look:\n" + "\n".join(actions)
+
+
 async def _default_connect(url: str) -> Any:
     from websockets.asyncio.client import connect
 
@@ -224,7 +261,12 @@ class LiveMode:
         self.last_frame_at = 0.0
         self.last_thumb: Any = None
         self.send_lock = asyncio.Lock()
-        self.stats = {"audio_chunks": 0, "frames": 0, "tool_calls": 0, "reconnects": 0}
+        self.stats = {"audio_chunks": 0, "frames": 0, "tool_calls": 0, "reconnects": 0, "advice": 0}
+        self.request_text = ""  # the user's current request, speech pieces joined
+        self.request_at = 0.0
+        self.recent_steps: list[str] = []  # the last steps run for this request, with their results
+        self.advice_auto = 0
+        self.advice_think = 0
 
     # -- lifecycle
 
@@ -321,7 +363,17 @@ class LiveMode:
 
     async def text(self, text: str) -> None:
         """A typed request while Live is on goes to the live model."""
+        self._note_request(text, new=True)
         await self._send({"realtimeInput": {"text": text}})
+
+    def _note_request(self, piece: str, new: bool = False) -> None:
+        """Words of the user's request. After a pause of REQUEST_GAP_S they start a new one: a fresh advice budget."""
+        now = time.monotonic()
+        if new or now - self.request_at > REQUEST_GAP_S:
+            self.request_text, self.recent_steps = "", []
+            self.advice_auto = self.advice_think = 0
+        self.request_text = (self.request_text + (" " if new and self.request_text else "") + piece)[-600:]
+        self.request_at = now
 
     def _frame(self) -> bytes | None:
         hand = getattr(self.agent, "hand", None)
@@ -408,6 +460,7 @@ class LiveMode:
             self._end_caption()
         heard = (content.get("inputTranscription") or {}).get("text")
         if heard:
+            self._note_request(heard)
             self.heard = (self.heard + heard)[-400:]
             self.emit("live_heard", text=self.heard.strip())
         said = (content.get("outputTranscription") or {}).get("text")
@@ -438,6 +491,8 @@ class LiveMode:
             elif name == "stop":
                 self.agent.stop()
                 result = "stopped"
+            elif name == "think":
+                result = await self._think(str(args.get("question", "")))
             else:
                 result = f"unknown tool {name!r}"
         except asyncio.CancelledError:
@@ -494,7 +549,79 @@ class LiveMode:
             finally:
                 self.emit("state", state="done", detail=results[-1][:200] if results else "")
             await self._push_frame()  # the result goes back with the picture it describes, not up to a second later
-        return "\n".join(results) or "no action lines"
+        stuck = self._stuck(results)
+        self.recent_steps = (self.recent_steps + results)[-ADVICE_RECENT:]
+        answer = "\n".join(results) or "no action lines"
+        if stuck and self.advice_auto < ADVICE_AUTO_PER_REQUEST:
+            self.advice_auto += 1
+            advice = await self._advise(stuck)
+            if advice:
+                answer += f"\n\nADVISOR (a stronger model, because {stuck}):\n{advice}"
+        return answer
+
+    def _stuck(self, results: list[str]) -> str | None:
+        """Why these results show the live model stuck, or None."""
+        for line in results:
+            if "nothing was clicked; look again" in line:
+                return "a click was refused: the point was on something else"
+            if "changed nothing on screen" in line:
+                return "presses there changed nothing"
+        quiet = [line for line in (self.recent_steps + results)[-2:] if line.endswith("(the screen did not change)")]
+        if len(quiet) == 2:
+            return "two clicks in a row changed nothing"
+        failed = [line.split(": FAILED", 1)[0] for line in results if ": FAILED" in line]
+        earlier = {line.split(": FAILED", 1)[0] for line in self.recent_steps if ": FAILED" in line}
+        if any(step in earlier for step in failed):
+            return "the same step failed again"
+        return None
+
+    async def _think(self, question: str) -> str:
+        if self.advice_think >= ADVICE_THINK_PER_REQUEST:
+            return "already asked for this request: decide from the screen, or hand it over with task()"
+        self.advice_think += 1
+        return await self._advise(f"the live assistant asks: {question.strip()[:300]}") or "no advice (the stronger " \
+            "model did not answer in time)"
+
+    async def _advise(self, why: str) -> str | None:
+        """One round of the planner's stronger model on the newest screen: up to ADVICE_STEPS action lines to run, or
+        that the request looks finished. None when it cannot answer in time."""
+        from opendive.planner import StreamResult, Turn
+        from opendive.prompts import task_parts
+
+        agent = self.agent
+        planner = getattr(agent, "planner", None)
+        if planner is None:
+            return None
+        self.stats["advice"] += 1
+        self.emit("state", state="thinking", detail="Asking a stronger model")
+        try:
+            ctx = await screen.build_async(agent.desktop, agent.hand, with_image=agent.settings.vision,
+                                           work_app=agent.work_app, recent=agent._recent())  # fmt: skip
+            steps = "\n".join(f"- {line}" for line in self.recent_steps[-ADVICE_RECENT:]) or "- (none yet)"
+            request = self.request_text.strip() or "(not heard: judge from the steps and the screen)"
+            head, tail = task_parts(request, ctx.stable, source="voice", live=ctx.live)
+            tail += (f"\n\n## You are advising the live voice assistant\nIt acts for the user and got stuck: {why}."
+                     f"\nIts last steps, newest last:\n{steps}\n\nAnswer with the next steps only: at most "
+                     f"{ADVICE_STEPS} action lines, naming elements by their exact visible labels where you can, then "
+                     '{"check":"…"}. If the screenshot shows the request is already done, answer only '
+                     '{"done":"<what on screen shows it>"}. No title or say lines.')  # fmt: skip
+            result = StreamResult()
+
+            async def collect() -> None:
+                async for _ in planner.stream([Turn("user", head + tail, ctx.image, previews=ctx.previews)],
+                                              agent.settings.model_speed, result, strong=True):  # fmt: skip
+                    pass
+
+            await asyncio.wait_for(collect(), ADVICE_TIMEOUT_S)
+        except (TimeoutError, asyncio.TimeoutError):
+            log.warning("live advisor: no answer in %.0f s", ADVICE_TIMEOUT_S)
+            return None
+        except Exception:  # noqa: BLE001 - advice is extra: the live model goes on without it
+            log.exception("live advisor failed")
+            return None
+        finally:
+            self.emit("state", state="done", detail="")  # never leave Pip showing "working" after the consult
+        return _advice_text(result.text)
 
     async def _look(self) -> str:
         agent = self.agent
