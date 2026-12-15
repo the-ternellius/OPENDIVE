@@ -52,6 +52,7 @@ class Board(NSView):
         self.continuous, self.pending = True, False  # pending: the new square is not painted yet
         self.clock_from_paint = True  # False: from the draw command (Nexting-ai's way)
         self.hits = self.misses = 0
+        self.missed: list = []  # (when, clicked cell, the target's cell, x, y in the view) per miss
         self.times = []  # (drawn_at, handled, event timestamp) per hit, time.monotonic / system uptime
         self.skip, self.refresh = 3, 120.0
         self.running, self.ends_at = False, 0.0
@@ -103,6 +104,7 @@ class Board(NSView):
             self.light()
         else:
             self.misses += 1
+            self.missed.append((round(now, 3), cell, self.cell, round(point.x), round(point.y)))
         self.show()
 
     def show(self):
@@ -139,7 +141,7 @@ class Board(NSView):
             frames[key] = frames.get(key, 0) + 1
         RESULT.parent.mkdir(parents=True, exist_ok=True)
         RESULT.write_text(json.dumps({
-            "grid": self.grid, "hits": self.hits, "misses": self.misses, "warm_up_skipped": self.skip,
+            "grid": self.grid, "hits": self.hits, "misses": self.misses, "missed": self.missed[:200], "warm_up_skipped": self.skip,
             "refresh_hz": self.refresh, "frames": dict(sorted(frames.items(), key=lambda kv: int(kv[0]))),
             "avg_all_ms": round(sum(self.reactions) / len(self.reactions), 2) if self.reactions else None,
             "clock": ("from the paint" if self.clock_from_paint else "from the draw command")

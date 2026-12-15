@@ -762,6 +762,15 @@ class Executor:
                 with log_file.open("a") as out:
                     out.write(json.dumps(reflex.STATS.get("clicks", [])) + "\n")
         log.info("reflex timings (median ms)%s: %s", " in the capture child" if in_child else "", stats)
+        if not clicks and os.environ.get("OPENDIVE_REFLEX_DEBUG") == "1":  # what the hand had pressed on, whole
+            with contextlib.suppress(Exception):
+                from pathlib import Path
+
+                from PIL import Image
+
+                folder = Path.home() / "Library/Logs/OPENDIVE/frames"
+                image = Image.fromarray(before.pixels[::2, ::2, 2::-1].copy())
+                image.save(folder / f"reflex_lost_{int(time.time() * 1000) % 10**8}.jpg", quality=80)
         restarts = 0
         with contextlib.suppress(Exception):
             restarts = len(self.hand.session.capture_restarts())
@@ -829,11 +838,12 @@ class Executor:
             gaps.append(round((clicked - previous) * 1000, 1))
             previous = clicked
         reflex.STATS.clear()
-        reflex.STATS.update(age=[round((got - captured) * 1000, 1) for captured, got, _, _ in log_],
-                            work=[round((clicked - got) * 1000, 1) for _, got, _, clicked in log_],
-                            find=[round((found - got) * 1000, 1) for _, got, found, _ in log_],
-                            guard=[round((clicked - found) * 1000, 1) for _, _, found, clicked in log_],
-                            clicks=[(captured, got, clicked) for captured, got, _, clicked in log_])  # fmt: skip
+        reflex.STATS.update(age=[round((got - captured) * 1000, 1) for captured, got, *_ in log_],
+                            work=[round((clicked - got) * 1000, 1) for _, got, _, clicked, _ in log_],
+                            find=[round((found - got) * 1000, 1) for _, got, found, *_ in log_],
+                            find_copy=[round(copy_s * 1000, 2) for *_, copy_s in log_],
+                            guard=[round((clicked - found) * 1000, 1) for _, _, found, clicked, _ in log_],
+                            clicks=[(captured, got, clicked) for captured, got, _, clicked, _ in log_])  # fmt: skip
         return gaps, reason
 
     def _click_point(self, a: dict) -> tuple[float, float]:

@@ -65,8 +65,8 @@ def test_child_clicks_the_target_where_it_moved_in_points(shared):
     assert 100 < x < 115 and 60 < y < 75 and (how, pid) == ("session", 4242)  # on the square (200-230 px, a 2x frame)
     count, why, taken = reader.job_state(job)
     assert (count, why, taken) == (1, None, True)
-    captured, got, found, clicked = reader.clicks(1)[0]
-    assert captured <= got <= found <= clicked
+    captured, got, found, clicked, cpu = reader.clicks(1)[0]
+    assert captured <= got <= found <= clicked and cpu >= 0
 
 
 def test_child_waits_for_the_screen_to_answer_a_click(shared):

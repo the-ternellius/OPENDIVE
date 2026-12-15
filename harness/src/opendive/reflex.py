@@ -12,6 +12,9 @@ Pure numpy: an FFT correlation at a reduced scale (a few ms for a whole window).
 
 from __future__ import annotations
 
+import contextlib
+import os
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -32,6 +35,17 @@ class Target:
     width: int  # the remembered box, full-resolution pixels
     height: int
     flat: bool  # a flat element (found by its color) rather than a fixed box
+    one_color: tuple[float, float, float] | None = None  # its color when the patch is one color (set on first search)
+    checked: bool = False
+
+    def color_if_one(self) -> tuple[float, float, float] | None:
+        """The patch's color when it is one color (within COLOR_TOLERANCE), worked out once per target."""
+        if not self.checked:
+            color = self.patch.reshape(-1, 3).mean(axis=0)
+            if float(np.abs(self.patch - color).max()) <= COLOR_TOLERANCE:
+                self.one_color = (float(color[0]), float(color[1]), float(color[2]))
+            self.checked = True
+        return self.one_color
 
 
 @dataclass
@@ -132,7 +146,87 @@ def find(bgra: np.ndarray, target: Target, region: tuple[int, int, int, int] | N
     left, top, right, bottom = region or (0, 0, width, height)
     left, top = max(0, int(left)), max(0, int(top))
     right, bottom = min(width, int(right)), min(height, int(bottom))
-    return match_coarse(rgb(bgra[top:bottom:s, left:right:s]).astype(np.float32), target, left, top)
+    return search_sampled(bgra[top:bottom:s, left:right:s], target, left, top)
+
+
+NATIVE = os.environ.get("OPENDIVE_REFLEX_NATIVE", "1") != "0"  # the C search for flat targets (reflex_find.c)
+_native_state: dict = {}
+_buffers = threading.local()
+
+
+def native_search():
+    """The compiled flat search, built on first use into ~/Library/Caches/OPENDIVE (once per version of the source);
+    None without developer tools, so the reflex keeps the numpy search. Never starts the tools' install prompt."""
+    if "search" in _native_state:
+        return _native_state["search"]
+    _native_state["search"] = None
+    if not NATIVE:
+        return None
+    import ctypes
+    import hashlib
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    temporary = None
+    try:
+        source = Path(__file__).with_name("reflex_find.c")
+        folder = Path.home() / "Library/Caches/OPENDIVE"
+        library = folder / f"reflex_find_{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}.dylib"
+        if not library.exists():
+            # `cc` without the developer tools would open macOS's install dialog: ask where they are first
+            tools = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10)
+            if tools.returncode != 0 or not Path(tools.stdout.strip()).is_dir():
+                return None
+            folder.mkdir(parents=True, exist_ok=True)
+            handle, temporary = tempfile.mkstemp(suffix=".dylib", dir=folder)
+            os.close(handle)
+            subprocess.run(["/usr/bin/cc", "-O3", "-shared", "-o", temporary, str(source)], check=True,
+                           capture_output=True, timeout=120)  # fmt: skip
+            os.replace(temporary, library)
+            temporary = None
+        search = ctypes.CDLL(str(library)).opendive_find_flat
+        search.argtypes = [ctypes.c_void_p, ctypes.c_long, ctypes.c_long, ctypes.c_int, ctypes.c_int, ctypes.c_double,
+                           ctypes.c_double, ctypes.c_double, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                           ctypes.c_void_p]  # fmt: skip
+        search.restype = ctypes.c_int
+        _native_state["search"] = search
+    except Exception:  # noqa: BLE001 - the numpy search does the same, only slower
+        pass
+    finally:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)
+    return _native_state["search"]
+
+
+def _work(size: int) -> np.ndarray:
+    buffer = getattr(_buffers, "work", None)
+    if buffer is None or buffer.size < size:
+        buffer = _buffers.work = np.empty(max(size, 1 << 16), np.float64)
+        _buffers.out = np.empty(4, np.float64)
+    return buffer
+
+
+def search_sampled(sub: np.ndarray, target: Target, left: int, top: int) -> Match | None:
+    """The search on `sub`, BGRA already sampled at the target's scale (a view or a copy), whose first pixel is frame
+    pixel (left, top). A flat target goes to the C search when it is built; anything else to match_coarse."""
+    if target.flat and sub.dtype == np.uint8 and sub.ndim == 3 and sub.strides[2] == 1 and min(sub.strides[:2]) > 0:
+        search = native_search()
+        color = target.color_if_one() if search is not None else None
+        if color is not None:
+            th, tw = target.patch.shape[:2]
+            ih, iw = sub.shape[:2]
+            if ih < th or iw < tw:
+                return None
+            work = _work((ih + 1) * (iw + 1) + (ih - th + 1) * (iw - tw + 1))
+            out = _buffers.out
+            search(sub.ctypes.data, sub.strides[0], sub.strides[1], ih, iw, *color, th, tw, work.ctypes.data,
+                   out.ctypes.data)  # fmt: skip
+            row, col, best, second = (float(v) for v in out)
+            s = target.scale
+            return Match(left + (col + tw / 2) * s, top + (row + th / 2) * s, best, second)
+    return match_coarse(rgb(sub).astype(np.float32), target, left, top)
 
 
 def match_coarse(image: np.ndarray, target: Target, left: int, top: int) -> Match | None:
@@ -308,15 +402,31 @@ class Recorder:
 QOS_CLASS_USER_INTERACTIVE = 0x21
 
 
-def user_interactive() -> None:
+def user_interactive() -> int:
     """Run this thread at macOS's user-interactive service class (the class of the UI's own threads; no special
-    rights needed), so a busy Mac (a build, tests) does not make the reflex wait for a core."""
+    rights needed), so a busy Mac (a build, tests) does not make the reflex wait for a core. 0 when it worked."""
     try:
         import ctypes
 
-        ctypes.CDLL("/usr/lib/libSystem.dylib").pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+        return int(ctypes.CDLL("/usr/lib/libSystem.dylib").pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0))
     except Exception:  # noqa: BLE001
-        pass
+        return -1
+
+
+def qos_class() -> int:
+    """This thread's service class (0x21 user-interactive, 0x19 user-initiated, 0x15 default, 0x11 utility...)."""
+    try:
+        import ctypes
+
+        system = ctypes.CDLL("/usr/lib/libSystem.dylib")
+        system.pthread_self.restype = ctypes.c_void_p  # a pointer: the default int would cut it to 32 bits
+        system.pthread_get_qos_class_np.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint),
+                                                    ctypes.POINTER(ctypes.c_int)]  # fmt: skip
+        qos, relative = ctypes.c_uint(0), ctypes.c_int(0)
+        system.pthread_get_qos_class_np(system.pthread_self(), ctypes.byref(qos), ctypes.byref(relative))
+        return qos.value
+    except Exception:  # noqa: BLE001
+        return -1
 
 
 def run(frames, click, target: Target, start: Frame, until: float, check, region=None, clock=None) -> tuple[list[float], str]:

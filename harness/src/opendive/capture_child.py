@@ -52,10 +52,12 @@ class _Reflex:
         self.np, self.reflex, self.quick_click = np, reflex, desktop.quick_click
         self.job = frame_share.Job(buf)
         self.running = None
+        reflex.native_search()  # built now (once per version), not on the first frame of a job
         # The search first copies the rows it samples, each in one sweep, into ordinary memory: ScreenCaptureKit's
         # buffer is slow to read in the scattered steps of a search (find took 1.6 ms here, 1.0 ms on a copy)
         self.copy = os.environ.get("OPENDIVE_REFLEX_CHILD_COPY", "1") != "0"
         self.region_buffer = None
+        self.copy_s = 0.0  # how long the last search's copy out of the capture buffer took
 
     def step(self, view, captured: float) -> None:
         import gc
@@ -104,7 +106,7 @@ class _Reflex:
         self.quick_click(x, y, job["method"], job["pid"])
         clicked = time.monotonic()
         self.clicks += 1
-        self.job.report_click(self.clicks, captured, now, found, clicked)
+        self.job.report_click(self.clicks, captured, now, found, clicked, self.copy_s)
         box = r.box_around(view.shape, match.x, match.y, target.width, target.height)
         self.answer = (box, r.look_in(view, box), clicked) if box is not None else None
         self.last = clicked
@@ -122,9 +124,12 @@ class _Reflex:
         if self.region_buffer is None or self.region_buffer.shape[0] < rows.shape[0] or self.region_buffer.shape[1] != width:
             self.region_buffer = self.np.empty((height, width, 4), self.np.uint8)
         part = self.region_buffer[:rows.shape[0], :rows.shape[1]]
+        import time
+
+        started = time.monotonic()
         self.np.copyto(part, rows)
-        image = self.reflex.rgb(part[:, ::s]).astype(self.np.float32)
-        return self.reflex.match_coarse(image, target, left, top)
+        self.copy_s = time.monotonic() - started
+        return self.reflex.search_sampled(part[:, ::s], target, left, top)
 
     def _finish(self, why: int) -> None:
         import gc

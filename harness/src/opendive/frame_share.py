@@ -46,8 +46,8 @@ WHY = {0: "time is up", 1: "lost the target", 2: "the guard held the click back"
 GUARD_AT = 224  # uint32 generation (odd while the harness writes), uint32 count, then MAX_BLOCKED x 4 float64
 MAX_BLOCKED = 8  # rects (x0, y0, x1, y1 in points) where a click may not land: windows over the app's window
 PATCH_AT = 512  # float32 patch_h x patch_w x 3
-CLICKS_AT = 131072  # (captured, got, found, clicked) per click, 4 x float64
-MAX_CLICKS = (HEADER_BYTES - CLICKS_AT) // 32
+CLICKS_AT = 131072  # (captured, got, found, clicked, the search's copy s), 5 x float64
+MAX_CLICKS = (HEADER_BYTES - CLICKS_AT) // 40
 METHODS = {"session": 0, "hid": 1, "pid": 2}
 METHOD_NAMES = {v: k for k, v in METHODS.items()}
 
@@ -91,9 +91,9 @@ class Job:
             return False
         return not any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in rects)
 
-    def report_click(self, n: int, captured: float, got: float, found: float, clicked: float) -> None:
+    def report_click(self, n: int, captured: float, got: float, found: float, clicked: float, copy_s: float = 0.0) -> None:
         if n <= MAX_CLICKS:
-            struct.pack_into("<4d", self.buf, CLICKS_AT + (n - 1) * 32, captured, got, found, clicked)
+            struct.pack_into("<5d", self.buf, CLICKS_AT + (n - 1) * 40, captured, got, found, clicked, copy_s)
         DONE.pack_into(self.buf, DONE_AT, n, 0, 0, self.id, clicked)
 
     def finish(self, n: int, why: int, last: float) -> None:
@@ -245,9 +245,9 @@ class Reader:
             return 0, None, False
         return clicks, WHY.get(why, "stopped") if finished else None, True
 
-    def clicks(self, n: int) -> list[tuple[float, float, float, float]]:
-        """(captured, got, found, clicked) per click (time.monotonic)."""
-        return [struct.unpack_from("<4d", self.shm.buf, CLICKS_AT + i * 32) for i in range(min(n, MAX_CLICKS))]
+    def clicks(self, n: int) -> list[tuple[float, float, float, float, float]]:
+        """(captured, got, found, clicked: time.monotonic; how long the search's copy took, s) per click."""
+        return [struct.unpack_from("<5d", self.shm.buf, CLICKS_AT + i * 40) for i in range(min(n, MAX_CLICKS))]
 
     def stale(self, frame) -> bool:
         """Whether the buffer under `frame` may have been written over since it was read (two newer frames)."""

@@ -121,3 +121,36 @@ def test_a_bigger_area_of_the_same_color_is_not_the_element():
     frame[500:700, 1100:1400, :3] = (250, 140, 60)  # a big banner of the square's blue, and no square
     match = reflex.find(frame, target)
     assert not (reflex.sure(match) and reflex.same_element(frame, match, target))
+
+
+def test_native_search_matches_numpy():
+    from opendive import reflex
+
+    if reflex.native_search() is None:
+        import pytest
+
+        pytest.skip("no developer tools to build the C search")
+    rng = np.random.default_rng(7)
+    for trial in range(30):
+        frame = rng.integers(0, 256, (300, 420, 4), dtype=np.uint8)
+        frame[..., :3] //= 4  # a dark, noisy background
+        side = int(rng.integers(20, 70))
+        x0, y0 = int(rng.integers(0, 420 - side)), int(rng.integers(0, 300 - side))
+        color = rng.integers(80, 256, 3, dtype=np.uint8)
+        frame[y0:y0 + side, x0:x0 + side, :3] = color
+        target = reflex.learn(frame, x0 + side / 2, y0 + side / 2)
+        assert target is not None and target.flat
+        moved = rng.integers(0, 256, (300, 420, 4), dtype=np.uint8)
+        moved[..., :3] //= 4
+        x1, y1 = int(rng.integers(0, 420 - side)), int(rng.integers(0, 300 - side))
+        moved[y1:y1 + side, x1:x1 + side, :3] = color
+        region = (0, 0, 420, 300) if trial % 2 else (10, 5, 400, 290)
+        s = target.scale
+        left, top, right, bottom = region
+        native = reflex.search_sampled(moved[top:bottom:s, left:right:s], target, left, top)
+        numpy = reflex.match_coarse(reflex.rgb(moved[top:bottom:s, left:right:s]).astype(np.float32), target, left,
+                                    top)  # fmt: skip
+        assert abs(native.x - numpy.x) <= s and abs(native.y - numpy.y) <= s  # equal, or a tie one cell apart
+        assert abs(native.rmse - numpy.rmse) < 0.01
+        assert abs(native.second - numpy.second) < 0.01 or native.second == numpy.second
+        assert reflex.sure(native) == reflex.sure(numpy)
