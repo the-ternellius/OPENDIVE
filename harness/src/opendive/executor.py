@@ -639,7 +639,8 @@ class Executor:
         frame, (app, _), matches = found
         if len(matches) != 1:
             if matches:
-                log.info('"%s" shows in %d places on screen: the vision hand decides', a["target"], len(matches))
+                log.info('"%s" shows in %d places on screen: the vision hand decides', privacy.shown(a["target"], 60),
+                         len(matches))  # fmt: skip
             return None
         x, y = frame.to_points(*matches[0].center)
         top = next((w for w in _windows_with_layers() if w["owner"] not in SELF_APP_NAMES and w["alpha"] > 0.01
@@ -814,6 +815,7 @@ class Executor:
                 from PIL import Image
 
                 folder = Path.home() / "Library/Logs/OPENDIVE/frames"
+                privacy.prune(folder)  # debug pictures of the screen: only the newest stay
                 crop = before.pixels[max(0, int(py) - 60):int(py) + 60, max(0, int(px) - 60):int(px) + 60, 2::-1]
                 Image.fromarray(crop.copy()).save(folder / f"reflex_{int(time.time() * 1000) % 10**8}_{target.width if target else 0}.png")
         if target is None:
@@ -931,6 +933,7 @@ class Executor:
                 from PIL import Image
 
                 folder = Path.home() / "Library/Logs/OPENDIVE/frames"
+                privacy.prune(folder)  # debug pictures of the screen: only the newest stay
                 image = Image.fromarray(before.pixels[::2, ::2, 2::-1].copy())
                 image.save(folder / f"reflex_lost_{int(time.time() * 1000) % 10**8}.jpg", quality=80)
         restarts = 0

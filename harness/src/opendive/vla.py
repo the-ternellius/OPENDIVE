@@ -11,6 +11,8 @@ from __future__ import annotations
 import io
 import logging
 import os
+
+from opendive import privacy
 import shutil
 import threading
 import time
@@ -229,7 +231,7 @@ class PressGuard:
             if owner is not None and owner != self.app and owner not in OWN_WINDOWS:
                 self.blocked = (f"the click would land in {owner}, outside {self.app} (a step meant for the Dock "
                                 "or another app needs \"outside\":true)")  # fmt: skip
-                log.warning("press held back: %s", self.blocked)
+                log.warning("press held back: a window came over the target (%s)", privacy.shown(self.blocked))
                 if self.halt is not None:
                     self.halt.set()
                 command = replace(command, left_down=False)

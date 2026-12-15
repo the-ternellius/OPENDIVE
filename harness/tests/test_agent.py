@@ -1130,3 +1130,10 @@ async def test_the_task_journal_keeps_timings_not_text(tmp_path, monkeypatch):
     await agent.running
     written = "".join(p.read_text() for p in tmp_path.glob("*.jsonl"))
     assert written and "secret" not in written and "timing_ms" in written
+
+
+def test_app_memory_keeps_how_not_what_was_typed():
+    from opendive.memory import _without_typed_text
+
+    assert _without_typed_text('{"do":"type","text":"Anna, I am late"}') == '{"do": "type", "text": "…"}'
+    assert _without_typed_text('{"do":"click","x":1,"y":2}') == '{"do":"click","x":1,"y":2}'

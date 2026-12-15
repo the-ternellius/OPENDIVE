@@ -319,7 +319,7 @@ class Speculation:
                     self.agent.voice_typed = True
             return result
         except Exception:  # noqa: BLE001 - an early step is an optimisation; the adopted plan runs it again
-            log.exception("early step failed: %s", item.label)
+            log.exception("early step failed: %s", privacy.shown(item.label, 80))
             return None
 
     async def _pull(self, planner: Planner, speed) -> None:

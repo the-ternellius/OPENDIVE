@@ -182,6 +182,7 @@ class LinkServer:
         from pathlib import Path
 
         folder = Path.home() / "Library" / "Logs" / "OPENDIVE" / "frames"
+        privacy.prune(folder)  # debug pictures of the screen: only the newest stay
         folder.mkdir(parents=True, exist_ok=True)
         hand = self.agent.hand
         saved = 0

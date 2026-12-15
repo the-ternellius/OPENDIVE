@@ -11,6 +11,7 @@ Long-term memory - short facts kept across sessions in ~/.opendive/memory.md: wr
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -117,6 +118,19 @@ SHOW_PER_APP = 4  # of each, shown to the planner
 MAX_LINES_PER_RECIPE = 6
 
 
+def _without_typed_text(line: str) -> str:
+    """A plan line to keep as a hint, without what the user had typed (a message body is theirs, not how the app
+    works): {"do":"type","text":"…"}."""
+    try:
+        item = json.loads(line)
+    except ValueError:
+        return line
+    if isinstance(item, dict) and item.get("do") in ("type", "paste") and item.get("text"):
+        item["text"] = "…"
+        return json.dumps(item, ensure_ascii=False)
+    return line
+
+
 def _actions(plan: str) -> list[str]:
     """The action lines of a plan, as written ({"do":...} objects only)."""
     out = []
@@ -192,15 +206,16 @@ class AppMemory:
         data = self.load()
         app = data.setdefault(record.apps[0], {"recipes": [], "lessons": []})
         request = " ".join(record.request.split())[:160]
-        steps = _actions(plans[-1])[:MAX_LINES_PER_RECIPE]
+        steps = [_without_typed_text(line) for line in _actions(plans[-1])[:MAX_LINES_PER_RECIPE]]
         app["recipes"] = [r for r in app["recipes"] if r["request"].casefold() != request.casefold()]
         app["recipes"].append({"request": request, "steps": steps, "at": round(record.started)})
         for index, lines in enumerate(results):
             failed = [line for line in lines if ": FAILED - " in line]
             if failed and index + 1 < len(plans):
-                instead = _actions(plans[index + 1])[:3]
+                instead = [_without_typed_text(line) for line in _actions(plans[index + 1])[:3]]
                 if instead:
-                    app["lessons"].append({"failed": failed[0][:200], "instead": instead, "at": round(record.started)})
+                    failed_line = re.sub(r"^(Type|Paste) “[^”]*”", r"\1 “…”", failed[0])[:200]
+                    app["lessons"].append({"failed": failed_line, "instead": instead, "at": round(record.started)})
         app["recipes"] = app["recipes"][-KEEP_PER_APP:]
         app["lessons"] = app["lessons"][-KEEP_PER_APP:]
         self.save(data)

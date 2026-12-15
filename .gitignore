@@ -13,3 +13,12 @@ __pycache__/
 .ruff_cache/
 .claude/settings.local.json
 harness/dist/
+
+# run-time data and models: never in the repo
+*.jsonl
+last_context.jpg
+frames/
+*.mlpackage
+*.mlmodelc
+*.safetensors
+*.gguf
