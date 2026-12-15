@@ -56,6 +56,11 @@ def test_a_cached_frame_goes_stale_when_the_cursor_jumps_or_the_task_changes():
     cache = fast.PrefixCache()
     cache.computed_at = fast.time.monotonic()
     cache.computed_task, cache.computed_cursor = "Click OK", (0.5, 0.5)
+    cache.note_step("Click OK", (0.95, 0.1))
+    assert cache.fresh_enough()  # OPENDIVE's frames leave the cursor out: a jump changes nothing in them
+    fast.MAX_CURSOR_MOVE = 0.25  # with the cursor drawn in the frame (OPENDIVE_CURSOR_IN_FRAME=1) ...
+    cache.computed_at = fast.time.monotonic()
+    cache.computed_task, cache.computed_cursor = "Click OK", (0.5, 0.5)
     cache.note_step("Click OK", (0.55, 0.52))
     assert cache.fresh_enough()
     cache.note_step("Click OK", (0.95, 0.1))  # the cursor jumped across the screen

@@ -47,7 +47,9 @@ CURSOR_PATCHES = int(os.environ.get("OPENDIVE_DEXTER_CURSOR_PATCHES", "8"))
 # ... and the frame is encoded afresh at least every this many steps, so the model never looks at an old frame,
 MAX_REUSE = int(os.environ.get("OPENDIVE_DEXTER_MAX_REUSE", "6"))
 MAX_AGE_S = 4.0  # ... nor at one older than this,
-MAX_CURSOR_MOVE = 0.25  # ... nor at one drawn with the cursor far from where it is now (a share of the screen).
+# ... nor at one drawn with the cursor far from where it is now (a share of the screen). OPENDIVE's capture leaves the
+# cursor out of the frames (opendive/capture_child.py), so a frame does not show where the cursor was: no limit then.
+MAX_CURSOR_MOVE = 0.25 if os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1" else 10.0
 CURSOR_RADIUS = 2.5  # patches around the cursor (then or now) whose changes are the drawn cursor, not the screen
 
 

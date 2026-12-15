@@ -50,6 +50,18 @@ def set_pace(action_speed: str) -> None:
         _clock["factor"] = CLOCK_BY_SPEED.get(action_speed, 1.0)
 
 
+CURSOR_IN_FRAME = os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1"  # see capture_child.py
+
+
+def _capture_without_cursor() -> None:
+    """Have the client start OPENDIVE's capture child, which leaves the cursor out of the frames."""
+    if CURSOR_IN_FRAME:
+        return
+    import vla_client.mac as mac
+
+    mac.CHILD_MODULE = "opendive.capture_child"
+
+
 def _install_clock() -> None:
     import vla_client.session as session
 
@@ -189,6 +201,7 @@ class PressGuard:
 class VlaHand:
     def __init__(self, url: str, key: str | None = None) -> None:
         _install_clock()
+        _capture_without_cursor()
         self.url = url
         self.address = ServerAddress(url, key)
         self.backend = LiveBackend(self.address, KeyStatus(), takeover_s=1.0)

@@ -36,6 +36,7 @@ Tried on the smaller input, 24 visible-text targets on five real screens (closed
 | Smaller input, trained prefix order | 16–17/24 | 510–534 ms | 73–75 ms | **yes** |
 | Trained input (224→672, 60 states), same test | 11/24 | — | 503 ms | no |
 | **Frame encoder on the Neural Engine** (scripts/setup-ane.sh) | 17/24 | **398 ms** (vs 512–551) | 72 ms | **yes**, when installed |
+| **No cursor in the captured frames** (opendive/capture_child.py; the cursor's place comes from the cursor history) | **20/24** (cursor drawn in the frame: 16; only in the fovea: 18) | — | frames no longer change while the cursor flies | **yes** (OPENDIVE_CURSOR_IN_FRAME=1 restores it) |
 | Frame before the instruction (so the frame's state survives a new instruction) | 0/24 | 537 ms | 93 ms | no: the model needs the instruction first |
 | Smaller frame (327,680 px instead of 518,400) | 12/24 | 335 ms | 70 ms | no: too many misses |
 | Skip decoder layers 21–22 / 17, 18, 21, 22 / 9–10 | 15/24 / 16/24 / 11/24 | 483 / 463 / 487 ms | 69 / 65 / 70 ms | no: 5–10 % faster for fewer hits |
