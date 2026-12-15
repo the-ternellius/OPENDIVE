@@ -660,3 +660,53 @@ async def test_a_click_is_refused_when_another_app_took_the_front():
         assert not any(what.startswith("click") for _, what in desktop.log)
     finally:
         desktop.frontmost_app = real
+
+
+class CountingHand:
+    """A vision hand that 'clicks' every time; after `done_after` clicks the window title says done."""
+
+    def __init__(self, desktop, done_after=None, fail_from=None):
+        self.desktop, self.done_after, self.fail_from, self.calls = desktop, done_after, fail_from, 0
+
+    def ready(self):
+        return True
+
+    def pointer(self, instruction, timeout_s, end, stop, app=None):
+        self.calls += 1
+        if self.done_after is not None and self.calls >= self.done_after:
+            self.desktop.window_title = lambda pid: "Click test · done"
+        if self.fail_from is not None and self.calls >= self.fail_from:
+            return False, "no target"
+        return True, "clicked"
+
+
+async def test_a_repeating_pointer_looks_again_each_time_and_stops_at_its_end_condition():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    hand = CountingHand(desktop, done_after=5)
+    agent.executor.hand = hand
+    action = parse_item({"do": "pointer", "instruction": "Click the blue square", "repeat_s": 20,
+                         "until": {"title": "done"}})  # fmt: skip
+    result = await agent.executor.run(action, "Finder")
+    assert result.ok and hand.calls == 5 and "5 times" in result.detail and "end condition" in result.detail
+
+
+async def test_a_repeating_pointer_gives_up_when_the_hand_finds_nothing_twice():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    hand = CountingHand(desktop, fail_from=3)
+    agent.executor.hand = hand
+    result = await agent.executor.run(parse_item({"do": "pointer", "instruction": "Click the blue square", "repeat_s": 20}), "Finder")
+    assert result.ok and hand.calls == 4 and "2 times" in result.detail and "twice nothing" in result.detail
+
+
+def test_a_pointer_until_must_name_a_condition():
+    import pytest
+    from opendive.plan import PlanError, parse_item
+
+    with pytest.raises(PlanError):
+        parse_item({"do": "pointer", "instruction": "Click the square", "repeat_s": 5, "until": {"colour": "red"}})
+    with pytest.raises(PlanError):
+        parse_item({"do": "pointer", "instruction": "Click the square", "repeat_s": 5, "until": "done"})

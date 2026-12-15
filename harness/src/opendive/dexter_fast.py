@@ -12,9 +12,10 @@ from step to step, and the model is causal, so their results are identical too. 
 and runs only the rest of the prefix. With the same frame, results match the stock path up to float rounding (the
 work is split into two matrix products instead of one).
 
-The live stream draws the mouse cursor into the frame, so during a gesture only the few patches under the cursor
-change. A frame that differs in at most CURSOR_PATCHES patches counts as the same screen; the cursor's exact place
-still reaches the model through the cursor history and the fovea crop, which are always fresh. A cached frame is
+OPENDIVE captures frames without the mouse cursor, so during a gesture a frame mostly stays the same. A frame that
+differs in at most CURSOR_PATCHES patches counts as the same screen when those patches are around the cursor (the
+fovea crop, always fresh, shows them) or, for a step or two, away from both the cursor and the last predicted pointer
+(a clock or a counter ticking elsewhere); a change at the predicted pointer is a new screen. A cached frame is
 dropped when the instruction changes, when the cursor has moved more than MAX_CURSOR_MOVE of the screen since it
 was encoded, after MAX_REUSE steps or MAX_AGE_S seconds. Anything else that differs (a real change on screen)
 recomputes everything, so a changing screen costs what it did before.
@@ -50,7 +51,12 @@ MAX_AGE_S = 4.0  # ... nor at one older than this,
 # ... nor at one drawn with the cursor far from where it is now (a share of the screen). OPENDIVE's capture leaves the
 # cursor out of the frames (opendive/capture_child.py), so a frame does not show where the cursor was: no limit then.
 MAX_CURSOR_MOVE = 0.25 if os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1" else 10.0
-CURSOR_RADIUS = 2.5  # patches around the cursor (then or now) whose changes are the drawn cursor, not the screen
+CURSOR_RADIUS = 2.5  # patches around the cursor (then or now): the fovea, cropped fresh every step, shows them anyway
+# A few patches that change away from both the cursor and where the hand was heading (a clock, a counter, a caret,
+# a spinner) do not move what the hand aims at: the frame is kept for up to MAX_FAR_REUSE steps in a row. A change
+# within TARGET_RADIUS patches of the last predicted pointer (the target moved, or was clicked) is a new screen.
+TARGET_RADIUS = 3.0
+MAX_FAR_REUSE = int(os.environ.get("OPENDIVE_DEXTER_FAR_REUSE", "2"))
 
 
 def patch_position(index: int, height: int, width: int) -> tuple[int, int]:
@@ -94,12 +100,18 @@ class PrefixCache:
     cursor: Any = None
     computed_task: Any = None
     computed_cursor: Any = None
+    target: Any = None  # where the last step pointed (normalized), and under which instruction
+    target_task: Any = None
+    far_reuse: int = 0  # steps in a row served from a frame with changes away from the cursor and the target
     hits: int = 0
     misses: int = 0
     changed: deque = field(default_factory=lambda: deque(maxlen=256))  # patches that differed (diagnostics)
 
     def note_step(self, task, cursor) -> None:
         self.task, self.cursor = task, cursor
+
+    def note_target(self, task, pointer) -> None:
+        self.target_task, self.target = task, tuple(pointer[:2]) if pointer is not None else None
 
     def fresh_enough(self) -> bool:
         if self.reused >= MAX_REUSE or time.monotonic() - self.computed_at > MAX_AGE_S:
@@ -113,9 +125,11 @@ class PrefixCache:
         return ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 <= MAX_CURSOR_MOVE * scale
 
     def same_frame(self, frame) -> bool:
-        """The same screen: identical, or different only in a few patches right around the cursor (the live stream
-        draws the cursor into the frame). Any change away from the cursor, however small (a checkbox, a badge, a
-        target that jumped), is a new screen: reusing the old frame would aim at what is no longer there."""
+        """The same screen: identical, or different only in a few patches that cannot move the aim. A change around
+        the cursor is shown fresh by the fovea anyway. A change away from both the cursor and where the hand was
+        heading (a clock, a counter) is tolerated for MAX_FAR_REUSE steps in a row. A change at the target (it
+        jumped, or the click landed), or anything bigger, is a new screen: the old frame would aim at what is no
+        longer there."""
         import numpy as np
 
         patches = frame.patches
@@ -127,15 +141,29 @@ class PrefixCache:
             return True
         if changed.size > CURSOR_PATCHES:
             return False
-        cursors = [c for c in (self.cursor, self.computed_cursor) if c is not None and max(abs(c[0]), abs(c[1])) <= 1.5]
-        if not cursors:
-            return False  # nowhere to put the cursor: only an identical frame is the same screen
+
+        def normalized(point) -> bool:
+            return point is not None and max(abs(point[0]), abs(point[1])) <= 1.5
+
+        cursors = [c for c in (self.cursor, self.computed_cursor) if normalized(c)]
+        target = self.target if self.target_task == self.task and normalized(self.target) else None
+        if not cursors and target is None:
+            return False  # nowhere to put the cursor or the aim: only an identical frame is the same screen
         height, width = int(frame.height), int(frame.width)
+
+        def near(row: int, col: int, point, radius: float) -> bool:
+            return abs(row + 0.5 - point[1] * height) <= radius and abs(col + 0.5 - point[0] * width) <= radius
+
+        far = False
         for index in changed.tolist():
             row, col = patch_position(index, height, width)
-            if not any(abs(row + 0.5 - y * height) <= CURSOR_RADIUS and abs(col + 0.5 - x * width) <= CURSOR_RADIUS
-                       for x, y in cursors):  # fmt: skip
-                return False
+            if any(near(row, col, c, CURSOR_RADIUS) for c in cursors):
+                continue
+            if target is not None and self.far_reuse < MAX_FAR_REUSE and not near(row, col, target, TARGET_RADIUS):
+                far = True
+                continue
+            return False
+        self.far_reuse = self.far_reuse + 1 if far else 0
         return True
 
     def same_prefix(self, inputs, length: int) -> bool:
@@ -498,6 +526,7 @@ def make_encode_prefix(backbone, cache: PrefixCache | None = None, ane: AneFrame
             cache.positions = np.array(inputs.positions[..., :reuse], copy=True)
             cache.hidden, cache.layers = head, layers
             cache.reused = 0
+            cache.far_reuse = 0
             cache.computed_at = time.monotonic()
             cache.computed_task, cache.computed_cursor = cache.task, cache.cursor
         else:  # nothing to reuse (a batch, or a layout without a leading frame): the stock decoder
@@ -521,7 +550,12 @@ def speed_up(runner) -> PrefixCache:
         states = getattr(fire, "states", None)
         cursor = tuple(states[-1][:2]) if states else None
         cache.note_step(getattr(fire, "task", None), cursor)
-        return original_run(fire)
+        result = original_run(fire)
+        try:
+            cache.note_target(getattr(fire, "task", None), result.pointer_xy)
+        except Exception:  # noqa: BLE001 - a result without a pointer: no aim to protect, only identical frames reuse
+            cache.note_target(None, None)
+        return result
 
     runner.run = run
     return cache

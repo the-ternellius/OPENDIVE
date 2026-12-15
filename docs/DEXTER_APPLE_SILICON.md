@@ -51,6 +51,9 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | **OPENDIVE, hand alone** | **55** | **1,061 ms** | 55 of 56 |
 | OPENDIVE, hand alone, client clock 2x (Action speed: Fast) | 72 | 819 ms | 36 of 37 (30 s run) |
 | same, clock 3x | 60 | 979 ms | 30 of 31: the client asks faster than the model answers |
+| hand alone, clock 2x, frames without the cursor (60 s) | 66 | 894 ms | 66 of 67; all 124 steps re-encoded the frame: the page's "Clicks / min" counter changes every step |
+| the whole of Pip from a typed request, before pointer "repeat_s" | 0 | — | Claude listed 28 pixel clicks from one screenshot; the square had moved |
+| the whole of Pip, pointer "repeat_s" | 51 | 852 ms | 51 of 88: its instruction said where the square was ("in the center") |
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
 
 A click takes ~1.04 s inside the gesture: ~400 ms for the first step on a new frame (Neural Engine frame encoding plus the

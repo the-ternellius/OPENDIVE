@@ -14,6 +14,7 @@ from typing import Any
 
 MAX_WAIT_S = 10.0
 MAX_POINTER_TIMEOUT_S = 60.0
+MAX_REPEAT_S = 600.0
 MAX_SCROLL = 30
 SHAPES = ("circle", "box", "arrow", "label", "underline", "highlight", "text", "line")
 COLORS = ("coral", "red", "yellow", "green", "blue", "purple", "teal", "white", "black")
@@ -121,12 +122,24 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             end = raw.get("end", "release")
             if end not in ("release", "status"):
                 raise PlanError("pointer end must be 'release' or 'status'")
-            return {
+            args = {
                 "instruction": _text(raw, "instruction", limit=400),
                 "end": end,
                 "timeout_s": _number(raw, "timeout_s", 15.0, 1.0, MAX_POINTER_TIMEOUT_S),
                 "outside": bool(raw.get("outside", False)),
             }
+            # "repeat_s": play the instruction again and again for that long, each time from a fresh look at the
+            # live screen (a target that moves or changes after each click); "until" ends it early (as in wait_for)
+            if "repeat_s" in raw:
+                args["repeat_s"] = _number(raw, "repeat_s", 10.0, 1.0, MAX_REPEAT_S)
+                until = raw.get("until")
+                if until is not None:
+                    if not isinstance(until, dict):
+                        raise PlanError('pointer "until" takes {"title"|"element"|"gone": text}')
+                    args["until"] = {key: _text(until, key, required=False, limit=200) for key in ("title", "element", "gone")}
+                    if not any(args["until"].values()):
+                        raise PlanError('pointer "until" needs a title, an element or a gone element')
+            return args
         case "click":
             button = raw.get("button", "left")
             if button not in ("left", "right"):
@@ -363,6 +376,8 @@ def describe(action: Action) -> str:
         case "press":
             return f"Click “{_short(a['target'])}”"
         case "pointer":
+            if a.get("repeat_s"):
+                return f"{_short(a['instruction'], 48)}, again for {a['repeat_s']:g} s"
             return _short(a["instruction"], 60)
         case "click":
             if "sx" in a:

@@ -27,6 +27,7 @@ log = logging.getLogger(__name__)
 IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
+REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -416,9 +417,49 @@ class Executor:
 
     async def do_pointer(self, a: dict) -> str:
         self.pointer_app = None if a.get("outside") else self.step_app  # presses stay in the planned app
+        if a.get("repeat_s"):
+            return await self._pointer_repeat(a)
         detail = await self._pointer(a["instruction"], a["timeout_s"], a["end"])
         self.elements = []
         return detail
+
+    async def _pointer_repeat(self, a: dict) -> str:
+        """Play one instruction again and again, each time from a fresh look at the live screen, until repeat_s is
+        up, the "until" condition is met, or the hand finds nothing to do twice in a row."""
+        started = time.monotonic()
+        deadline = started + a["repeat_s"]
+        until = a.get("until")
+        done, misses, why = 0, 0, "time is up"
+        while not self.stopped.is_set():
+            if until:
+                met, _ = await asyncio.to_thread(self._condition, until)
+                if met:
+                    why = "the end condition is met"
+                    break
+            left = deadline - time.monotonic()
+            if left <= 0.3:
+                break
+            if self.step_app is not None and self.pointer_app is not None:
+                front = await asyncio.to_thread(self.desktop.frontmost_app)
+                if front is None or front.name != self.pointer_app and front.name not in SELF_APP_NAMES:
+                    why = f"{front.name if front else 'nothing'} came to the front"
+                    break
+            try:
+                await self._pointer(a["instruction"], min(REPEAT_STEP_TIMEOUT_S, max(1.0, left)), a["end"])
+                done, misses = done + 1, 0
+            except StepFailed as failure:
+                if str(failure) == "stopped" or "is in front" in str(failure) or "interrupted" in str(failure):
+                    raise
+                misses += 1
+                if misses >= 2:
+                    why = f"twice nothing to do ({failure})"
+                    break
+        if self.stopped.is_set():
+            raise StepFailed("stopped")
+        self.elements = []
+        if done == 0:
+            raise StepFailed(f"vision hand: not once in {time.monotonic() - started:.1f} s; {why}")
+        return f"vision hand: {done} times in {time.monotonic() - started:.1f} s; stopped because {why}"
 
     def _click_point(self, a: dict) -> tuple[float, float]:
         if "sx" in a:
