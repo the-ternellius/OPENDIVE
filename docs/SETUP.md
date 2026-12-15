@@ -82,6 +82,8 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 | `OPENDIVE_MODEL_FASTEST` | — | a separate model for the Fastest level |
 | `OPENDIVE_BASE_URL` / `OPENDIVE_API_KEY` | — | for `openai`; without a key, a local ollama is used |
 | `OPENDIVE_EFFORT` | `low` | planner effort |
+| `OPENDIVE_LOG_TEXT` | `0` | `1`: logs and the task journal also keep requests, plans and screen text |
+| `OPENDIVE_IDLE_FPS` | `30` | capture rate while Pip waits (`0`: always the full rate) |
 | `OPENDIVE_REASONING_EFFORT` | — | for OpenAI-compatible hosts, e.g. `none` for Qwen on Cerebras/Groq |
 | `OPENDIVE_VISION` | `1` | whether to attach a screen frame |
 | `OPENDIVE_DEXTER_URL` | `ws://127.0.0.1:8765/ws` | the Dexter-1 server; `off` means fast paths only |

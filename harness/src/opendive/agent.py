@@ -413,6 +413,7 @@ class Agent:
         self.live_lock = asyncio.Lock()
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
+        self.last_context_ms = 0  # the last look at the screen (the journal keeps it per round)
         self.spec_started_at = 0.0
         self.spec_latest: str | None = None
         self.spec_timer: asyncio.Task | None = None
@@ -542,7 +543,8 @@ class Agent:
         built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
                                          work_app=self.work_app, recent=self._recent(),
                                          drawings=self.executor.drawings_digest(), waiting=self._waiting())
-        metrics.context_ms.append(round((time.monotonic() - started) * 1000))
+        self.last_context_ms = round((time.monotonic() - started) * 1000)
+        metrics.context_ms.append(self.last_context_ms)
         return built if fresh else await asyncio.to_thread(self._same_as_cached, built)
 
     # -- control
@@ -954,6 +956,7 @@ class Agent:
             day = time.strftime("%Y-%m-%d")
             start = outcome.timing.get("started")
             entry = {"at": time.strftime("%H:%M:%S"), "round": round_index + 1, "steps": outcome.actions,
+                     "look_ms": self.last_context_ms,
                      "done": outcome.done is not None, "check": outcome.check is not None, "failed": outcome.failed,
                      "timing_ms": {k: (round((v - start) * 1000) if v and start else None)
                                    for k, v in outcome.timing.items() if k != "started"}}  # fmt: skip
