@@ -27,7 +27,7 @@ The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-de
 | Same, changing screen (every step a new frame) | 980 vs 1,013 | 1.03× | pointer Δ 0.0012 | (no slowdown) |
 | Same, cursor drawn into every frame, 7-step closed loop to 4 targets on a real screenshot | 657–912 vs 1,100–1,168 | 1.3–1.7× | every target reached within 1 pt (stock: 1–2 pt); waypoints Δ ≤ 0.021 | **yes** (default) |
 | **Fused gated-delta kernel** (L2 norms, exp and the scan in one Metal kernel reading q, k, v straight from the mixed projection; 8 state rows per SIMD group; next step prefetched) | per layer 3.1 vs 6.1 at 1,100 tokens, 1.8 vs 3.4 at 600; per step 530 vs 572 in the closed loop, 505 vs 536 still screen, 948 vs 1,000 changing screen | 1.9–2.0× per layer, ~1.05–1.08× per step | state Δ ~2e-7 per layer; closed loop to 12 targets on a real screenshot: the same end point as stock for every target (±1 pt) | **yes** (default) |
-| No fovea / a smaller fovea | not measured | — | the layout requires the fovea grid and the model was trained with it | not done |
+| **Smaller input** (fovea 128 px rendered at 192 px = 36 tokens instead of 224→672 = 441, and 8 cursor states instead of 60; the setting neolite/faster-dexter found) | 71–75 vs 499–627 per step | ~7–9× | as many hits or more: 8/12 vs 7/12 on a real screenshot, 7/32 vs 2/32 on AX targets of four app screens; points land 3–8 px from where the trained input lands | **yes** (default; OPENDIVE_DEXTER_FOVEA=trained restores the trained input) |
 
 Δ is the largest difference of the normalized pointer (a share of the screen). The closed-loop test moves the cursor to each waypoint, draws it into the next frame as the live stream does, and checks where the cursor ends after 7 steps.
 

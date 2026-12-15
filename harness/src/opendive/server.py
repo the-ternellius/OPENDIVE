@@ -244,7 +244,8 @@ class LinkServer:
             self.bus.emit("hand_test", ok=False, detail=f"session not ready: {hand.phase()}", open_ms=opened_ms)
             return
         self.agent.executor.reset([])
-        action = Action("pointer", {"instruction": instruction, "end": "status", "timeout_s": float(message.get("timeout_s", 8))})
+        end = "release" if message.get("end") == "release" else "status"
+        action = Action("pointer", {"instruction": instruction, "end": end, "timeout_s": float(message.get("timeout_s", 8))})
         result = await self.agent.executor.run(action, None)
         self.bus.emit("hand_test", ok=result.ok, detail=result.detail, open_ms=opened_ms, model=hand.model_name())
 

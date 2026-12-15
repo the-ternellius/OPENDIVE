@@ -13,6 +13,9 @@ import logging
 import os
 import shutil
 import threading
+import time
+from dataclasses import replace
+from typing import Any, Callable
 from pathlib import Path
 
 from dexter_client.session import KeyStatus, LiveBackend
@@ -29,6 +32,108 @@ LOG_DIR = Path.home() / "Library" / "Logs" / "OPENDIVE"
 
 class VlaUnavailable(RuntimeError):
     pass
+
+
+PRESS_GUARD = os.environ.get("OPENDIVE_PRESS_GUARD", "1") != "0"  # see PressGuard
+OWN_WINDOWS = {"OPENDIVE"}
+# A press while the cursor is still flying toward a target is premature: the model decided from a frame where the
+# cursor was elsewhere. If the cursor moved more than SETTLE_PX points within SETTLE_S before a press, the press is
+# held back (the gesture goes on, and the model presses again once the cursor has arrived). 0 turns it off.
+SETTLE_PX = float(os.environ.get("OPENDIVE_SETTLE_PX", "16"))
+SETTLE_S = 0.15  # our overlay, captions and panel are click-through: never a cover
+
+
+def on_screen_windows() -> list[dict]:
+    """On-screen windows front to back: id, owner, title, bounds."""
+    import Quartz
+
+    options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    out = []
+    for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []:
+        bounds = info.get("kCGWindowBounds") or {}
+        out.append({"id": int(info.get("kCGWindowNumber", 0)), "owner": str(info.get("kCGWindowOwnerName") or ""),
+                    "title": str(info.get("kCGWindowName") or ""), "alpha": float(info.get("kCGWindowAlpha", 1.0)),
+                    "x": float(bounds.get("X", 0)), "y": float(bounds.get("Y", 0)),
+                    "w": float(bounds.get("Width", 0)), "h": float(bounds.get("Height", 0))})  # fmt: skip
+    return out
+
+
+def top_window_at(windows: list[dict], x: float, y: float) -> dict | None:
+    for window in windows:  # front to back
+        if window["owner"] in OWN_WINDOWS or window["alpha"] <= 0.01:
+            continue
+        if window["x"] <= x < window["x"] + window["w"] and window["y"] <= y < window["y"] + window["h"]:
+            return window
+    return None
+
+
+class PressGuard:
+    """Wraps the Dexter client's desktop output. The model decides to press from a frame that is a few hundred
+    milliseconds old; if in that time a window that was not there when the gesture started (a dialog, a sheet, a
+    notification, a popover) came over the point, the press is not posted and the gesture is stopped, so the step
+    fails with the reason instead of clicking something nobody saw. Windows the gesture's own earlier presses opened
+    are fine: the set of known windows is renewed after every release."""
+
+    def __init__(self, inner: Any, windows: Callable[[], list[dict]] = on_screen_windows,
+                 clock: Callable[[], float] = time.monotonic, settle_px: float | None = None) -> None:  # fmt: skip
+        self.inner = inner
+        self.windows = windows
+        self.clock = clock
+        self.settle_px = SETTLE_PX if settle_px is None else settle_px
+        self.known: set[int] | None = None
+        self.blocked: str | None = None
+        self.halt: threading.Event | None = None
+        self.trail: list[tuple[float, float, float]] = []  # (time, x, y) of recent commands
+        self.held_back = 0  # presses held back while the cursor was still moving (this gesture)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.inner, name)
+
+    def arm(self, halt: threading.Event) -> None:
+        self.known = {w["id"] for w in self.windows()}
+        self.blocked = None
+        self.halt = halt
+        self.trail = []
+        self.held_back = 0
+
+    def moving(self, x: float, y: float, now: float) -> bool:
+        """Did the cursor travel more than settle_px within the last SETTLE_S, up to (x, y)?"""
+        recent = [(px, py) for t, px, py in self.trail if now - t <= SETTLE_S]
+        return any(((px - x) ** 2 + (py - y) ** 2) ** 0.5 > self.settle_px for px, py in recent)
+
+    def disarm(self) -> None:
+        self.known = None
+        self.halt = None
+
+    def apply(self, command: Any) -> None:
+        pressing = command.left_down and not getattr(self.inner, "left_down", False)
+        releasing = not command.left_down and getattr(self.inner, "left_down", False)
+        now = self.clock()
+        x, y = command.position.x, command.position.y
+        if pressing and self.known is not None and self.settle_px > 0 and self.moving(x, y, now):
+            self.held_back += 1
+            log.info("press held back: the cursor is still moving")
+            command = replace(command, left_down=False)
+            pressing = False
+        self.trail = [p for p in self.trail if now - p[0] <= SETTLE_S] + [(now, x, y)]
+        if pressing and self.known is not None:
+            try:
+                top = top_window_at(self.windows(), command.position.x, command.position.y)
+            except Exception:  # noqa: BLE001 - a failed check never blocks the click
+                top = None
+            if top is not None and top["id"] not in self.known:
+                name = top["title"] or top["owner"] or "a window"
+                self.blocked = f'"{name}" ({top["owner"]}) came over the target just before the click'
+                log.warning("press held back: %s", self.blocked)
+                if self.halt is not None:
+                    self.halt.set()
+                command = replace(command, left_down=False)
+        self.inner.apply(command)
+        if releasing and self.known is not None:
+            try:
+                self.known = {w["id"] for w in self.windows()}
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class VlaHand:
@@ -52,6 +157,8 @@ class VlaHand:
             if self.session is not None:
                 self._close_quietly(self.session)
             session = self.backend.new_session()
+            if PRESS_GUARD and hasattr(session, "desktop") and not isinstance(session.desktop, PressGuard):
+                session.desktop = PressGuard(session.desktop)
             try:
                 session.open()
             except Exception as error:
@@ -130,10 +237,24 @@ class VlaHand:
             raise VlaUnavailable(f"the Dexter-1 session is not ready ({self.phase()})")
         assert self.session is not None
         rule = EndRule.STATUS if end == "status" else EndRule.RELEASE
+        guard = getattr(self.session, "desktop", None)
+        guard = guard if isinstance(guard, PressGuard) else None
+        halt = threading.Event()  # set by the user's stop or by the guard
+        relay = threading.Thread(target=_relay, args=(stopped, halt), daemon=True)
+        relay.start()
+        if guard is not None:
+            guard.arm(halt)
         try:
-            result = self.session.play_pointer(instruction, None, timeout_s, stopped, rule)
+            result = self.session.play_pointer(instruction, None, timeout_s, halt, rule)
         except Refused as error:
             raise VlaUnavailable(str(error)) from error
+        finally:
+            blocked = guard.blocked if guard is not None else None
+            if guard is not None:
+                guard.disarm()
+            halt.set()
+        if blocked:
+            return False, f"stopped before clicking: {blocked}"
         ok = result.how in (PointerHow.RELEASED, PointerHow.COMPLETE)
         return ok, f"{result.how.value} after {result.seconds:g} s"
 
@@ -155,6 +276,13 @@ class VlaHand:
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=quality)
         return buffer.getvalue()
+
+
+def _relay(source: threading.Event, target: threading.Event) -> None:
+    """Pass the user's stop on to one gesture's stop event, until that gesture is over."""
+    while not target.is_set():
+        if source.wait(0.05):
+            target.set()
 
 
 def local_server(port: int = 8765) -> LocalServer:

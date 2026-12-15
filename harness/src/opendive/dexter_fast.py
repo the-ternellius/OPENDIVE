@@ -410,6 +410,54 @@ def speed_up(runner) -> PrefixCache:
     return cache
 
 
+# The model's input size. Dexter-1 was trained with a 224 px fovea rendered at 672 px (441 tokens) and 60 cursor
+# states; a 128 px fovea rendered at 192 px (36 tokens) and 8 states (the setting neolite/faster-dexter found) cut a
+# step on a base M3 from ~630 to ~70 ms with as many hits on a real screenshot. The same weights, only a smaller
+# input: OPENDIVE_DEXTER_FOVEA=trained (or e.g. 224:672) and OPENDIVE_DEXTER_HISTORY=60 restore the trained input.
+FOVEA = os.environ.get("OPENDIVE_DEXTER_FOVEA", "128:192")
+HISTORY = os.environ.get("OPENDIVE_DEXTER_HISTORY", "8")
+INPUT_DIR = os.path.join(os.path.expanduser("~"), ".cache", "opendive", "dexter-input")
+
+
+def input_overrides(fovea: str = FOVEA, history: str = HISTORY) -> dict:
+    """Config values that replace the trained input size ({} keeps it)."""
+    out: dict = {}
+    if fovea and fovea.lower() not in ("trained", "off", "0"):
+        crop, _, render = fovea.partition(":")
+        out["fovea_crop_px"], out["fovea_render_px"] = int(crop), int(render or crop)
+        if out["fovea_render_px"] % 32:
+            raise ValueError(f"the fovea render size must be a multiple of 32, not {out['fovea_render_px']}")
+    if history and history.lower() not in ("trained", "off", "0"):
+        out["n_history_cursor_states"] = int(history)
+    return out
+
+
+def with_input(model_dir, overrides: dict):
+    """The model folder with its config's input sizes replaced: links to the same weights, a new config.json."""
+    import json
+    from pathlib import Path
+
+    model_dir = Path(model_dir)
+    if not overrides:
+        return model_dir
+    tag = "_".join(f"{k}{v}" for k, v in sorted(overrides.items()))
+    out = Path(INPUT_DIR) / tag
+    pretrained = model_dir / "pretrained_model"
+    config = json.loads((pretrained / "config.json").read_text())
+    config.update(overrides)
+    (out / "pretrained_model").mkdir(parents=True, exist_ok=True)
+    for item in model_dir.iterdir():
+        link = out / item.name
+        if item.name != "pretrained_model" and not link.exists():
+            link.symlink_to(item.resolve())
+    for item in pretrained.iterdir():
+        link = out / "pretrained_model" / item.name
+        if item.name != "config.json" and not link.exists():
+            link.symlink_to(item.resolve())
+    (out / "pretrained_model" / "config.json").write_text(json.dumps(config))
+    return out
+
+
 def install() -> bool:
     """Patch the Dexter-1 MLX backend in this process. Returns False when turned off or not applicable."""
     if os.environ.get("OPENDIVE_DEXTER_FAST", "1") == "0":
@@ -421,8 +469,12 @@ def install() -> bool:
         return False
     original_load = mlx_runner.MlxRunner.load.__func__
 
-    def load(cls, *args, **kwargs):
-        runner = original_load(cls, *args, **kwargs)
+    def load(cls, model_dir, *args, **kwargs):
+        overrides = input_overrides()
+        if overrides:
+            log.info("OPENDIVE input size: %s (the trained input with OPENDIVE_DEXTER_FOVEA=trained "
+                     "OPENDIVE_DEXTER_HISTORY=trained)", overrides)  # fmt: skip
+        runner = original_load(cls, with_input(model_dir, overrides), *args, **kwargs)
         speed_up(runner)
         log.info("OPENDIVE fast path on: the unchanged frame and text tokens are reused between steps")
         return runner

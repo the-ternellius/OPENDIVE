@@ -356,7 +356,10 @@ class Agent:
     # -- warm-up (called the moment the user starts talking)
 
     async def prewarm(self) -> None:
-        jobs = [self.planner.prewarm(self.settings.model_speed), self._prefetch()]
+        # one request at a time: with the prefix cache on, warming the whole prefix also warms the system prompt
+        jobs = [self._prefetch()]
+        if not (PREFIX_CACHE and hasattr(self.planner, "prewarm_turns")):
+            jobs.append(self.planner.prewarm(self.settings.model_speed))
         if self.hand is not None:
             jobs.append(asyncio.to_thread(self.hand.ensure_open))
         await asyncio.gather(*jobs, return_exceptions=True)
