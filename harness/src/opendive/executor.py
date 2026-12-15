@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from opendive import privacy
 from opendive.config import ActionSpeed, Settings, glide_seconds
 from opendive.events import EventBus
 from opendive.plan import Action
@@ -360,8 +361,8 @@ class Executor:
             log.exception("step %s failed", action.kind)
             result = StepResult(False, f"{type(error).__name__}: {error}", stopped=self.stopped.is_set())
         ms = round((time.monotonic() - started) * 1000)
-        log.info("step %s %s in %d ms: %s - %s", action.kind, "ok" if result.ok else "FAILED", ms, action.label[:80],
-                 result.detail[:160])  # fmt: skip
+        log.info("step %s %s in %d ms: %s - %s", action.kind, "ok" if result.ok else "FAILED", ms,
+                 privacy.shown(action.label, 80), privacy.shown(result.detail))  # fmt: skip
         self.bus.emit("step", id=step_id, label=action.label, status="ok" if result.ok else "fail", ms=ms,
                       detail=result.detail)  # fmt: skip
         if result.ok and self.settings.pace.settle_s:

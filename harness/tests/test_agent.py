@@ -1106,3 +1106,27 @@ def test_open_url_takes_a_browser_and_quit_app_names_an_app():
     assert parse_item({"do": "open_url", "url": "https://example.com"}).args == {"url": "https://example.com"}
     quit_step = parse_item({"do": "quit_app", "app": "Telegram"})
     assert quit_step.kind == "quit_app" and quit_step.label == "Quit “Telegram”"
+
+
+def test_logs_hold_no_request_or_screen_text_by_default(monkeypatch):
+    from opendive import privacy
+
+    monkeypatch.setattr(privacy, "LOG_TEXT", False)
+    assert privacy.shown("send Anna the contract") == "<22 chars>"
+    assert privacy.shown("") == ""
+    monkeypatch.setattr(privacy, "LOG_TEXT", True)
+    assert privacy.shown("send Anna the contract") == "send Anna the contract"
+
+
+async def test_the_task_journal_keeps_timings_not_text(tmp_path, monkeypatch):
+    from opendive import agent as agent_module, privacy
+
+    monkeypatch.setattr(agent_module, "JOURNAL_DIR", tmp_path)
+    monkeypatch.setattr(agent_module, "JOURNAL", True)
+    monkeypatch.setattr(privacy, "LOG_TEXT", False)
+    agent, desktop, planner, events, _ = make([['{"title":"Notes"}', '{"do":"type","text":"secret words"}',
+                                                '{"done":"ok"}']])
+    await agent.submit("type my secret words", "typed")
+    await agent.running
+    written = "".join(p.read_text() for p in tmp_path.glob("*.jsonl"))
+    assert written and "secret" not in written and "timing_ms" in written

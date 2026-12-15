@@ -26,7 +26,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from opendive import __version__
 from opendive.agent import Agent
 from opendive.config import Settings
-from opendive import brains
+from opendive import brains, privacy
 from opendive.events import EventBus, encode
 from opendive.planner import make_planner
 
@@ -97,7 +97,7 @@ class LinkServer:
 
     async def confirm(self, step_id: str, label: str, reason: str) -> bool:
         if not self.clients:
-            log.warning("no UI connected to confirm %r; declining", label)
+            log.warning("no UI connected to confirm a step (%s); declining", privacy.shown(label, 80))
             return False
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.pending[step_id] = future
@@ -165,17 +165,17 @@ class LinkServer:
         except Exception:  # noqa: BLE001
             return {"accessibility": None, "screen_recording": None}
 
-    async def debug_context(self) -> None:
+    async def debug_context(self, save_image: bool = False) -> None:
         """What the planner would see right now: the digest text and the frame (saved next to the logs)."""
         from pathlib import Path
 
         from opendive import context as screen
 
-        ctx = await screen.build_async(self.agent.desktop, self.agent.hand, with_image=True)
+        ctx = await screen.build_async(self.agent.desktop, self.agent.hand, with_image=save_image)
         path = Path.home() / "Library" / "Logs" / "OPENDIVE" / "last_context.jpg"
-        if ctx.image:
+        if ctx.image and save_image:  # a picture of the screen on disk only when asked for
             path.write_bytes(ctx.image)
-        self.bus.emit("debug_context", text=ctx.text, image=str(path) if ctx.image else None)
+        self.bus.emit("debug_context", text=ctx.text, image=str(path) if ctx.image and save_image else None)
 
     async def debug_frames(self, count: int, every_ms: float) -> None:
         """Save a burst of live frames next to the logs (for tuning game reflexes)."""
@@ -483,7 +483,7 @@ class LinkServer:
             case "client_log":
                 log.info("app: %s", str(message.get("text", ""))[:500])
             case "debug_context":
-                asyncio.create_task(self.debug_context())
+                asyncio.create_task(self.debug_context(bool(message.get("save_image"))))
             case "debug_frames":
                 asyncio.create_task(self.debug_frames(int(message.get("count", 30)), float(message.get("every_ms", 100))))
             case "debug_realtime":

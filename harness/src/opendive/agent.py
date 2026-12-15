@@ -25,6 +25,7 @@ from opendive import addressing, game, reflexes
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
+from opendive import privacy
 from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
@@ -764,7 +765,7 @@ class Agent:
         next round plans with these words and a fresh look, without starting the task over."""
         self.steering.append(text.strip())
         self.bus.emit("steered", text=text.strip())
-        log.info("steered: %s", text.strip()[:120])
+        log.info("steered: %s", privacy.shown(text.strip(), 120))
 
     async def _run_then_pending(self, task: str, source: str, spec: Speculation | None = None) -> None:
         self.executor.refused_targets.clear()  # a checked click may be refused once per task
@@ -815,7 +816,7 @@ class Agent:
                 record.outcome = record.outcome or summary
                 with contextlib.suppress(Exception):  # learning is best effort, never a reason to fail a task
                     if self.app_memory.learn(record):
-                        log.info("learned how %r went in %s", record.request[:60], record.apps[0])
+                        log.info("learned how a request went in %s: %s", record.apps[0], privacy.shown(record.request, 60))
                 self.memory.add(record)
             self.bus.emit("state", state=state, detail=summary)
             log.info("task: %s, first token %s ms, first action %s ms, total %s ms, %d rounds, %d steps (%d failed, %d "
@@ -857,7 +858,7 @@ class Agent:
                 return reflex.title
             if result.declined or result.stopped or self.stop_requested:
                 return "Stopped"
-            log.info("reflex %r failed (%s); asking the planner", reflex.title, result.detail)
+            log.info("reflex %r failed (%s); asking the planner", reflex.title, privacy.shown(result.detail))
             self.bus.emit("state", state="thinking", detail=task)
 
         if spec is not None:
@@ -941,17 +942,23 @@ class Agent:
         return "Stopped after too many rounds"
 
     def _journal(self, task: str, round_index: int, outcome: RoundOutcome) -> None:
-        """One line per planner round in ~/Library/Logs/OPENDIVE/tasks/<day>.jsonl: the request, what the planner
-        wrote, what came of it. Local only, for working out why a long task went wrong; the last 14 days are kept."""
+        """One line per planner round in ~/Library/Logs/OPENDIVE/tasks/<day>.jsonl: its timings and outcome, and with
+        OPENDIVE_LOG_TEXT=1 also the request, what the planner wrote and what came of it. Local only; the last 14
+        days are kept."""
         if not JOURNAL:
             return
         with contextlib.suppress(Exception):
             folder = JOURNAL_DIR
             folder.mkdir(parents=True, exist_ok=True)
             day = time.strftime("%Y-%m-%d")
-            entry = {"at": time.strftime("%H:%M:%S"), "task": task[:300], "round": round_index + 1,
-                     "plan": outcome.text[:6000], "results": outcome.results[:60], "done": outcome.done,
-                     "check": outcome.check, "failed": outcome.failed, "progress": self.progress}  # fmt: skip
+            start = outcome.timing.get("started")
+            entry = {"at": time.strftime("%H:%M:%S"), "round": round_index + 1, "steps": outcome.actions,
+                     "done": outcome.done is not None, "check": outcome.check is not None, "failed": outcome.failed,
+                     "timing_ms": {k: (round((v - start) * 1000) if v and start else None)
+                                   for k, v in outcome.timing.items() if k != "started"}}  # fmt: skip
+            if privacy.LOG_TEXT:  # the request, the plan and the results only when the user turned text logging on
+                entry.update(task=task[:300], plan=outcome.text[:6000], results=outcome.results[:60],
+                             done_text=outcome.done, check_text=outcome.check, progress=self.progress)
             with (folder / f"{day}.jsonl").open("a", encoding="utf-8") as out:
                 out.write(json.dumps(entry, ensure_ascii=False) + "\n")
             for old in sorted(folder.glob("*.jsonl"))[:-14]:
