@@ -98,9 +98,14 @@ window receives, the way Nexting-ai and Rikinshah787 measure; MacBook Pro 14", M
 
 | the test as Rikinshah787's src/bench.rs runs it (continuous repaint, clock from the paint), 56 s, load 13-17 | 1,001, 0 misses | 49 ms | 46 ms (fastest 24) | screen 28, capture to reflex 8.3, reflex 4.2, click 5.6 |
 
+| **same method, a quiet Mac (load 3-4), frames shared straight from the capture buffer, 60 s** | **1,904, 1 miss** | **28.3 ms** | **22.9 ms (fastest 19.7)** | screen 15.6, capture to reflex 1.2, reflex 4.0, click 1.0 |
+
 Without clicking, under similar load: frames reached the reflex in 4.5 ms (median) with the user-interactive class,
-10.2 ms without it. The runs above were taken while another project on this Mac built and tested itself every few
-minutes (load average 5-25); none was on a quiet machine.
+10.2 ms without it. The runs above the last one were taken while another project on this Mac built and tested itself
+every few minutes (load average 5-25); on the quiet Mac every link but the reflex's own shrank: the screen from 28 to
+16 ms, frame delivery from 8 to 1.2, click delivery from 6 to 1.
+
+Web replica (13x13, Safari) on the same quiet Mac: **1,407 hits, 36 ms average, median 28, 1 miss**.
 
 The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
 capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.
@@ -111,13 +116,15 @@ Published results of others on this test (average reaction):
 |---|---|---|---|
 | Nexting Realtime (Nexting-ai/open-skydive) | colour search only, no model | 26 ms | ~2,237 |
 | Rikinshah787/open-skydive reflex (M5) | colour blob, no model | 42 ms | 1,442 |
-| **OPENDIVE (MacBook Pro 14", M3, Safari)** | **a model finds the target once, the reflex repeats it by its look** | **54 ms** | **954** |
+| **OPENDIVE (MacBook Pro 14", M3), native test as Rikinshah787 measures** | **a model finds the target once, the reflex repeats it by its look** | **28 ms** | **1,904** |
+| OPENDIVE, web replica in Safari | same | 36 ms | 1,407 |
 | Cua Driver (in Nexting's runs) | — | 118 ms | 507 |
 | Skydive Fastest / Default | a model | 178 / 276 ms | 322 / 210 |
 | ChatGPT Computer Use | a model per click | 4,656 ms | 12 |
 
-So OPENDIVE is the fastest that finds its target with a model, and third overall behind two colour detectors; their
-machines and grids differ (Nexting does not say which Mac; Rikinshah uses an M5). On a 60 Hz screen, waiting for the
+So OPENDIVE is second overall, behind Nexting's colour search (26 ms, timed from the draw command), ahead of
+Rikinshah787's colour reflex (42 ms on an M5, timed from the paint as ours is), and the fastest of the agents that find
+their target with a model: about 6x Skydive Fastest's reaction. Their machines differ (Nexting does not say which Mac). On a 60 Hz screen, waiting for the
 next refresh and the capture's own frame of delay take about 25 ms of every reaction before any code runs; a 120 Hz
 screen halves that. This Mac (MacBook Pro 14", M3) has a 120 Hz ProMotion screen, but Safari draws pages at about
 60 fps, and capturing at 120 fps did not change the result in Safari.
