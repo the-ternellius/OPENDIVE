@@ -356,6 +356,7 @@ def run_layers(language, embeds, cos, sin, caches, offset: int):
 ANE = os.environ.get("OPENDIVE_DEXTER_ANE", "1") != "0"
 ANE_DIR = os.path.join(os.path.expanduser("~"), ".opendive", "ane")
 ANE_HIDDEN = 1024
+FULL_SCREEN_GRID = os.environ.get("OPENDIVE_DEXTER_SCREEN_GRID", "36x54")  # the grid of a whole 1512x982 display
 
 
 class AneFrames:
@@ -382,7 +383,11 @@ class AneFrames:
             lib.ane_predict.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_long,
                                         ctypes.c_char_p, ctypes.c_void_p, ctypes.c_long, ctypes.c_long, ctypes.c_char_p,
                                         ctypes.c_int]  # fmt: skip
-            for path in glob.glob(os.path.join(folder, "frame_*x*.mlmodelc")):
+            self.lib = lib  # each grid is used as soon as its model is loaded: a model loaded for the first time
+            # compiles for ~45 s, and the full-screen grid waited behind three new ones for minutes
+            paths = glob.glob(os.path.join(folder, "frame_*x*.mlmodelc"))
+            paths.sort(key=lambda p: not p.endswith(f"frame_{FULL_SCREEN_GRID}.mlmodelc"))  # the display's grid first
+            for path in paths:
                 match = re.search(r"frame_(\d+)x(\d+)\.mlmodelc$", path)
                 if not match:
                     continue
@@ -396,7 +401,6 @@ class AneFrames:
                 self.models[(height, width)] = (handle, height * width // 4)
                 log.info("frame encoder for grid %dx%d on the Neural Engine, ready in %.1f s", height, width,
                          time.monotonic() - started)  # fmt: skip
-            self.lib = lib
         except Exception:  # noqa: BLE001 - the Neural Engine is an extra, never a reason to fail
             log.warning("the Neural Engine bridge did not load", exc_info=True)
 
