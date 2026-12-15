@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -45,6 +46,9 @@ class Turn:
     text: str
     image: bytes | None = None  # JPEG, user turns only
     raw: Any = None  # provider-native assistant content, passed back unchanged
+    # text[:head] is a stable prefix (memory and the screen digest): it goes first, then the image, then the rest,
+    # so providers can cache everything up to the request. None: the image goes first, then the text.
+    head: int | None = None
 
 
 @dataclass
@@ -65,6 +69,35 @@ class Planner(Protocol):
     async def quick(self, system: str, text: str, image: bytes | None, speed: ModelSpeed) -> str: ...
 
     async def prewarm(self, speed: ModelSpeed) -> None: ...
+
+
+CACHE = {"type": "ephemeral"}
+# Cache the session so far and the current screen as a prompt prefix (and warm it while the user talks).
+# OPENDIVE_PREFIX_CACHE=0 caches only the system prompt, as before.
+PREFIX_CACHE = os.environ.get("OPENDIVE_PREFIX_CACHE", "1") != "0"
+CACHEABLE_BLOCKS = {"text", "image", "tool_use", "tool_result", "document"}
+
+
+def _mark_last_block(message: dict) -> None:
+    """Put a cache breakpoint on the last cacheable block of a message (a copy: raw content is never modified)."""
+    content = message["content"]
+    if isinstance(content, str):
+        message["content"] = [{"type": "text", "text": content, "cache_control": CACHE}]
+        return
+    blocks = [dict(block) if isinstance(block, dict) else block for block in content]
+    for index in range(len(blocks) - 1, -1, -1):
+        block = blocks[index]
+        if isinstance(block, dict) and block.get("type") in CACHEABLE_BLOCKS and block.get("text", "x") != "":
+            blocks[index] = {**block, "cache_control": CACHE}
+            break
+    message["content"] = blocks
+
+
+def _log_usage(what: str, usage: dict) -> None:
+    if usage:
+        log.info("%s tokens: input %s new + %s from cache + %s written to cache, output %s", what,
+                 usage.get("input_tokens", 0), usage.get("cache_read_input_tokens", 0),
+                 usage.get("cache_creation_input_tokens", 0), usage.get("output_tokens", 0))  # fmt: skip
 
 
 def _b64(jpeg: bytes) -> str:
@@ -91,18 +124,35 @@ class AnthropicPlanner:
         return [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
 
     def messages(self, turns: list[Turn]) -> list[dict]:
+        """Turns as Messages API content, with prompt-cache breakpoints (the system prompt holds the first):
+        - the end of everything before the newest user message (the session so far, earlier rounds);
+        - in the newest user message, its stable head (memory, screen digest) and then the frame.
+        Only the live screen lines and the request itself are new to the model on each call."""
         out: list[dict] = []
-        for turn in turns:
+        last_user = max((i for i, t in enumerate(turns) if t.role == "user"), default=-1)
+        for index, turn in enumerate(turns):
             if turn.role == "assistant":
                 out.append({"role": "assistant", "content": turn.raw if turn.raw is not None else turn.text})
                 continue
-            content: list[dict] = []
+            image = None
             if turn.image is not None and self.settings.vision:
-                content.append(
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(turn.image)}}
-                )
-            content.append({"type": "text", "text": turn.text})
+                image = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(turn.image)}}
+            content: list[dict] = []
+            if turn.head is not None and index == last_user:
+                head, tail = turn.text[: turn.head], turn.text[turn.head :]
+                if head:
+                    content.append({"type": "text", "text": head, "cache_control": CACHE})
+                if image is not None:
+                    content.append({**image, "cache_control": CACHE})
+                if tail:
+                    content.append({"type": "text", "text": tail})
+            else:
+                if image is not None:
+                    content.append(image)
+                content.append({"type": "text", "text": turn.text})
             out.append({"role": "user", "content": content})
+        if last_user >= 1 and PREFIX_CACHE:
+            _mark_last_block(out[last_user - 1])
         return out
 
     def params(self, turns: list[Turn], speed: ModelSpeed, max_tokens: int) -> dict[str, Any]:
@@ -146,6 +196,7 @@ class AnthropicPlanner:
                 result.raw = [block.model_dump(exclude_none=True) for block in final.content]
                 result.stop_reason = final.stop_reason
                 result.usage = final.usage.model_dump(exclude_none=True) if final.usage else {}
+                _log_usage("planner", result.usage)
                 if final.stop_reason == "refusal":
                     raise PlannerError("the model declined this request")
                 return
@@ -198,6 +249,16 @@ class AnthropicPlanner:
         except Exception as error:  # noqa: BLE001 - best effort
             log.info("prewarm skipped: %s", error)
 
+    async def prewarm_turns(self, turns: list[Turn], speed: ModelSpeed) -> None:
+        """Write a whole prefix (the session so far plus the current screen, without the request) into the prompt
+        cache while the user is still talking; the real request then only adds the request to it."""
+        params = self.params(turns, speed, 0)
+        try:
+            message = await self.client.beta.messages.create(**params)
+            _log_usage("prewarm", message.usage.model_dump(exclude_none=True) if message.usage else {})
+        except Exception as error:  # noqa: BLE001 - best effort
+            log.info("prefix prewarm skipped: %s", error)
+
 
 class OpenAICompatPlanner:
     def __init__(self, settings: Settings) -> None:
@@ -227,15 +288,14 @@ class OpenAICompatPlanner:
             if turn.role == "assistant" or turn.image is None or not self.vision or index != last_image:
                 out.append({"role": turn.role, "content": turn.text})
                 continue
-            out.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_b64(turn.image)}"}},
-                        {"type": "text", "text": turn.text},
-                    ],
-                }
-            )
+            picture = {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_b64(turn.image)}"}}
+            if turn.head is not None:  # stable head first: providers with automatic prefix caching reuse it
+                parts = [{"type": "text", "text": turn.text[: turn.head]}, picture,
+                         {"type": "text", "text": turn.text[turn.head :]}]  # fmt: skip
+                content = [part for part in parts if part.get("text", "x")]
+            else:
+                content = [picture, {"type": "text", "text": turn.text}]
+            out.append({"role": "user", "content": content})
         return out
 
     async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]:

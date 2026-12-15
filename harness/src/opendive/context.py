@@ -24,9 +24,57 @@ class ScreenContext:
     app_name: str | None = None
     taken_at: float = field(default_factory=time.monotonic)
     points_per_pixel: tuple[float, float] | None = None  # screenshot pixel -> screen point scale
+    # text[:stable_len] only changes when the screen does; the rest (recent changes with their ages, the mouse
+    # position) changes by itself every second. The planner caches the stable part (and the frame) as a prompt
+    # prefix and sends the rest after it.
+    stable_len: int | None = None
 
     def age(self) -> float:
         return time.monotonic() - self.taken_at
+
+    @property
+    def stable(self) -> str:
+        return self.text if self.stable_len is None else self.text[: self.stable_len]
+
+    @property
+    def live(self) -> str:
+        return "" if self.stable_len is None else self.text[self.stable_len :]
+
+
+SAME_SCREEN_MAX_AGE_S = 240.0  # the prompt cache lives 5 minutes; an older context is not worth keeping
+SAME_PIXEL_DIFF = 24  # grey levels: a pixel of the small comparison frame that moved more than this changed
+SAME_MAX_CHANGED = 12  # changed pixels (of 192x124) still counted as the same screen: about a cursor's worth
+
+
+def _grey(jpeg: bytes) -> list[int]:
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(jpeg))
+    image.draft("L", (384, 248))
+    return list(image.convert("L").resize((192, 124)).tobytes())
+
+
+def same_screen(old: ScreenContext, new: ScreenContext) -> bool:
+    """True when `new` shows what `old` showed: identical stable digest and (nearly) identical frame. Then the old
+    context's exact bytes can be sent again, so the planner's prompt cache hits."""
+    if old.age() > SAME_SCREEN_MAX_AGE_S or old.stable != new.stable:
+        return False
+    if (old.image is None) != (new.image is None):
+        return False
+    if old.image is None or old.image == new.image:
+        return True
+    try:
+        a, b = _grey(old.image), _grey(new.image)
+    except Exception:  # noqa: BLE001 - an unreadable frame is not the same screen
+        return False
+    changed = sum(1 for x, y in zip(a, b) if abs(x - y) > SAME_PIXEL_DIFF)
+    return changed <= SAME_MAX_CHANGED
+
+
+def reuse(old: ScreenContext, new: ScreenContext) -> ScreenContext:
+    """The old context's stable digest and frame with the new one's live lines and elements."""
+    return ScreenContext(old.stable + new.live, old.image, new.elements, new.app_name, new.taken_at,
+                         new.points_per_pixel, old.stable_len)  # fmt: skip
 
 
 def _frame(frame: tuple[float, float, float, float] | None) -> str:
@@ -103,16 +151,12 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         for window in windows[:25]:
             where = "" if window.on_screen else " (hidden: other Space or minimized)"
             lines.append(f'{window.app} - "{window.title}"{where}')
-    if recent:
-        lines.append("## Recent screen changes (oldest first)")
-        lines.extend(recent)
     if waiting:
         lines.append("## Waiting in the background (each runs its follow-up by itself when it happens)")
         lines.extend(waiting)
     if drawings:
         lines.append("## Your drawings and notes on screen (edit by id: annotate with the same id, recolor, erase)")
         lines.extend(drawings)
-    lines.append(f"Mouse at: {round(mouse[0])},{round(mouse[1])}")
     image = None
     if with_image:
         image = hand.frame_jpeg() if hand is not None else None
@@ -130,9 +174,17 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
             lines.extend(_work_window(desktop, work_app, app))
         except Exception:  # noqa: BLE001 - the work window is a hint, never a blocker
             log.debug("work window %r not readable", work_app)
+    stable = "\n".join(lines)
+    live: list[str] = []
+    if recent:
+        live.append("## Recent screen changes (oldest first)")
+        live.extend(recent)
+    live.append(f"Mouse at: {round(mouse[0])},{round(mouse[1])}")
     log.debug("context built in %.0f ms", (time.monotonic() - started) * 1000)
     scale = locals().get("scale")
-    return ScreenContext("\n".join(lines), image, elements, app.name if app else None, points_per_pixel=scale)
+    text = stable + "\n" + "\n".join(live)
+    return ScreenContext(text, image, elements, app.name if app else None, points_per_pixel=scale,
+                         stable_len=len(stable) + 1)  # fmt: skip
 
 
 async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,
@@ -140,3 +192,4 @@ async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_
                       waiting: list[str] | None = None) -> ScreenContext:
     return await asyncio.to_thread(build, desktop, hand, with_image=with_image, work_app=work_app, recent=recent,
                                    drawings=drawings, waiting=waiting)
+

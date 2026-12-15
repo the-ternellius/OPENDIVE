@@ -38,7 +38,8 @@ from opendive.plan import (
     parse_line,
 )
 from opendive.planner import Planner, PlannerError, StreamResult, Turn
-from opendive.prompts import results_message, task_message
+from opendive.planner import PREFIX_CACHE
+from opendive.prompts import results_message, task_parts
 
 log = logging.getLogger(__name__)
 
@@ -309,6 +310,7 @@ class Agent:
         self.memory = SessionMemory()
         self.long_term = long_term or LongTermMemory()
         self.prefetched: screen.ScreenContext | None = None
+        self.cache_ctx: screen.ScreenContext | None = None  # the screen the planner's prompt cache holds
         self.running: asyncio.Task | None = None
         self.stop_requested = False
         self.pending: list[str] = []
@@ -359,9 +361,36 @@ class Agent:
         await asyncio.gather(*jobs, return_exceptions=True)
 
     async def _prefetch(self) -> None:
-        self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
-                                                   work_app=self.work_app, recent=self._recent(),
-                                                   drawings=self.executor.drawings_digest(), waiting=self._waiting())
+        built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
+                                         work_app=self.work_app, recent=self._recent(),
+                                         drawings=self.executor.drawings_digest(), waiting=self._waiting())
+        self.prefetched = self._same_as_cached(built)
+        await self._warm_prefix(self.prefetched)
+
+    def _same_as_cached(self, built: screen.ScreenContext) -> screen.ScreenContext:
+        """The context the planner last cached, if the screen still looks the same (so its exact bytes go again and
+        the prompt cache hits); otherwise the new one, which becomes the one to keep."""
+        cached = self.cache_ctx
+        if cached is not None and screen.same_screen(cached, built):
+            built = screen.reuse(cached, built)
+        else:
+            self.cache_ctx = built
+        return built
+
+    def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str) -> Turn:
+        since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
+        head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self.long_term.block(),
+                                live=ctx.live)  # fmt: skip
+        return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
+
+    async def _warm_prefix(self, ctx: screen.ScreenContext) -> None:
+        """While the user talks: put the session so far and this screen into the planner's prompt cache, so the
+        request itself is the only new part when it comes."""
+        warm = getattr(self.planner, "prewarm_turns", None)
+        if warm is None or not PREFIX_CACHE:
+            return
+        head, _ = task_parts("", ctx.stable, memory=self.long_term.block())
+        await warm([*self.memory.history(), Turn("user", head, ctx.image, head=len(head))], self.settings.model_speed)
 
     def _on_screen_change(self, change: Any) -> None:
         """(watcher thread) Another app came forward: drawings made over the old one would point at the wrong
@@ -389,9 +418,9 @@ class Agent:
         started = time.monotonic()
         built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
                                          work_app=self.work_app, recent=self._recent(),
-                                                   drawings=self.executor.drawings_digest(), waiting=self._waiting())
+                                         drawings=self.executor.drawings_digest(), waiting=self._waiting())
         metrics.context_ms.append(round((time.monotonic() - started) * 1000))
-        return built
+        return built if fresh else await asyncio.to_thread(self._same_as_cached, built)
 
     # -- control
 
@@ -452,10 +481,9 @@ class Agent:
             return
         self.spec_started_at = time.monotonic()
         ctx = await self._context(Metrics())
+        self.prefetched = ctx  # the final request starts from the same screen bytes (a prompt-cache hit)
         task = addressing.strip_name(text)
-        since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
-        first = Turn("user", task_message(task, ctx.text, source="voice", since_reply_s=since,
-                                          memory=self.long_term.block()), ctx.image)  # fmt: skip
+        first = self._first_turn(task, ctx, "voice")
         self.speculation = Speculation(self, text, [*self.memory.history(), first], ctx)
         self.bus.emit("speculating", text=text)
 
@@ -610,9 +638,7 @@ class Agent:
             metrics.context_ms.append(0)
         else:
             ctx = await self._context(metrics)
-            since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
-            first = Turn("user", task_message(task, ctx.text, source=source, since_reply_s=since,
-                                              memory=self.long_term.block()), ctx.image)  # fmt: skip
+            first = self._first_turn(task, ctx, source)
             turns = [*self.memory.history(), first]
         record.turns = [first]
         record.apps = [ctx.app_name] if ctx.app_name else []

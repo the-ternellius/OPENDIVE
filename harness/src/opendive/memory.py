@@ -18,7 +18,8 @@ from opendive.planner import Turn
 
 LONG_TERM_FILE = Path.home() / ".opendive" / "memory.md"
 MAX_FACTS = 60
-KEEP_FULL_TASKS = 8  # the newest tasks stay verbatim; older ones become one line each
+KEEP_FULL_TASKS = 8  # at least the newest 8 tasks stay verbatim; older ones become one line each ...
+FOLD_BLOCK = 8  # ... folded 8 at a time, so the start of the conversation (a cached prompt prefix) rarely changes
 MAX_DIGEST_CHARS = 2500  # screen digests stored in history are trimmed to this
 
 
@@ -55,7 +56,8 @@ class SessionMemory:
         """Prior conversation to put before the new request (alternating user/assistant turns)."""
         if not self.tasks:
             return []
-        older, recent = self.tasks[:-KEEP_FULL_TASKS], self.tasks[-KEEP_FULL_TASKS:]
+        folded = max(0, (len(self.tasks) - KEEP_FULL_TASKS) // FOLD_BLOCK * FOLD_BLOCK)
+        older, recent = self.tasks[:folded], self.tasks[folded:]
         turns: list[Turn] = []
         if older:
             summary = "\n".join(record.one_line() for record in older)

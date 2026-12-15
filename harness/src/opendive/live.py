@@ -178,7 +178,7 @@ def thumbnail(jpeg: bytes) -> Any:
 
     image = Image.open(io.BytesIO(jpeg))
     image.draft("L", (96, 64))
-    return list(image.convert("L").resize((48, 32)).getdata())
+    return list(image.convert("L").resize((48, 32)).tobytes())
 
 
 def changed(a: Any, b: Any) -> float:

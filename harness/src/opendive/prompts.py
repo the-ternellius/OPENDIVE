@@ -147,15 +147,24 @@ Typed requests are always for you.
 
 
 def task_message(task: str, context: str, *, source: str = "typed", since_reply_s: float | None = None,
-                 memory: str = "") -> str:
+                 memory: str = "", live: str = "") -> str:
+    head, tail = task_parts(task, context, source=source, since_reply_s=since_reply_s, memory=memory, live=live)
+    return head + tail
+
+
+def task_parts(task: str, context: str, *, source: str = "typed", since_reply_s: float | None = None,
+               memory: str = "", live: str = "") -> tuple[str, str]:
+    """The request as (head, tail): the head (long-term memory and the stable screen digest) only changes when the
+    screen does, so it is a cacheable prompt prefix; the tail (live screen lines and the request) is new each time."""
     if source == "voice":
         heard = "Voice (always-on microphone; decide whether it is meant for you)"
         if since_reply_s is not None:
             heard += f"; you last replied {since_reply_s:.0f} s ago"
     else:
         heard = "Typed (always meant for you)"
-    parts = [memory, context, f"## User request\n{heard}:\n{task}"]
-    return "\n\n".join(part for part in parts if part)
+    head = "\n\n".join(part for part in [memory, context] if part)
+    tail = "\n\n".join(part for part in [live.strip("\n"), f"## User request\n{heard}:\n{task}"] if part)
+    return (head + "\n\n" if head else ""), tail
 
 
 def results_message(results: list[str], context: str) -> str:
