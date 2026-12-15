@@ -125,6 +125,20 @@ In back-to-back pairs on the same quiet Mac the reflex in the capture child aver
 ms, the reflex in the harness 27.53, 27.46 and 27.37 ms. The frame reaches the child's reflex 0.3 ms after capture
 instead of 0.9, and fewer clicks miss the refresh that ends a 3-frame reaction.
 
+Timed AshtonVaughan/Skydive's way (`--clock flush`: each square drawn and flushed to the window server at once, the
+clock starting after the flush, no continuous repaint), on the same Mac at 120 Hz: **16.5-16.8 ms** on average
+(median 15.9), 3,238-3,270 hits a minute, 0 misses, 88-90% of reactions in 2 screen frames. They publish 12.87 ms on
+an M6 at 75 Hz, "frame-bound": one 13.3 ms frame. The pipeline is the same length on both Macs. From the flush to
+the frame is ~10 ms, then ~0.7 ms in OPENDIVE and ~4 ms for the window server to hand the click to the window. At
+75 Hz that fits in one frame; at 120 Hz it needs two (16.7 ms), which is where OPENDIVE is. The click's route
+measured the same through the session's event stream and the system's input stream (16.6 and 16.5 ms); posted
+straight to the app it never reached the test window's handler. Only the test window instead of the whole display
+made a change reach this process 1.5 ms sooner (13.4 vs 14.9 ms from flush to frame), part of it the smaller copy.
+
+On both published timings OPENDIVE now sits at its Mac's floor: 2 frames at 120 Hz on AshtonVaughan's, 3 frames
+(~73% of reactions) on Nexting's, whose window repaints on a timer before the square can show. The remaining
+differences between projects are the Mac and its display rate. A ranking needs each agent run on the same Mac.
+
 The screen link is not ours and moves with the rest of the Mac: in runs minutes apart it was 19.3 ms or 27-28 ms
 (reactions then took 4 frames, ~33 ms), with OPENDIVE's code unchanged. The window server ran at 55-65% CPU from the
 other open apps; OPENDIVE's 120 fps capture accounted for about 3 points of it (measured by pausing the capture).
