@@ -58,6 +58,24 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | same, but no reuse after a press or for mixed changes | 42 in 42 s | 968 ms | 42 of 51, no faster; rolled back |
 | pointer "repeat_s" without the settle between clicks | 57 | 1,027 ms | 57 of 91: the next look saw the screen from before the click; fixed (it settles like any step) |
 
+**The reflex** (harness/src/opendive/reflex.py): the vision hand clicks the target once; Pip remembers how that
+place looked in the frame just before the press and finds it again in every new frame by template matching (an FFT
+correlation at a reduced scale, then a check that it is unique and an element of the same size), and clicks at once,
+like Skydive's Fast pace, which moves the pointer immediately. Frames come raw from a 60 fps capture without the cursor
+and without Pip's own windows. Every 60 reflex clicks, or whenever the match is not sure, the vision hand looks again
+and teaches the reflex anew. Clicks stay inside the planned app's window; the user's mouse, Esc and another app in
+front stop it.
+
+| Run (60 s, base M3, Safari) | Clicks / min | Avg. reaction | Accuracy |
+|---|---|---|---|
+| reflex, first try (Pip's own ripple was in the frames) | 288 | 202 ms | 288 of 299 |
+| reflex, Pip left out of the frames | 338 | 167 ms | 338 of 349 |
+| **reflex, 60 fps capture, background window guard, verify every 60** | **546** | **96 ms** | 546 of 558 |
+| Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
+
+Per reflex click: the frame reaches the harness ~5.5 ms after capture, matching and checks take ~5.5 ms, the guard
+and the click ~0.1 ms; the rest is the screen and the capture.
+
 Not adopted yet: the prefix check compared the whole text-token bank, including the cursor rows' timestamps that
 come after the frame and change with every step's timing, so live the frame was never reused. Comparing only the
 tokens the prefix uses fixes that (checked: same output as a fresh run), but on this page every frame changes

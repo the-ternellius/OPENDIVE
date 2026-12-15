@@ -12,6 +12,7 @@ import contextlib
 import itertools
 import logging
 import threading
+import os
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
 REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
+REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex (opendive/reflex.py); 0 turns it off
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -110,6 +112,43 @@ class UserMouse:
     def stop(self) -> None:
         if self.watch is not None:
             self.watch.stop()
+
+
+def _windows_with_layers() -> list[dict]:
+    """On-screen windows front to back, with their layer (0: ordinary windows; the Dock, menus and panels above)."""
+    import Quartz
+
+    options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    out = []
+    for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []:
+        bounds = info.get("kCGWindowBounds") or {}
+        out.append({"id": int(info.get("kCGWindowNumber", 0)), "owner": str(info.get("kCGWindowOwnerName") or ""),
+                    "layer": int(info.get("kCGWindowLayer", 0)), "alpha": float(info.get("kCGWindowAlpha", 1.0)),
+                    "x": float(bounds.get("X", 0)), "y": float(bounds.get("Y", 0)),
+                    "w": float(bounds.get("Width", 0)), "h": float(bounds.get("Height", 0))})  # fmt: skip
+    return out
+
+
+class _WindowWatch:
+    """The on-screen window list, refreshed in the background every `every` s while a reflex runs."""
+
+    def __init__(self, every: float = 0.15) -> None:
+        self.windows = _windows_with_layers()
+        self.done = threading.Event()
+        self.every = every
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        while not self.done.wait(self.every):
+            with contextlib.suppress(Exception):
+                self.windows = _windows_with_layers()
+
+    def stop(self) -> None:
+        self.done.set()
+
+
+def _inside(window: dict, x: float, y: float) -> bool:
+    return window["x"] <= x < window["x"] + window["w"] and window["y"] <= y < window["y"] + window["h"]
 
 
 class Executor:
@@ -432,6 +471,7 @@ class Executor:
         until = a.get("until")
         done, misses, why = 0, 0, "time is up"
         self.repeat_ms = []
+        self.reflex_clicks = 0
         while not self.stopped.is_set():
             if until:
                 met, _ = await asyncio.to_thread(self._condition, until)
@@ -447,12 +487,25 @@ class Executor:
                     why = f"{front.name if front else 'nothing'} came to the front"
                     break
             begun = time.monotonic()
+            recorder = self._reflex_recorder(a)
             try:
-                await self._pointer(a["instruction"], min(REPEAT_STEP_TIMEOUT_S, max(1.0, left)), a["end"])
+                if recorder is not None:
+                    with recorder:
+                        await self._pointer(a["instruction"], min(REPEAT_STEP_TIMEOUT_S, max(1.0, left)), a["end"])
+                else:
+                    await self._pointer(a["instruction"], min(REPEAT_STEP_TIMEOUT_S, max(1.0, left)), a["end"])
                 done, misses = done + 1, 0
                 if self.settings.pace.settle_s:  # as after any step: the next look must see what this click did
                     await self._settle(self.settings.pace.settle_s)
                 self.repeat_ms.append(round((time.monotonic() - begun) * 1000))
+                if recorder is not None:  # the model found it once: now the reflex finds it again, click after click
+                    clicks, reason = await self._reflex(recorder, deadline, until)
+                    done += len(clicks)
+                    self.repeat_ms.extend(clicks)
+                    self.reflex_clicks += len(clicks)
+                    if not reason.startswith(("lost the target", "time to look again", "no target learned", "time is up")):
+                        why = reason
+                        break
             except StepFailed as failure:
                 if str(failure) == "stopped" or "is in front" in str(failure) or "interrupted" in str(failure):
                     raise
@@ -465,7 +518,105 @@ class Executor:
         self.elements = []
         if done == 0:
             raise StepFailed(f"vision hand: not once in {time.monotonic() - started:.1f} s; {why}")
-        return f"vision hand: {done} times in {time.monotonic() - started:.1f} s; stopped because {why}"
+        reflexes = f" ({self.reflex_clicks} of them by reflex)" if self.reflex_clicks else ""
+        return f"vision hand: {done} times{reflexes} in {time.monotonic() - started:.1f} s; stopped because {why}"
+
+    def _reflex_recorder(self, a: dict):
+        """A frame recorder for the next gesture when the reflex may take over the repeats: Fast or Balanced pace,
+        a plain click gesture in the planned app, and a live stream with raw frames."""
+        if not REFLEX or a["end"] != "release" or self.pointer_app is None or self.hand is None:
+            return None
+        if self.settings.action_speed.value == "deliberate" or not hasattr(self.hand, "frame_pixels"):
+            return None
+        from opendive import reflex
+
+        return reflex.Recorder(self.hand.frame_pixels)
+
+    async def _reflex(self, recorder, deadline: float, until: dict | None) -> tuple[list[float], str]:
+        """Learn what the vision hand just clicked and click it again wherever it shows up, until it is lost."""
+        from opendive import reflex
+        from opendive.vla import on_screen_windows
+
+        final = await asyncio.to_thread(self.hand.frame_pixels)
+        if final is None:
+            return [], "no target learned"
+        press = self.hand.last_press() if hasattr(self.hand, "last_press") else None
+        if press is not None and press[0] >= recorder.started:
+            _, x, y = press  # where and when the vision hand pressed
+            before = recorder.frame_before(press[0]) or recorder.look_before(final, x, y)
+        else:
+            x, y = await asyncio.to_thread(self.desktop.mouse_position)
+            before = recorder.look_before(final, x, y)
+        px, py = before.to_pixels(x, y)
+        target = await asyncio.to_thread(reflex.learn, before.pixels, px, py)
+        if os.environ.get("OPENDIVE_REFLEX_DEBUG") == "1":  # what it learned from: the frame around the press
+            with contextlib.suppress(Exception):
+                from pathlib import Path
+
+                from PIL import Image
+
+                folder = Path.home() / "Library/Logs/OPENDIVE/frames"
+                crop = before.pixels[max(0, int(py) - 60):int(py) + 60, max(0, int(px) - 60):int(px) + 60, 2::-1]
+                Image.fromarray(crop.copy()).save(folder / f"reflex_{int(time.time() * 1000) % 10**8}_{target.width if target else 0}.png")
+        if target is None:
+            return [], "no target learned"
+        app = self.pointer_app
+        state = {"windows": [], "seen": 0.0, "front": 0.0, "condition": 0.0}
+
+        def windows() -> list[dict]:
+            if time.monotonic() - state["seen"] > 0.3:
+                state["windows"], state["seen"] = on_screen_windows(), time.monotonic()
+            return state["windows"]
+
+        own = next((w for w in windows() if w["owner"] == app and w["w"] > 80 and w["h"] > 80), None)
+        region = (own["x"], own["y"], own["x"] + own["w"], own["y"] + own["h"]) if own else None
+
+        def check() -> str | None:
+            if self.stopped.is_set():
+                return "stopped"
+            if self.user_mouse is not None and self.pointer_interrupted.is_set():
+                return "interrupted by the user's mouse"
+            now = time.monotonic()
+            if now - state["front"] > 0.3:
+                state["front"] = now
+                front = self.desktop.frontmost_app()
+                if front is None or front.name != app and front.name not in SELF_APP_NAMES:
+                    return f"{front.name if front else 'nothing'} came to the front"
+            if until and now - state["condition"] > 0.5:
+                state["condition"] = now
+                if self._condition(until)[0]:
+                    return "the end condition is met"
+            return None
+
+        watch = _WindowWatch()
+        known = {w["id"] for w in watch.windows}
+
+        def click(cx: float, cy: float) -> None:
+            # as the vision hand's guard: only into the planned app. The point must be in the app's window (the search
+            # region), no other ordinary window may be over it, and no window that appeared since the reflex began.
+            # The window list is refreshed in the background (a listing costs ~20 ms); the target itself was seen at
+            # this point in a frame a few ms old, so nothing covered it then.
+            for window in watch.windows:  # front to back
+                if window["owner"] in SELF_APP_NAMES or window["alpha"] <= 0.01 or not _inside(window, cx, cy):
+                    continue
+                if window["owner"] == app and window["layer"] == 0:
+                    break
+                if window["layer"] == 0 or window["id"] not in known:
+                    raise reflex.Refused(f"the click would land in {window['owner']}, outside {app}")
+            self._cursor(cx, cy, "click")
+            self.desktop.click(cx, cy, "left", 1)
+
+        self.pointer_interrupted.clear()
+        try:
+            clicks, reason = await asyncio.to_thread(reflex.run, self.hand.frame_pixels, click, target, final, deadline,
+                                                     check, region)  # fmt: skip
+        finally:
+            watch.stop()
+        stats = {k: (sorted(v)[len(v) // 2] if v else None) for k, v in reflex.STATS.items()}
+        log.info("reflex timings (median ms): %s", stats)
+        log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s)", len(clicks), reason, target.width,
+                 target.height, "flat" if target.flat else "box", before.pixels.shape, press)  # fmt: skip
+        return clicks, reason
 
     def _click_point(self, a: dict) -> tuple[float, float]:
         if "sx" in a:

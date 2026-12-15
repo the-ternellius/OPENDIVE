@@ -53,12 +53,23 @@ def set_pace(action_speed: str) -> None:
 CURSOR_IN_FRAME = os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1"  # see capture_child.py
 
 
+# Frames per second of the screen capture. The model still samples it at its own 30 Hz; a faster capture only makes
+# the newest frame fresher, which the reflex (opendive/reflex.py) needs: a target seen 16 ms sooner is clicked sooner.
+CAPTURE_FPS = float(os.environ.get("OPENDIVE_CAPTURE_FPS", "60"))
+
+
 def _capture_without_cursor() -> None:
-    """Have the client start OPENDIVE's capture child, which leaves the cursor out of the frames."""
-    if CURSOR_IN_FRAME:
-        return
+    """Have the client start OPENDIVE's capture child, which leaves the cursor (and Pip) out of the frames, at
+    CAPTURE_FPS."""
     import vla_client.mac as mac
 
+    for cls in (mac.SckFrameSource, mac.ChildCapture):  # their fps default was bound when the class was defined
+        defaults = list(cls.__init__.__defaults__ or ())
+        if defaults:
+            defaults[0] = CAPTURE_FPS
+            cls.__init__.__defaults__ = tuple(defaults)
+    if CURSOR_IN_FRAME:
+        return
     mac.CHILD_MODULE = "opendive.capture_child"
 
 
@@ -132,6 +143,7 @@ class PressGuard:
         self.halt: threading.Event | None = None
         self.trail: list[tuple[float, float, float]] = []  # (time, x, y) of recent commands
         self.held_back = 0  # presses held back while the cursor was still moving (this gesture)
+        self.pressed: tuple[float, float, float] | None = None  # (time, x, y) of the last press that went through
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
@@ -191,6 +203,8 @@ class PressGuard:
                     self.halt.set()
                 command = replace(command, left_down=False)
         self.inner.apply(command)
+        if pressing and command.left_down:
+            self.pressed = (now, x, y)
         if releasing and self.known is not None:
             try:
                 self.known = {w["id"] for w in self.windows()}
@@ -323,6 +337,22 @@ class VlaHand:
         ok = result.how in (PointerHow.RELEASED, PointerHow.COMPLETE)
         return ok, f"{result.how.value} after {result.seconds:g} s"
 
+    def last_press(self) -> tuple[float, float, float] | None:
+        """(time.monotonic, x, y) of the vision hand's last press, from its press guard."""
+        guard = getattr(self.session, "desktop", None)
+        return guard.pressed if isinstance(guard, PressGuard) else None
+
+    def frame_pixels(self):
+        """The newest raw frame of the live stream (an opendive.reflex.Frame), without encoding it: for the reflex,
+        which must see a new frame within milliseconds."""
+        session = self.session
+        if session is None or session.state().phase in ENDED_PHASES:
+            return None
+        try:
+            return _frame_of(session.frames.stream.latest())
+        except Exception:  # noqa: BLE001
+            return None
+
     def frame_jpeg(self, max_side: int = 1280, quality: int = 60) -> bytes | None:
         """The newest frame of the live stream, scaled for the planner."""
         session = self.session
@@ -341,6 +371,13 @@ class VlaHand:
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=quality)
         return buffer.getvalue()
+
+
+def _frame_of(stream_frame):
+    from opendive.reflex import Frame
+
+    rect = stream_frame.display
+    return Frame(stream_frame.pixels, stream_frame.captured_at, stream_frame.number, (rect.x, rect.y, rect.w, rect.h))
 
 
 def _app_at(x: float, y: float) -> str | None:
