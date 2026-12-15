@@ -35,6 +35,7 @@ WANT_S = 1.0
 # keeps the guard up to date (where a click may not land) and stops it; the child finds the target in each new frame,
 # clicks, and logs each click.
 CAPS_AT = 48  # uint32 written by the child: 1 when it runs reflex jobs
+CHILD_PID_AT = 52  # uint32: the child's pid (its clicks are OPENDIVE's own, not the user's mouse)
 JOB = struct.Struct("<9I5i7d")
 JOB_AT = 64
 # id, armed, method (METHODS), scale, width, height, flat, patch_h, patch_w; left, top, right, bottom (the search
@@ -45,8 +46,8 @@ WHY = {0: "time is up", 1: "lost the target", 2: "the guard held the click back"
 GUARD_AT = 224  # uint32 generation (odd while the harness writes), uint32 count, then MAX_BLOCKED x 4 float64
 MAX_BLOCKED = 8  # rects (x0, y0, x1, y1 in points) where a click may not land: windows over the app's window
 PATCH_AT = 512  # float32 patch_h x patch_w x 3
-CLICKS_AT = 131072  # (captured, got, clicked) per click, 3 x float64
-MAX_CLICKS = (HEADER_BYTES - CLICKS_AT) // 24
+CLICKS_AT = 131072  # (captured, got, found, clicked) per click, 4 x float64
+MAX_CLICKS = (HEADER_BYTES - CLICKS_AT) // 32
 METHODS = {"session": 0, "hid": 1, "pid": 2}
 METHOD_NAMES = {v: k for k, v in METHODS.items()}
 
@@ -58,7 +59,9 @@ class Job:
         self.buf = buf
         self.id = 0
         self.target = None
-        struct.pack_into("<I", buf, CAPS_AT, 1)
+        import os
+
+        struct.pack_into("<II", buf, CAPS_AT, 1, os.getpid())
 
     def current(self) -> dict | None:
         """The armed job (its target rebuilt only when the job is new), or None."""
@@ -88,9 +91,9 @@ class Job:
             return False
         return not any(x0 <= x < x1 and y0 <= y < y1 for x0, y0, x1, y1 in rects)
 
-    def report_click(self, n: int, captured: float, got: float, clicked: float) -> None:
+    def report_click(self, n: int, captured: float, got: float, found: float, clicked: float) -> None:
         if n <= MAX_CLICKS:
-            struct.pack_into("<3d", self.buf, CLICKS_AT + (n - 1) * 24, captured, got, clicked)
+            struct.pack_into("<4d", self.buf, CLICKS_AT + (n - 1) * 32, captured, got, found, clicked)
         DONE.pack_into(self.buf, DONE_AT, n, 0, 0, self.id, clicked)
 
     def finish(self, n: int, why: int, last: float) -> None:
@@ -202,6 +205,9 @@ class Reader:
         """Whether the capture child at the other end runs reflex jobs (an older child does not)."""
         return struct.unpack_from("<I", self.shm.buf, CAPS_AT)[0] == 1
 
+    def child_pid(self) -> int:
+        return struct.unpack_from("<I", self.shm.buf, CHILD_PID_AT)[0]
+
     def arm(self, target, region_px, display, deadline: float, pid: int | None, method: str, lost_s: float,
             answer_s: float) -> int:  # fmt: skip
         """Hand a reflex job to the capture child (it starts on its next frame); returns the job's id."""
@@ -239,8 +245,9 @@ class Reader:
             return 0, None, False
         return clicks, WHY.get(why, "stopped") if finished else None, True
 
-    def clicks(self, n: int) -> list[tuple[float, float, float]]:
-        return [struct.unpack_from("<3d", self.shm.buf, CLICKS_AT + i * 24) for i in range(min(n, MAX_CLICKS))]
+    def clicks(self, n: int) -> list[tuple[float, float, float, float]]:
+        """(captured, got, found, clicked) per click (time.monotonic)."""
+        return [struct.unpack_from("<4d", self.shm.buf, CLICKS_AT + i * 32) for i in range(min(n, MAX_CLICKS))]
 
     def stale(self, frame) -> bool:
         """Whether the buffer under `frame` may have been written over since it was read (two newer frames)."""

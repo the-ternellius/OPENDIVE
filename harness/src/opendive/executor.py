@@ -38,8 +38,9 @@ REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex 
 REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
 REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"  # frames through shared memory (frame_share.py)
 # The reflex runs in the capture child, on each frame as it arrives (capture_child._Reflex), with this process keeping
-# its guard; 0 keeps it in this process.
-REFLEX_CHILD = os.environ.get("OPENDIVE_REFLEX_CHILD", "0") == "1"
+# its guard: on the reaction test 72-74% of reactions took 3 screen frames, against 67-68% from this process (27.0 vs
+# 27.5 ms on average). 0 keeps it in this process.
+REFLEX_CHILD = os.environ.get("OPENDIVE_REFLEX_CHILD", "1") != "0"
 # How the reflex clicks. Measured on the native reaction test (time from the click to the window receiving it):
 # move + down + up through the HID stream 9.8 ms, down + up through HID 7.4, through the session stream 6.7;
 # straight to the app (pid) was ignored by the window. full | hid | session | pid
@@ -90,6 +91,22 @@ SELF_APP_NAMES = frozenset({"OPENDIVE"})
 MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
 
 
+class _OwnPids:
+    """Equal to OPENDIVE's own pids: the watch below compares each event's source pid with `own_pid`, and the reflex
+    in the capture child clicks from that child's pid."""
+
+    def __init__(self, pid: int) -> None:
+        self.pids = {pid}
+
+    def __eq__(self, other: object) -> bool:
+        return other in self.pids
+
+    def __ne__(self, other: object) -> bool:
+        return other not in self.pids
+
+    __hash__ = None
+
+
 class UserMouse:
     """Notices the user's own mouse (events from other processes) so OPENDIVE can step aside, like Skydive."""
 
@@ -104,6 +121,8 @@ class UserMouse:
             from dexter_client.session import MacUserMouse
 
             self.watch = MacUserMouse(self._seen)
+            if isinstance(getattr(self.watch, "own_pid", None), int):
+                self.watch.own_pid = _OwnPids(self.watch.own_pid)
             self.watch.start()
         except Exception as error:  # noqa: BLE001 - needs Accessibility; without it there is no takeover detection
             log.warning("user mouse watch is off: %s", error)
@@ -115,6 +134,16 @@ class UserMouse:
         if at - self.streak_start >= TAKEOVER_SIGNAL_S:  # a deliberate move, not a bumped desk
             for listener in list(self.listeners):
                 listener()
+
+    def own(self, pid: int) -> None:
+        """Count events from `pid` (a child process of OPENDIVE that clicks) as OPENDIVE's, not the user's."""
+        pids = getattr(self.watch, "own_pid", None)
+        if isinstance(pids, _OwnPids) and pid > 0:
+            pids.pids.add(pid)
+
+    def owns(self, pid: int) -> bool:
+        pids = getattr(self.watch, "own_pid", None)
+        return isinstance(pids, _OwnPids) and pid in pids.pids
 
     def taking_over(self) -> bool:
         recent = time.monotonic() - self.last < IDLE_BEFORE_RESUME_S
@@ -710,7 +739,8 @@ class Executor:
                     self._reflex_stream = await asyncio.to_thread(RegionStream, box, (0.0, 0.0, width, height))
             if self._reflex_stream is not None:
                 frames = self._reflex_stream.next
-        in_child = REFLEX_CHILD and self._frame_reader is not None and self._frame_reader.runs_jobs()
+        in_child = (REFLEX_CHILD and self._frame_reader is not None and self._frame_reader.runs_jobs()
+                    and self._child_clicks_are_ours())  # fmt: skip
         self.pointer_interrupted.clear()
         self.bus.emit("cursor", action="idle")  # hide Pip's pointer while the reflex clicks (see click above)
         try:
@@ -734,6 +764,16 @@ class Executor:
         log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s)", len(clicks), reason, target.width,
                  target.height, "flat" if target.flat else "box", before.pixels.shape, press)  # fmt: skip
         return clicks, reason
+
+    def _child_clicks_are_ours(self) -> bool:
+        """The user-mouse watch takes events from other processes for the user's hand: it must know the capture
+        child's pid before the child clicks, or the first click would stop the reflex as the user's."""
+        mouse = self.user_mouse
+        if mouse is None or getattr(mouse, "watch", None) is None:
+            return True  # no watch: nothing to take them for the user's
+        pid = self._frame_reader.child_pid()
+        mouse.own(pid)
+        return mouse.owns(pid)
 
     def _reflex_in_child(self, target, final, region, until: float, check, watch, known: set, app: str,
                          app_pid: int | None) -> tuple[list[float], str]:  # fmt: skip
@@ -778,12 +818,15 @@ class Executor:
             reader.block([])
         log_ = reader.clicks(reader.job_state(job)[0])
         gaps, previous = [], started
-        for _, _, clicked in log_:
+        for *_, clicked in log_:
             gaps.append(round((clicked - previous) * 1000, 1))
             previous = clicked
         reflex.STATS.clear()
-        reflex.STATS.update(age=[round((got - captured) * 1000, 1) for captured, got, _ in log_],
-                            work=[round((clicked - got) * 1000, 1) for _, got, clicked in log_], clicks=log_)  # fmt: skip
+        reflex.STATS.update(age=[round((got - captured) * 1000, 1) for captured, got, _, _ in log_],
+                            work=[round((clicked - got) * 1000, 1) for _, got, _, clicked in log_],
+                            find=[round((found - got) * 1000, 1) for _, got, found, _ in log_],
+                            guard=[round((clicked - found) * 1000, 1) for _, _, found, clicked in log_],
+                            clicks=[(captured, got, clicked) for captured, got, _, clicked in log_])  # fmt: skip
         return gaps, reason
 
     def _click_point(self, a: dict) -> tuple[float, float]:

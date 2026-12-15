@@ -132,7 +132,13 @@ def find(bgra: np.ndarray, target: Target, region: tuple[int, int, int, int] | N
     left, top, right, bottom = region or (0, 0, width, height)
     left, top = max(0, int(left)), max(0, int(top))
     right, bottom = min(width, int(right)), min(height, int(bottom))
-    image = rgb(bgra[top:bottom:s, left:right:s]).astype(np.float32)
+    return match_coarse(rgb(bgra[top:bottom:s, left:right:s]).astype(np.float32), target, left, top)
+
+
+def match_coarse(image: np.ndarray, target: Target, left: int, top: int) -> Match | None:
+    """find's search on `image`: the region's RGB at the target's scale (float32), whose first pixel is frame pixel
+    (left, top)."""
+    s = target.scale
     th, tw = target.patch.shape[:2]
     ih, iw = image.shape[:2]
     if ih < th or iw < tw:
@@ -187,8 +193,12 @@ def same_element(bgra: np.ndarray, match: Match, target: Target, tolerance: floa
     height, width = bgra.shape[:2]
     x, y = min(max(int(round(match.x)), 0), width - 1), min(max(int(round(match.y)), 0), height - 1)
     color = rgb(bgra[y, x]).astype(np.int16)
-    w = _run_length(rgb(bgra[y, :]), x, color, int(target.width * 1.6))
-    h = _run_length(rgb(bgra[:, x]), y, color, int(target.height * 1.6))
+    reach_w, reach_h = int(target.width * 1.6), int(target.height * 1.6)
+    x0, y0 = max(0, x - reach_w - 1), max(0, y - reach_h - 1)  # only the stretch it can measure: reading a whole
+    row = rgb(bgra[y, x0:x + reach_w + 2])  #                    column of a capture buffer costs ~0.3 ms
+    column = rgb(bgra[y0:y + reach_h + 2, x])
+    w = _run_length(row, x - x0, color, reach_w)
+    h = _run_length(column, y - y0, color, reach_h)
     return abs(w - target.width) <= tolerance * target.width + 2 and abs(h - target.height) <= tolerance * target.height + 2
 
 

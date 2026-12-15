@@ -119,6 +119,16 @@ three warm-up hits, as Nexting reports it):
 
 | **same, Dexter server's MLX buffer cache limited to 512 MB (it had grown to 7.8 GB of GPU memory and pushed the Mac into 12 GB of swap)** | **27.5 ms** (median 25.0) | **2,109, 0 misses** | Nexting Realtime: 26.4 ms |
 
+| **same, the reflex in the capture child (finds and clicks in ScreenCaptureKit's frame callback)** | **26.9 ms** (median 25.0, 73% of reactions in 3 frames) | **2,110, 0 misses** | Nexting Realtime: 26.4 ms |
+
+In back-to-back pairs on the same quiet Mac the reflex in the capture child averaged 26.87, 27.02, 26.90 and 26.92
+ms, the reflex in the harness 27.53, 27.46 and 27.37 ms. The frame reaches the child's reflex 0.3 ms after capture
+instead of 0.9, and fewer clicks miss the refresh that ends a 3-frame reaction.
+
+The screen link is not ours and moves with the rest of the Mac: in runs minutes apart it was 19.3 ms or 27-28 ms
+(reactions then took 4 frames, ~33 ms), with OPENDIVE's code unchanged. The window server ran at 55-65% CPU from the
+other open apps; OPENDIVE's 120 fps capture accounted for about 3 points of it (measured by pausing the capture).
+
 That limit also explains a regression to 42 ms in five runs between: the window server and the test window waited on
 swapped-out memory (screen link 28-34 ms, click delivery 5-9 ms instead of 19 and 3). In the last run 68% of reactions
 took 3 frames of the 120 Hz screen and 31% took 4. With the hand's view of just the test window (as in the 29.3 ms

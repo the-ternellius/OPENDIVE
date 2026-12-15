@@ -52,6 +52,10 @@ class _Reflex:
         self.np, self.reflex, self.quick_click = np, reflex, desktop.quick_click
         self.job = frame_share.Job(buf)
         self.running = None
+        # The search first copies the rows it samples, each in one sweep, into ordinary memory: ScreenCaptureKit's
+        # buffer is slow to read in the scattered steps of a search (find took 1.6 ms here, 1.0 ms on a copy)
+        self.copy = os.environ.get("OPENDIVE_REFLEX_CHILD_COPY", "1") != "0"
+        self.region_buffer = None
 
     def step(self, view, captured: float) -> None:
         import gc
@@ -83,7 +87,8 @@ class _Reflex:
             if float(np.abs(r.look_in(view, box) - look).mean()) <= r.CHANGE_LEVEL:
                 return  # captured before the screen answered the last click
         target = job["target"]
-        match = r.find(view, target, job["region"])
+        match = self._find(view, target, job["region"])
+        found = time.monotonic()
         if not r.sure(match) or not r.same_element(view, match, target):
             if now - self.last > job["lost_s"]:
                 self._finish(1)
@@ -99,10 +104,27 @@ class _Reflex:
         self.quick_click(x, y, job["method"], job["pid"])
         clicked = time.monotonic()
         self.clicks += 1
-        self.job.report_click(self.clicks, captured, now, clicked)
+        self.job.report_click(self.clicks, captured, now, found, clicked)
         box = r.box_around(view.shape, match.x, match.y, target.width, target.height)
         self.answer = (box, r.look_in(view, box), clicked) if box is not None else None
         self.last = clicked
+
+    def _find(self, view, target, region):
+        if not self.copy:
+            return self.reflex.find(view, target, region)
+        height, width = view.shape[:2]
+        left, top = max(0, int(region[0])), max(0, int(region[1]))
+        right, bottom = min(width, int(region[2])), min(height, int(region[3]))
+        if right <= left or bottom <= top:
+            return None
+        s = target.scale
+        rows = view[top:bottom:s, left:right]  # just the rows the search samples, each read in one sweep
+        if self.region_buffer is None or self.region_buffer.shape[0] < rows.shape[0] or self.region_buffer.shape[1] != width:
+            self.region_buffer = self.np.empty((height, width, 4), self.np.uint8)
+        part = self.region_buffer[:rows.shape[0], :rows.shape[1]]
+        self.np.copyto(part, rows)
+        image = self.reflex.rgb(part[:, ::s]).astype(self.np.float32)
+        return self.reflex.match_coarse(image, target, left, top)
 
     def _finish(self, why: int) -> None:
         import gc

@@ -10,7 +10,7 @@ import pytest
 
 from opendive import frame_share, reflex
 from opendive.capture_child import _Reflex
-from opendive.executor import _blocked_rects
+from opendive.executor import UserMouse, _blocked_rects, _OwnPids
 
 H, W = 200, 300
 BACKGROUND = (30, 30, 34)
@@ -65,8 +65,8 @@ def test_child_clicks_the_target_where_it_moved_in_points(shared):
     assert 100 < x < 115 and 60 < y < 75 and (how, pid) == ("session", 4242)  # on the square (200-230 px, a 2x frame)
     count, why, taken = reader.job_state(job)
     assert (count, why, taken) == (1, None, True)
-    captured, got, clicked = reader.clicks(1)[0]
-    assert captured <= got <= clicked
+    captured, got, found, clicked = reader.clicks(1)[0]
+    assert captured <= got <= found <= clicked
 
 
 def test_child_waits_for_the_screen_to_answer_a_click(shared):
@@ -175,3 +175,33 @@ def test_blocked_rects_mirror_the_in_process_guard():
         {"owner": "Behind", "alpha": 1, "layer": 0, "id": 6, "x": 0, "y": 0, "w": 1500, "h": 900},  # behind it
     ]
     assert _blocked_rects(windows, "Game", {1, 2, 3, 4, 5, 6}) == [(100, 100, 300, 300), (400, 400, 460, 430)]
+
+
+def test_child_pid_is_shared_and_counts_as_own(shared):
+    _, reader, _, _ = shared
+    assert reader.child_pid() == os.getpid()  # the "child" is this process in the test
+    own = _OwnPids(111)
+    assert not (111 != own) and 222 != own  # the watch's check: event pid != own_pid means the user
+    mouse = UserMouse()
+
+    class Watch:
+        own_pid = own
+
+    mouse.watch = Watch()
+    mouse.own(333)
+    assert mouse.owns(333) and mouse.owns(111) and not mouse.owns(222)
+
+
+def test_search_on_a_copy_matches_the_search_in_place(shared):
+    _, reader, child, clicks = shared
+    frame = frame_with_square(200, 120)
+    target = learned()
+    for region in ((0, 0, W, H), (150, 90, W, H), (0, 0, 150, H)):
+        child.copy = True
+        copied = child._find(frame, target, region)
+        child.copy = False
+        direct = child._find(frame, target, region)
+        if direct is None or copied is None:
+            assert direct is copied
+        else:
+            assert (copied.x, copied.y, copied.rmse) == (direct.x, direct.y, direct.rmse)
