@@ -136,18 +136,26 @@ def _windows_with_layers() -> list[dict]:
 
 
 class _WindowWatch:
-    """The on-screen window list, refreshed in the background every `every` s while a reflex runs."""
+    """The on-screen window list while a reflex runs. Every `every` s it reads just the window ids (~0.1 ms); the full
+    list (5-20 ms, holding the interpreter, which delayed the reflex's frames) only when the ids change, and once a
+    second for windows that moved."""
 
-    def __init__(self, every: float = 0.15) -> None:
+    def __init__(self, every: float = 0.05, full_every: float = 1.0) -> None:
         self.windows = _windows_with_layers()
         self.done = threading.Event()
-        self.every = every
+        self.every, self.full_every = every, full_every
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
+        import Quartz
+
+        options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+        last_ids, last_full = None, time.monotonic()
         while not self.done.wait(self.every):
             with contextlib.suppress(Exception):
-                self.windows = _windows_with_layers()
+                ids = tuple(Quartz.CGWindowListCreate(options, Quartz.kCGNullWindowID) or ())
+                if ids != last_ids or time.monotonic() - last_full >= self.full_every:
+                    self.windows, last_ids, last_full = _windows_with_layers(), ids, time.monotonic()
 
     def stop(self) -> None:
         self.done.set()
