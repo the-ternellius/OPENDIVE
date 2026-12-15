@@ -278,7 +278,8 @@ class Agent:
 
     async def _prefetch(self) -> None:
         self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
-                                                   work_app=self.work_app, recent=self._recent())
+                                                   work_app=self.work_app, recent=self._recent(),
+                                                   drawings=self.executor.drawings_digest())
 
     def _recent(self) -> list[str] | None:
         return self.watcher.recent() if self.watcher is not None else None
@@ -293,7 +294,8 @@ class Agent:
                 return cached
         started = time.monotonic()
         built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
-                                         work_app=self.work_app, recent=self._recent())
+                                         work_app=self.work_app, recent=self._recent(),
+                                                   drawings=self.executor.drawings_digest())
         metrics.context_ms.append(round((time.monotonic() - started) * 1000))
         return built
 

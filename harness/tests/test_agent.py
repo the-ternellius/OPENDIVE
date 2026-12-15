@@ -514,3 +514,36 @@ async def test_a_click_by_pixels_on_send_is_still_reviewed():
     await agent.run("send it")
     assert asked == ["Click at 120, 110"]  # the user was asked, and declined
     assert desktop.log == []
+
+
+async def test_drawings_can_be_edited_recolored_and_erased_by_id():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Mark"}', '{"do":"annotate","shape":"circle","x":10,"y":10,"w":50,"h":20,"id":"code","text":"Coding"}',
+         '{"do":"annotate","shape":"text","x":100,"y":10,"text":"fast","id":"word"}', '{"done":"marked"}'],
+        ['{"title":"Fix"}', '{"do":"recolor","id":"code","color":"green"}', '{"do":"erase","text":"fast"}',
+         '{"do":"annotate","shape":"circle","x":10,"y":10,"w":50,"h":20,"id":"code","text":"Code"}', '{"done":"ok"}'],
+    ])
+    await agent.run("circle the coding results")
+    assert set(agent.executor.drawings) == {"code", "word"}
+    await agent.run("make it green, erase the word and rename it")
+    assert set(agent.executor.drawings) == {"code"}
+    assert agent.executor.drawings["code"]["text"] == "Code" and agent.executor.drawings["code"]["color"] == "coral"
+    kinds = [(e["type"], e.get("id")) for e in events if e["type"] in ("annotate", "erase_annotation")]
+    assert ("erase_annotation", "word") in kinds
+    recolor = [e for e in events if e["type"] == "annotate" and e.get("color") == "green"]
+    assert recolor and recolor[0]["id"] == "code"
+    request = planner.seen_turns[1][-1].text
+    assert 'id "code"' in request and 'id "word"' in request  # the planner sees what it drew
+
+
+async def test_a_note_is_a_list_kept_on_screen_and_ticked_off():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"List"}', '{"do":"note","id":"todo","title":"To do","items":["Reply to Anna","Unzip"]}', '{"done":"ok"}'],
+        ['{"title":"Tick"}', '{"do":"note","id":"todo","title":"To do","items":["Reply to Anna","Unzip","Call mom"],"done":[0]}',
+         '{"done":"ok"}'],
+    ])
+    await agent.run("keep a to-do list")
+    await agent.run("I replied to Anna, add call mom")
+    notes = [e for e in events if e["type"] == "note"]
+    assert notes[-1]["items"] == ["Reply to Anna", "Unzip", "Call mom"] and notes[-1]["done"] == [0]
+    assert "[done] Reply to Anna" in "\n".join(agent.executor.drawings_digest())

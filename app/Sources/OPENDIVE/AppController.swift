@@ -43,6 +43,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         buildPanel()
         overlay = OverlayController(state: state) { [weak self] id in
             self?.state.annotations.removeAll { $0.id == id }
+            self?.state.notes.removeAll { $0.id == id }
         }
         settingsWindow = SettingsWindow(state: state, actions: settingsActions())
         buildStatusItem()
@@ -326,11 +327,35 @@ final class AppController: NSObject, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.state.toast = nil }
         case "cursor":
             handleCursor(event)
-        case "annotate":
+        case "annotate":  // a new drawing, or a new version of one with the same id (edit, recolor)
             if let id = event["id"] as? String, let r = event["rect"] as? [Double], r.count == 4 {
-                state.annotations.append(Annotation(id: id, shape: event["shape"] as? String ?? "circle",
-                                                    rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]),
-                                                    text: event["text"] as? String))
+                var to: CGPoint?
+                if let p = event["to"] as? [Double], p.count == 2 { to = CGPoint(x: p[0], y: p[1]) }
+                let annotation = Annotation(id: id, shape: event["shape"] as? String ?? "circle",
+                                            rect: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]),
+                                            text: event["text"] as? String, color: event["color"] as? String ?? "coral",
+                                            to: to)
+                if let index = state.annotations.firstIndex(where: { $0.id == id }) {
+                    state.annotations[index] = annotation
+                } else {
+                    state.annotations.append(annotation)
+                }
+            }
+        case "erase_annotation":
+            if let id = event["id"] as? String {
+                state.annotations.removeAll { $0.id == id }
+                state.notes.removeAll { $0.id == id }
+            }
+        case "note":
+            if let id = event["id"] as? String {
+                let note = Note(id: id, title: event["title"] as? String ?? "",
+                                items: event["items"] as? [String] ?? [],
+                                done: Set(event["done"] as? [Int] ?? []), corner: event["corner"] as? String ?? "top-right")
+                if let index = state.notes.firstIndex(where: { $0.id == id }) {
+                    state.notes[index] = note
+                } else {
+                    state.notes.append(note)
+                }
             }
         case "clear_annotations":
             state.annotations.removeAll()

@@ -15,7 +15,9 @@ from typing import Any
 MAX_WAIT_S = 10.0
 MAX_POINTER_TIMEOUT_S = 60.0
 MAX_SCROLL = 30
-SHAPES = ("circle", "box", "arrow", "label")
+SHAPES = ("circle", "box", "arrow", "label", "underline", "highlight", "text", "line")
+COLORS = ("coral", "red", "yellow", "green", "blue", "purple", "teal", "white", "black")
+CORNERS = ("top-right", "top-left", "bottom-right", "bottom-left")
 SCROLL_DIRECTIONS = ("up", "down", "left", "right")
 URL_SCHEMES = ("http://", "https://", "mailto:")
 
@@ -182,10 +184,15 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             shape = raw.get("shape", "circle")
             if shape not in SHAPES:
                 raise PlanError(f"annotate shape must be one of {SHAPES}")
+            color = raw.get("color", "coral")
+            if color not in COLORS:
+                raise PlanError(f"annotate color must be one of {COLORS}")
             args: dict[str, Any] = {
                 "shape": shape,
                 "target": _text(raw, "target", required=False, limit=300),
                 "text": _text(raw, "text", required=False, limit=500),
+                "id": _text(raw, "id", required=False, limit=40),
+                "color": color,
             }
             if all(k in raw for k in ("x", "y")):
                 args["rect"] = [
@@ -194,9 +201,44 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                     _number(raw, "w", 80, 1, 100000),
                     _number(raw, "h", 80, 1, 100000),
                 ]
-            if args["target"] is None and "rect" not in args:
-                raise PlanError("annotate needs 'target' or x/y")
+            elif all(k in raw for k in ("sx", "sy")):  # screenshot pixels, mapped to points by the executor
+                args["srect"] = [
+                    _number(raw, "sx", 0, -100000, 100000),
+                    _number(raw, "sy", 0, -100000, 100000),
+                    _number(raw, "sw", 80, 1, 100000),
+                    _number(raw, "sh", 80, 1, 100000),
+                ]
+            if isinstance(raw.get("to"), list) and len(raw["to"]) == 2:
+                args["to"] = [_number({"v": raw["to"][0]}, "v", 0, -100000, 100000),
+                              _number({"v": raw["to"][1]}, "v", 0, -100000, 100000)]  # fmt: skip
+            if args["target"] is None and "rect" not in args and "srect" not in args:
+                raise PlanError("annotate needs 'target', x/y or sx/sy")
             return args
+        case "erase":
+            args = {"id": _text(raw, "id", required=False, limit=40), "text": _text(raw, "text", required=False, limit=200)}
+            if not args["id"] and not args["text"]:
+                raise PlanError("erase needs the drawing's id or some of its text")
+            return args
+        case "recolor":
+            color = raw.get("color")
+            if color not in COLORS:
+                raise PlanError(f"recolor color must be one of {COLORS}")
+            return {"id": _text(raw, "id", required=False, limit=40), "text": _text(raw, "text", required=False, limit=200),
+                    "color": color}  # fmt: skip
+        case "note":
+            items = raw.get("items", [])
+            if not isinstance(items, list) or not all(isinstance(i, str) for i in items) or len(items) > 30:
+                raise PlanError("note items must be a list of up to 30 strings")
+            done = raw.get("done", [])
+            if not isinstance(done, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in done):
+                raise PlanError("note done must be a list of item indexes")
+            corner = raw.get("corner", "top-right")
+            if corner not in CORNERS:
+                raise PlanError(f"note corner must be one of {CORNERS}")
+            return {"id": _text(raw, "id", required=False, limit=40) or "note",
+                    "title": _text(raw, "title", required=False, limit=80) or "",
+                    "items": [i[:200] for i in items], "done": [i for i in done if 0 <= i < len(items)],
+                    "corner": corner}  # fmt: skip
         case "clear_annotations":
             return {}
         case "wait_for":
@@ -228,6 +270,9 @@ ACTION_KINDS = (
     "annotate",
     "clear_annotations",
     "wait_for",
+    "erase",
+    "recolor",
+    "note",
 )
 
 
@@ -337,4 +382,10 @@ def describe(action: Action) -> str:
             return f"Mark {_short(a.get('target') or a.get('text') or 'area')}"
         case "clear_annotations":
             return "Clear drawings"
+        case "erase":
+            return f"Erase “{_short(a.get('id') or a.get('text') or 'drawing')}”"
+        case "recolor":
+            return f"Color “{_short(a.get('id') or a.get('text') or 'drawing')}” {a['color']}"
+        case "note":
+            return f"Note “{_short(a.get('title') or a['id'])}”"
     return action.kind

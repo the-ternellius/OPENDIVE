@@ -59,10 +59,19 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    by its visible text in double quotes plus its kind and location, one target per instruction, no final period.
    For scrolling: "Scroll down until \\"Pricing\\" is visible". "end":"status" plays until the hand reports the
    task complete (up to ~3 targets); the default "release" ends at the first button release.
-6. {"do":"annotate","shape":"circle","target":"Layer Mask","text":"This one"}   draw on the user's screen
-   shapes: circle, box, arrow, label. target = element label, or give "x","y","w","h" in screen points.
-   {"do":"clear_annotations"}
-   Use annotations when the user asks you to show, point at, explain or teach something.
+6. {"do":"annotate","shape":"circle","target":"Layer Mask","text":"This one","id":"mask","color":"coral"}
+   draw on the user's screen, over any app. shapes: circle, box, underline, highlight, arrow, line, label (a card),
+   text (big handwritten words, no card). Where: target = element label, or "x","y","w","h" in screen points,
+   or "sx","sy","sw","sh" in screenshot pixels. "arrow"/"line" with "to":[x,y] go from the shape's center to
+   that point (diagrams: boxes plus arrows plus text). colors: coral, red, yellow, green, blue, purple, teal,
+   white, black. Give every drawing a short "id" so you can change it later: the same id again replaces it
+   (move it, change its text), {"do":"recolor","id":"mask","color":"green"}, {"do":"erase","id":"mask"} (or
+   {"do":"erase","text":"word"} for the drawing whose text contains it). {"do":"clear_annotations"} erases all.
+   {"do":"note","id":"todo","title":"To do","items":["Reply to Anna","Unzip the archive"],"done":[1],
+   "corner":"top-right"}   a card kept on screen; send the whole list again to add items or tick them off
+   ("done" = indexes, shown struck through). "Your drawings and notes on screen" lists what is there now.
+   Use annotations when the user asks you to show, point at, mark, explain or teach something: circle several
+   results in one plan, then draw a small diagram (boxes, arrows, text) next to them when asked to explain.
 
 Add "sensitive":true to any action that sends, posts, publishes, deletes, buys, pays, transfers, signs or submits
 something, or that cannot be undone. The user is asked to confirm it before it runs.

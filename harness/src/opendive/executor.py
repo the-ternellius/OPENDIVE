@@ -108,6 +108,8 @@ class Executor:
         self.elements: list[Any] = []
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
+        self.drawings: dict[str, dict] = {}  # what is drawn on screen now, by id
+        self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
         if user_mouse is not None:
@@ -399,16 +401,68 @@ class Executor:
 
     async def do_annotate(self, a: dict) -> str:
         rect = a.get("rect")
+        if rect is None and a.get("srect") is not None:
+            if self.points_per_pixel is None:
+                raise StepFailed("no screenshot to map sx/sy from; use x/y in screen points")
+            sx, sy = self.points_per_pixel
+            rect = [a["srect"][0] * sx, a["srect"][1] * sy, a["srect"][2] * sx, a["srect"][3] * sy]
         if rect is None:
             element = await self._find(a["target"], None)
             if element is None or element.frame is None:
                 raise StepFailed(f'nothing labelled "{a["target"]}" to point at; give x/y instead')
             rect = list(element.frame)
-        annotation_id = f"a{next(self.annotation_ids)}"
+        annotation_id = a.get("id") or f"a{next(self.annotation_ids)}"
+        drawing = {"shape": a["shape"], "rect": [round(v, 1) for v in rect], "text": a.get("text"),
+                   "color": a.get("color", "coral"), "to": a.get("to")}  # fmt: skip
+        self.drawings[annotation_id] = drawing  # same id = a new version of that drawing (edit in place)
         self.focus = (rect[0] + rect[2] / 2, rect[1] + rect[3])
-        self.bus.emit("annotate", id=annotation_id, shape=a["shape"], rect=[round(v, 1) for v in rect], text=a.get("text"))
+        self.bus.emit("annotate", id=annotation_id, **drawing)
         return f"drew {a['shape']} {annotation_id}"
 
+    def _drawing_ids(self, a: dict) -> list[str]:
+        if a.get("id"):
+            ids = [a["id"]] if a["id"] in self.drawings or a["id"] in self.notes else []
+        else:
+            wanted = a["text"].lower()
+            ids = [i for i, d in self.drawings.items() if wanted in (d.get("text") or "").lower()]
+        if not ids:
+            raise StepFailed(f'no drawing {a.get("id") or a.get("text")!r} on screen; see "Your drawings"')
+        return ids
+
+    async def do_erase(self, a: dict) -> str:
+        ids = self._drawing_ids(a)
+        for drawing_id in ids:
+            self.drawings.pop(drawing_id, None)
+            self.notes.pop(drawing_id, None)
+            self.bus.emit("erase_annotation", id=drawing_id)
+        return "erased " + ", ".join(ids)
+
+    async def do_recolor(self, a: dict) -> str:
+        ids = [i for i in self._drawing_ids(a) if i in self.drawings]
+        for drawing_id in ids:
+            self.drawings[drawing_id]["color"] = a["color"]
+            self.bus.emit("annotate", id=drawing_id, **self.drawings[drawing_id])
+        return f"recolored {', '.join(ids)} {a['color']}"
+
+    async def do_note(self, a: dict) -> str:
+        note = {key: a[key] for key in ("title", "items", "done", "corner")}
+        self.notes[a["id"]] = note
+        self.bus.emit("note", id=a["id"], **note)
+        return f'note {a["id"]}: {len(a["items"])} items, {len(a["done"])} done'
+
     async def do_clear_annotations(self, a: dict) -> str:
+        self.drawings.clear()
         self.bus.emit("clear_annotations")
         return "cleared"
+
+    def drawings_digest(self) -> list[str]:
+        """What Pip has drawn and keeps on screen, so the planner can edit, recolor or erase one piece of it."""
+        lines = []
+        for drawing_id, d in self.drawings.items():
+            x, y, w, h = d["rect"]
+            text = f' text "{d["text"][:60]}"' if d.get("text") else ""
+            lines.append(f'{d["shape"]} id "{drawing_id}" {d["color"]} @{round(x)},{round(y)} {round(w)}x{round(h)}{text}')
+        for note_id, n in self.notes.items():
+            items = "; ".join(f"{i}. {'[done] ' if i in n['done'] else ''}{item[:60]}" for i, item in enumerate(n["items"]))
+            lines.append(f'note id "{note_id}" "{n["title"]}" ({n["corner"]}): {items}')
+        return lines

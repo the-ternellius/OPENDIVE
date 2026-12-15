@@ -19,6 +19,18 @@ struct Annotation: Identifiable, Equatable {
     let shape: String
     let rect: CGRect
     let text: String?
+    var color: String = "coral"
+    /// For "line" and a two-point "arrow": the second point (screen points).
+    var to: CGPoint? = nil
+}
+
+/// A small card Pip keeps on screen and updates (a to-do list, a running summary).
+struct Note: Identifiable, Equatable {
+    let id: String
+    var title: String
+    var items: [String]
+    var done: Set<Int>
+    var corner: String
 }
 
 struct ConfirmRequest: Identifiable, Equatable {
@@ -52,6 +64,7 @@ final class AppState: ObservableObject {
     @Published var detail = ""
     @Published var cards: [Card] = []
     @Published var annotations: [Annotation] = []
+    @Published var notes: [Note] = []
     @Published var confirm: ConfirmRequest?
     @Published var audioLevel: Double = 0
     @Published var connected = false

@@ -83,14 +83,48 @@ struct AnnotationView: View {
 
     private var frame: CGRect { annotation.rect.insetBy(dx: -12, dy: -10) }
 
+    private var ink: Color { Self.color(annotation.color) }
+
+    static func color(_ name: String) -> Color {
+        switch name.lowercased() {
+        case "red": return Color(red: 1.0, green: 0.27, blue: 0.27)
+        case "yellow": return Color(red: 1.0, green: 0.84, blue: 0.2)
+        case "green": return Color(red: 0.2, green: 0.82, blue: 0.45)
+        case "blue": return Color(red: 0.25, green: 0.56, blue: 1.0)
+        case "purple": return Color(red: 0.66, green: 0.42, blue: 1.0)
+        case "white": return .white
+        case "black": return .black
+        case "teal": return Palette.teal
+        default: return Palette.coral
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
+            if annotation.shape == "highlight" {
+                RoundedRectangle(cornerRadius: 6).fill(ink.opacity(0.28))
+                    .frame(width: annotation.rect.width + 8, height: annotation.rect.height + 6)
+                    .position(x: annotation.rect.midX, y: annotation.rect.midY)
+                    .opacity(drawn)
+                    .allowsHitTesting(false)
+            }
             shape
                 .trim(from: 0, to: drawn)
-                .stroke(Palette.coral, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                .shadow(color: Palette.coral.opacity(0.45), radius: 6)
+                .stroke(ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                .shadow(color: ink.opacity(0.45), radius: 6)
                 .allowsHitTesting(false)
-            if let text = annotation.text, !text.isEmpty {
+            if annotation.shape == "text", let text = annotation.text, !text.isEmpty {
+                Text(text)  // handwriting-like text right on the screen, no card
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundStyle(ink)
+                    .shadow(color: .black.opacity(0.7), radius: 2)
+                    .shadow(color: .black.opacity(0.4), radius: 6)
+                    .fixedSize()
+                    .position(x: annotation.rect.minX, y: annotation.rect.minY)
+                    .offset(x: 0, y: 0)
+                    .opacity(drawn)
+                    .allowsHitTesting(false)
+            } else if let text = annotation.text, !text.isEmpty {
                 AnswerCard(text: text, streaming: false)
                     .frame(maxWidth: 320, alignment: .leading)
                     .fixedSize()
@@ -114,6 +148,28 @@ struct AnnotationView: View {
         switch annotation.shape {
         case "box":
             return Path(roundedRect: frame, cornerRadius: 10)
+        case "underline":
+            var path = Path()
+            path.move(to: CGPoint(x: annotation.rect.minX - 4, y: annotation.rect.maxY + 4))
+            path.addQuadCurve(to: CGPoint(x: annotation.rect.maxX + 4, y: annotation.rect.maxY + 3),
+                              control: CGPoint(x: annotation.rect.midX, y: annotation.rect.maxY + 8))
+            return path
+        case "highlight", "text", "label":
+            return Path()
+        case "line", "arrow" where annotation.to != nil:
+            let from = CGPoint(x: annotation.rect.midX, y: annotation.rect.midY)
+            let tip = annotation.to ?? from
+            var path = Path()
+            path.move(to: from)
+            path.addLine(to: tip)
+            if annotation.shape == "arrow" {
+                let angle = atan2(tip.y - from.y, tip.x - from.x)
+                for delta in [-0.5, 0.5] {
+                    path.move(to: tip)
+                    path.addLine(to: CGPoint(x: tip.x - 16 * cos(angle + delta), y: tip.y - 16 * sin(angle + delta)))
+                }
+            }
+            return path
         case "arrow":
             let tip = CGPoint(x: annotation.rect.minX - 4, y: annotation.rect.minY - 4)
             let tail = CGPoint(x: tip.x - 90, y: tip.y - 70)
@@ -202,6 +258,10 @@ struct OverlayView: View {
             ForEach(state.annotations) { annotation in
                 AnnotationView(annotation: annotation, onClose: { onCloseAnnotation(annotation.id) })
             }
+            ForEach(state.notes) { note in
+                NoteCard(note: note, onClose: { onCloseAnnotation(note.id) })
+                    .frame(width: size.width, height: size.height, alignment: NoteCard.alignment(note.corner))
+            }
             CaptionStack(cards: state.cards, screen: size)
                 .allowsHitTesting(false)
             AgentCursorLayer(cursor: state.cursor, screenHeight: size.height)
@@ -248,5 +308,57 @@ final class OverlayController {
         let p = CGPoint(x: m.x, y: screenHeight - m.y)
         let overHot = hotRects.contains { $0.insetBy(dx: -4, dy: -4).contains(p) }
         if window.ignoresMouseEvents == overHot { window.ignoresMouseEvents = !overHot }
+    }
+}
+
+/// A card Pip keeps updated in a corner: a to-do list with done items struck through.
+struct NoteCard: View {
+    var note: Note
+    var onClose: () -> Void
+
+    static func alignment(_ corner: String) -> Alignment {
+        switch corner {
+        case "top-left": return .topLeading
+        case "bottom-left": return .bottomLeading
+        case "bottom-right": return .bottomTrailing
+        default: return .topTrailing
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                if !note.title.isEmpty {
+                    Text(note.title).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                }
+                Spacer(minLength: 12)
+                Button(action: onClose) {
+                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+                        .frame(width: 18, height: 18).background(Circle().fill(.white.opacity(0.12)))
+                }
+                .buttonStyle(.plain)
+                .reportsHotRect()
+            }
+            ForEach(Array(note.items.enumerated()), id: \.offset) { index, item in
+                let done = note.done.contains(index)
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Image(systemName: done ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(done ? Palette.teal : .white.opacity(0.55))
+                    Text(item)
+                        .font(.system(size: 13, weight: .medium))
+                        .strikethrough(done, color: .white.opacity(0.7))
+                        .foregroundStyle(.white.opacity(done ? 0.5 : 0.95))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(14)
+        .frame(width: 260, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.black.opacity(0.88)))
+        .shadow(color: .black.opacity(0.35), radius: 12, y: 4)
+        .padding(.top, 70).padding(.horizontal, 20).padding(.bottom, 90)
+        .animation(.easeOut(duration: 0.25), value: note)
     }
 }
