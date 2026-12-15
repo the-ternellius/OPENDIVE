@@ -172,3 +172,25 @@ def test_a_small_change_away_from_the_cursor_is_a_new_screen():
         assert not cache.same_frame(Frame(far))  # even with the cursor drawn
     finally:
         fast.CURSOR_PATCHES = 0
+
+
+def test_the_client_asks_for_no_model_call_once_a_status_ends_the_pointer_action():
+    import vla_client.session as session
+
+    from opendive import vla
+
+    vla._install_no_request_after_ending()
+    vla._install_no_request_after_ending()  # twice is once
+    player = object.__new__(session.StepPlayer)
+    player.last_request_frame = None  # the stock rule: the first request is due
+    assert session.StepPlayer.request_due(player, 0) is True
+    play = object.__new__(session.Play)
+    play.end_rule, play.ending, play.ending_frame, play.player = session.EndRule.STATUS, None, None, player
+    status = next(iter(session.ENDING_HOWS))
+    message = type("Message", (), {"step_status": status})()
+    session.Play.note_ending(play, message, type("Step", (), {"end": 7})())
+    assert play.ending is not None and play.ending_frame == 7
+    assert session.StepPlayer.request_due(player, 8) is False  # no more model calls for this play
+    other = object.__new__(session.StepPlayer)  # the next play's player asks as usual
+    other.last_request_frame = None
+    assert session.StepPlayer.request_due(other, 0) is True

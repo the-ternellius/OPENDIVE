@@ -93,6 +93,30 @@ def _install_view_log() -> None:
     session.ThinSession.fit_view = fit_view
 
 
+def _install_no_request_after_ending() -> None:
+    """Once a status (complete, impossible) ends a pointer action, ask the server for no more model calls: the play
+    only finishes that step's rows and never reads another answer, but the server ran the call anyway (~0.7-1 s), and
+    the next pointer action waited for it. Steelman-Labs/dexter fixed it in their client (PR #22, e881129) after the
+    version pinned here; this is the same change on the pinned client."""
+    import vla_client.session as session
+
+    player, play = session.StepPlayer, session.Play
+    if getattr(player, "opendive_patched", False):
+        return
+    stock_due, stock_note = player.request_due, play.note_ending
+
+    def request_due(self, frame):
+        return False if getattr(self, "opendive_ended", False) else stock_due(self, frame)
+
+    def note_ending(self, message, step):
+        stock_note(self, message, step)
+        if self.ending is not None:
+            self.player.opendive_ended = True
+
+    player.request_due, play.note_ending = request_due, note_ending
+    player.opendive_patched = True
+
+
 def _install_clock() -> None:
     import vla_client.session as session
 
@@ -236,6 +260,7 @@ class VlaHand:
     def __init__(self, url: str, key: str | None = None) -> None:
         _install_clock()
         _install_view_log()
+        _install_no_request_after_ending()
         _capture_without_cursor()
         self.url = url
         self.address = ServerAddress(url, key)
