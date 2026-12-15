@@ -149,6 +149,11 @@ does, and OPENDIVE averages 16.6. One refresh (8.3 ms) cannot be reached here. A
 75 Hz display is less than one of its refreshes (13.3 ms), so their Mac or macOS delivers frames sooner than this one.
 Only running both agents on the same Mac compares them.
 
+With fewer apps open (the window server at ~40% CPU instead of 55-65%), the same test, Nexting's timing, 60 s each:
+**25.73 ms** (median 24.86, 2,228 hits) and **24.75 ms** (median 24.77, 2,345 hits), 0 misses in both. The click now
+reached the window in 2.4-2.6 ms instead of 4.4, and some reactions took only 2 frames. Nexting Realtime publishes
+26.43 ms (median 24.43, 2,237 hits) on its own Mac at 75 Hz.
+
 Nexting's 26.43 ms, link by link, from their own per-click data (docs/blue-grid/nexting-60s.csv in
 Nexting-ai/open-skydive):
 - Their presentation times lie on a 13.33 ms grid, so their run was on a 75 Hz display. This Mac's is 120 Hz.
