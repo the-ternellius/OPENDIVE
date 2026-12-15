@@ -115,6 +115,10 @@ three warm-up hits, as Nexting reports it):
 | from the paint (Rikinshah787's src/bench.rs) | **27.0 ms** (median 23.4) | 1,760, 1 miss | Rikinshah787 reflex: 42 ms (on an M5) |
 | from the draw command (Nexting's blue-grid method) | **31.3 ms** (median 30.5) | 1,787, 1 miss | Nexting Realtime: 26.4 ms (Mac not given); Cua Driver: 118 ms |
 | from the draw command, coarser search for one-colour targets (find 0.6-1.2 ms) | 30.7 ms (median 26.5) | 1,840, 1 miss | as above |
+| **from the draw command, no collector pauses, region-only shared frames, quieter window guard** | **29.3 ms** (median 25.3, fastest 16.1) | **1,954, 1 miss** | Nexting Realtime: 26.4 ms |
+
+In that last run OPENDIVE's own links were 4.5 ms in all (frame delivery 0.5, the reflex 1.5, click delivery 2.5); the
+other 20.4 ms ran from the test window's draw command until the frame left the screen's compositor.
 
 A test window that repainted on the display link (vsync) instead of a 120 Hz timer made the from-the-paint clock worse
 (33.7 ms: painting moved to the start of each frame, further from its display) and the other no better: not kept.
