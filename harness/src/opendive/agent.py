@@ -24,7 +24,7 @@ from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
 from opendive.executor import Executor
-from opendive.memory import LongTermMemory, SessionMemory, TaskRecord
+from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
     Action,
     Check,
@@ -309,6 +309,7 @@ class Agent:
         self.bus = bus
         self.memory = SessionMemory()
         self.long_term = long_term or LongTermMemory()
+        self.app_memory = AppMemory(self.long_term.path.parent / "apps.json")  # next to the long-term memory
         self.prefetched: screen.ScreenContext | None = None
         self.cache_ctx: screen.ScreenContext | None = None  # the screen the planner's prompt cache holds
         self.running: asyncio.Task | None = None
@@ -379,9 +380,16 @@ class Agent:
 
     def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str) -> Turn:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
-        head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self.long_term.block(),
+        head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
                                 live=ctx.live)  # fmt: skip
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
+
+    def _memory(self, ctx: screen.ScreenContext) -> str:
+        """Long-term facts, plus what worked before in the apps in play (checked against this screen)."""
+        parts = [self.long_term.block()]
+        with contextlib.suppress(Exception):
+            parts.append(self.app_memory.block([ctx.app_name, self.work_app], ctx.stable))
+        return "\n\n".join(part for part in parts if part)
 
     async def _warm_prefix(self, ctx: screen.ScreenContext) -> None:
         """While the user talks: put the session so far and this screen into the planner's prompt cache, so the
@@ -389,7 +397,7 @@ class Agent:
         warm = getattr(self.planner, "prewarm_turns", None)
         if warm is None or not PREFIX_CACHE:
             return
-        head, _ = task_parts("", ctx.stable, memory=self.long_term.block())
+        head, _ = task_parts("", ctx.stable, memory=self._memory(ctx))
         await warm([*self.memory.history(), Turn("user", head, ctx.image, head=len(head))], self.settings.model_speed)
 
     def _on_screen_change(self, change: Any) -> None:
@@ -593,6 +601,9 @@ class Agent:
                 self.chatter_streak = 0
                 self.last_accepted_at = max(time.monotonic(), accepted_before)
                 record.outcome = record.outcome or summary
+                with contextlib.suppress(Exception):  # learning is best effort, never a reason to fail a task
+                    if self.app_memory.learn(record):
+                        log.info("learned how %r went in %s", record.request[:60], record.apps[0])
                 self.memory.add(record)
             self.bus.emit("state", state=state, detail=summary)
             self.bus.emit(
@@ -664,12 +675,14 @@ class Agent:
                 return "Stopped: you declined a step"
             if outcome.done is not None and not outcome.failed:
                 self.last_reply_at = time.monotonic()
+                record.succeeded = outcome.actions > 0
                 summary = outcome.done or "Done"
                 record.outcome = " / ".join([*outcome.said, summary])[:400]
                 return summary
             if outcome.check is None and not outcome.failed:
                 if outcome.actions == 0 and not outcome.said:
                     raise PlannerError("the planner returned no usable plan")
+                record.succeeded = outcome.actions > 0
                 return "Done"
             self.bus.emit("state", state="thinking", detail=outcome.check or "Re-checking")
             ctx = await self._context(metrics, fresh=True)

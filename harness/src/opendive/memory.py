@@ -10,6 +10,7 @@ Long-term memory - short facts kept across sessions in ~/.opendive/memory.md: wr
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,7 @@ class TaskRecord:
     outcome: str
     started: float = field(default_factory=time.time)
     apps: list[str] = field(default_factory=list)
+    succeeded: bool = False  # ended with "done" after steps that all passed
 
     def one_line(self) -> str:
         clock = time.strftime("%H:%M", time.localtime(self.started))
@@ -105,3 +107,120 @@ class LongTermMemory:
         if not facts:
             return ""
         return "## Long-term memory (facts from earlier sessions)\n" + "\n".join(f"- {f}" for f in facts)
+
+
+# -- what worked in each app (procedural memory)
+
+APP_MEMORY_FILE = Path.home() / ".opendive" / "apps.json"
+KEEP_PER_APP = 12  # newest recipes and lessons kept per app
+SHOW_PER_APP = 4  # of each, shown to the planner
+MAX_LINES_PER_RECIPE = 6
+
+
+def _actions(plan: str) -> list[str]:
+    """The action lines of a plan, as written ({"do":...} objects only)."""
+    out = []
+    for line in plan.splitlines():
+        line = line.strip().rstrip(",")
+        if line.startswith("{") and '"do"' in line:
+            out.append(line)
+    return out
+
+
+def _results(text: str) -> list[str]:
+    """The "- label: ok - detail" lines of a results message."""
+    if "## Results so far" not in text:
+        return []
+    block = text.split("## Results so far", 1)[1].split("\n\n", 1)[0]
+    return [line[2:] for line in block.splitlines() if line.startswith("- ")]
+
+
+def _target(line: str) -> tuple[str, str] | None:
+    """(kind, name) a remembered step needs on screen: a control to press or a menu to open."""
+    try:
+        raw = json.loads(line)
+    except ValueError:
+        return None
+    if raw.get("do") == "press" and isinstance(raw.get("target"), str):
+        return "control", raw["target"]
+    if raw.get("do") == "menu" and isinstance(raw.get("path"), list) and raw["path"]:
+        return "menu", str(raw["path"][0])
+    return None
+
+
+def _check(line: str, screen: str) -> str:
+    """Never trust memory blindly: say whether what the step needs is on the screen right now."""
+    need = _target(line)
+    if need is None:
+        return ""
+    kind, name = need
+    if kind == "menu":
+        menus = next((l for l in screen.splitlines() if l.startswith("Menu bar:")), "")
+        present = name in [m.strip() for m in menus.removeprefix("Menu bar:").split(",")]
+    else:
+        present = f'"{name}"' in screen
+    return f" [{kind} {name!r} {'is on screen now' if present else 'NOT on screen now'}]"
+
+
+class AppMemory:
+    """Per app: requests that worked with the steps that did it, and lessons (a step that failed and what worked
+    instead), learned from finished tasks. Shown to the planner as hints that it must check against the screen;
+    nothing here is ever run by itself."""
+
+    def __init__(self, path: Path = APP_MEMORY_FILE) -> None:
+        self.path = path
+
+    def load(self) -> dict:
+        try:
+            data = json.loads(self.path.read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save(self, data: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+
+    def learn(self, record: TaskRecord) -> bool:
+        """Learn from a finished task. Returns True when something new was kept."""
+        if not record.succeeded or not record.apps:
+            return False
+        plans = [t.text for t in record.turns if t.role == "assistant"]
+        results = [_results(t.text) for t in record.turns if t.role == "user"][1:]  # after each plan but the last
+        if not plans or not _actions(plans[-1]):
+            return False
+        data = self.load()
+        app = data.setdefault(record.apps[0], {"recipes": [], "lessons": []})
+        request = " ".join(record.request.split())[:160]
+        steps = _actions(plans[-1])[:MAX_LINES_PER_RECIPE]
+        app["recipes"] = [r for r in app["recipes"] if r["request"].casefold() != request.casefold()]
+        app["recipes"].append({"request": request, "steps": steps, "at": round(record.started)})
+        for index, lines in enumerate(results):
+            failed = [line for line in lines if ": FAILED - " in line]
+            if failed and index + 1 < len(plans):
+                instead = _actions(plans[index + 1])[:3]
+                if instead:
+                    app["lessons"].append({"failed": failed[0][:200], "instead": instead, "at": round(record.started)})
+        app["recipes"] = app["recipes"][-KEEP_PER_APP:]
+        app["lessons"] = app["lessons"][-KEEP_PER_APP:]
+        self.save(data)
+        return True
+
+    def block(self, apps: list[str | None], screen: str) -> str:
+        """Hints for the apps in play, each step marked with whether what it needs is on the screen now."""
+        data = self.load()
+        sections = []
+        for name in dict.fromkeys(a for a in apps if a):
+            entry = data.get(name)
+            if not entry:
+                continue
+            lines = [f"## Memory for {name} (earlier runs; a hint, not a fact: use a step only if the screen shows "
+                     "what it needs, and check the result)"]  # fmt: skip
+            for recipe in entry.get("recipes", [])[-SHOW_PER_APP:]:
+                steps = " · ".join(step + _check(step, screen) for step in recipe["steps"])
+                lines.append(f'- worked for "{recipe["request"]}": {steps}')
+            for lesson in entry.get("lessons", [])[-SHOW_PER_APP:]:
+                instead = " · ".join(step + _check(step, screen) for step in lesson["instead"])
+                lines.append(f"- lesson: {lesson['failed']}; then this worked: {instead}")
+            sections.append("\n".join(lines))
+        return "\n\n".join(sections)
