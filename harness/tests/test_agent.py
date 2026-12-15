@@ -662,6 +662,27 @@ async def test_a_click_is_refused_when_another_app_took_the_front():
         desktop.frontmost_app = real
 
 
+async def test_keys_and_text_are_refused_when_another_app_took_the_front():
+    from opendive.plan import Action
+
+    agent, desktop, planner, events, _ = make([])
+    executor = agent.executor
+    executor.reset([])
+    real = desktop.frontmost_app
+    desktop.frontmost_app = lambda: type("App", (), {"name": "Safari", "pid": 1, "bundle_id": None})()
+    try:
+        before = list(desktop.log)
+        for action, done in ((Action("key", {"keys": ["cmd", "n"]}), "pressed"),
+                             (Action("type", {"text": "snowman", "enter": False}), "typed")):
+            result = await executor.run(action, "Blender")
+            assert not result.ok and f"Safari is in front, not Blender: nothing was {done}" in result.detail
+        assert desktop.log == before  # no key reached Safari
+        result = await executor.run(Action("key", {"keys": ["cmd", "n"]}), "Safari")  # the planned app: it runs
+        assert result.ok
+    finally:
+        desktop.frontmost_app = real
+
+
 class CountingHand:
     """A vision hand that 'clicks' every time; after `done_after` clicks the window title says done."""
 

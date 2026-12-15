@@ -306,6 +306,25 @@ class Speculation:
             self.task.cancel()
 
 
+_text_reading_warm = False
+
+
+def _warm_text_reading() -> None:
+    """Load macOS's text recognition once (~0.8 s the first time), so the first press by text does not pay it."""
+    global _text_reading_warm
+    if _text_reading_warm:
+        return
+    _text_reading_warm = True
+    try:
+        import numpy as np
+
+        from opendive import text_finder
+
+        text_finder.read(np.full((32, 64, 4), 255, np.uint8))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class Agent:
     def __init__(self, settings: Settings, planner: Planner, executor: Executor, desktop: Any, hand: Any | None,
                  bus: EventBus, long_term: LongTermMemory | None = None, watcher: Any | None = None) -> None:  # fmt: skip
@@ -376,6 +395,7 @@ class Agent:
             jobs.append(self.planner.prewarm(self.settings.model_speed))
         if self.hand is not None:
             jobs.append(asyncio.to_thread(self.hand.ensure_open))
+            jobs.append(asyncio.to_thread(_warm_text_reading))
         await asyncio.gather(*jobs, return_exceptions=True)
 
     async def _prefetch(self) -> None:

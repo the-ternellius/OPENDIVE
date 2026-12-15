@@ -45,6 +45,9 @@ REFLEX_CHILD = os.environ.get("OPENDIVE_REFLEX_CHILD", "1") != "0"
 # move + down + up through the HID stream 9.8 ms, down + up through HID 7.4, through the session stream 6.7;
 # straight to the app (pid) was ignored by the window. full | hid | session | pid
 REFLEX_CLICK = os.environ.get("OPENDIVE_REFLEX_CLICK", "session")
+# Labels shown on screen but missing from the accessibility tree are read with macOS's text recognition
+# (opendive/text_finder.py) for press and wait_for; 0 turns it off.
+TEXT_FINDER = os.environ.get("OPENDIVE_TEXT_FINDER", "1") != "0"
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -86,7 +89,11 @@ def _same(a: bytes, b: bytes, level: int = 10, share: float = 0.002) -> bool:
     return changed <= share * len(a)
 
 
-CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place: checked against the front app
+CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place
+# steps that act on whatever app is in front: each is checked against the app the plan was made for first. Keys and
+# text once went to Safari during a Blender task (Cmd+N opened a Safari window): a keystroke lands in the front app,
+# not in the one the planner looked at.
+FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press"}
 SELF_APP_NAMES = frozenset({"OPENDIVE"})
 MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
 
@@ -313,10 +320,11 @@ class Executor:
         # an older step (it once checked a Blender dialog against Safari, from a click test before it)
         self.pointer_app = None if action.args.get("outside") else frontmost
         self.pointer_window_only = bool(action.args.get("window_only"))
-        if (action.kind in CLICKING_KINDS or action.kind == "paste") and frontmost and not action.args.get("outside"):
+        if action.kind in FRONT_APP_KINDS and frontmost and not action.args.get("outside"):
             front = await asyncio.to_thread(self.desktop.frontmost_app)
             if front is not None and front.name != frontmost and front.name not in SELF_APP_NAMES:
-                return StepResult(False, f"{front.name} is in front, not {frontmost}: nothing was clicked (the screen "
+                done = {"type": "typed", "paste": "pasted", "key": "pressed", "menu": "chosen"}.get(action.kind, "clicked")
+                return StepResult(False, f"{front.name} is in front, not {frontmost}: nothing was {done} (the screen "
                                          "is not the one this step was planned on)")  # fmt: skip
         if self.stopped.is_set():
             return StepResult(False, "stopped", stopped=True)
@@ -500,12 +508,66 @@ class Executor:
         if element is not None and await asyncio.to_thread(self.desktop.press, element):
             self.elements = []
             return f'pressed {element.short_role} "{element.label}" via accessibility'
+        by_text = await asyncio.to_thread(self._press_by_text, a)
+        if by_text is not None:
+            self.elements = []
+            return by_text
         if self.hand is not None:
             instruction = a.get("fallback") or f'Click the "{a["target"]}" {a.get("role") or "button"}'
             detail = await self._pointer(instruction, 12.0, "release")
             self.elements = []
             return f"not in the accessibility tree; {detail}"
         raise StepFailed(f'no element labelled "{a["target"]}" and no vision hand')
+
+    def _text_region(self) -> tuple[str, tuple[float, float, float, float]] | None:
+        """The app this step acts in and its front window (left, top, right, bottom in points), for reading text."""
+        app = self.step_app
+        if app is None:
+            front = self.desktop.frontmost_app()
+            app = front.name if front is not None else None
+        if not app or app in SELF_APP_NAMES:
+            return None
+        for window in _windows_with_layers():  # front to back
+            if window["owner"] == app and window["layer"] == 0 and window["w"] > 80 and window["h"] > 80:
+                return app, (window["x"], window["y"], window["x"] + window["w"], window["y"] + window["h"])
+        return None
+
+    def _text_matches(self, target: str, whole_line_only: bool):
+        """Where target's words show in the step app's front window: (frame, (app, window), matches), or None when
+        there is no frame or no window to read."""
+        if not TEXT_FINDER or self.hand is None or not hasattr(self.hand, "frame_pixels"):
+            return None
+        where = self._text_region()
+        frame = self.hand.frame_pixels() if where is not None else None
+        if frame is None:
+            return None
+        from opendive import text_finder
+
+        return frame, where, text_finder.find_on_screen(frame, target, where[1], whole_line_only)
+
+    def _press_by_text(self, a: dict) -> str | None:
+        """Press a label that is not in the accessibility tree but is shown on screen (Blender, games, canvases):
+        read the app's window and click the words, if they show in exactly one place and nothing covers them."""
+        try:
+            found = self._text_matches(a["target"], whole_line_only=False)
+        except Exception:  # noqa: BLE001 - reading text is a shortcut; the vision hand is the fallback
+            log.warning("reading the screen's text failed", exc_info=True)
+            return None
+        if not found:
+            return None
+        frame, (app, _), matches = found
+        if len(matches) != 1:
+            if matches:
+                log.info('"%s" shows in %d places on screen: the vision hand decides', a["target"], len(matches))
+            return None
+        x, y = frame.to_points(*matches[0].center)
+        top = next((w for w in _windows_with_layers() if w["owner"] not in SELF_APP_NAMES and w["alpha"] > 0.01
+                    and _inside(w, x, y)), None)  # fmt: skip
+        if top is None or top["owner"] != app:  # what is under the words must be the app's own window
+            return None
+        self._cursor(x, y, "click")
+        self.desktop.click(x, y, "left", a.get("count", 1))
+        return f'clicked "{matches[0].text}" at {round(x)},{round(y)} (read on screen: not in the accessibility tree)'
 
     async def do_wait_for(self, a: dict) -> str:
         """Wait for something the plan expects (a title, an element, an app in front) instead of a check round."""
@@ -535,11 +597,21 @@ class Executor:
                 return False, f'the window is "{title}"'
         if a.get("element") or a.get("gone"):
             elements = self.desktop.snapshot(front.pid) if front is not None else []
-            if a.get("element") and self.desktop.find(a["element"], a.get("role"), elements) is None:
+            if a.get("element") and self.desktop.find(a["element"], a.get("role"), elements) is None \
+                    and not self._text_shows(a["element"]):  # fmt: skip
                 return False, f'no "{a["element"]}" yet'
-            if a.get("gone") and self.desktop.find(a["gone"], a.get("role"), elements) is not None:
+            if a.get("gone") and (self.desktop.find(a["gone"], a.get("role"), elements) is not None
+                                  or self._text_shows(a["gone"])):  # fmt: skip
                 return False, f'"{a["gone"]}" is still there'
         return True, "there"
+
+    def _text_shows(self, label: str) -> bool:
+        """Whether a line of the step app's window reads exactly `label` (for apps without an accessibility tree)."""
+        try:
+            found = self._text_matches(label, whole_line_only=True)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(found and found[2])
 
     async def do_pointer(self, a: dict) -> str:
         self.pointer_app = None if a.get("outside") else self.step_app  # presses stay in the planned app

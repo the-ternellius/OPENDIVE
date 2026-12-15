@@ -28,7 +28,10 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"type","text":"Hello","enter":false}      type into the focused field; "enter":true presses Return after
 3. {"do":"press","target":"Send","role":"button","fallback":"Click the \\"Send\\" button in the toolbar"}
    click a control by its visible label or accessibility name (from the element list). It is pressed through the
-   accessibility API without moving the mouse; if not found, the "fallback" instruction goes to the vision hand.
+   accessibility API without moving the mouse. Apps without an accessibility tree (Blender, games, canvases, many
+   cross-platform apps): the label is read on screen and clicked when its words show in one place; else the
+   "fallback" instruction goes to the vision hand. So name menus and buttons you can read ({"do":"press",
+   "target":"Add"}) rather than clicking their pixels, and chain them (File, then New, then General) in one plan.
    "role" is optional: button, link, textfield, checkbox, menuitem, tab, cell ...
    Pressing a text field focuses it.
    {"do":"focus_window","title":"RONIN'S ASCENT","app":"Google Chrome"}   bring a window to the front by
@@ -48,8 +51,9 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"scroll","direction":"down","amount":5}              raw wheel scroll at the mouse position
    {"do":"scroll","direction":"down","until":"Pricing"}       scroll until a text is visible (vision hand)
    {"do":"wait_for","element":"Compose","role":"button"}     wait until something you expect is there, then go on
-   without a new round: "element" (a label appears), "title" (the front window's title contains it), "app" (it is
-   in front), "gone" (a label disappears, e.g. "Loading"); "timeout_s" 3 by default. Prefer it to "check" whenever
+   without a new round: "element" (a label appears: in the accessibility tree or as a line of text on screen),
+   "title" (the front window's title contains it), "app" (it is in front), "gone" (a label disappears, e.g.
+   "Loading"); "timeout_s" 3 by default. Prefer it to "check" whenever
    you can name what the next step needs; it returns within ~60 ms of the change.
    {"do":"wait","seconds":0.8}                                 only for a known delay with nothing to wait for
    {"do":"hold","keys":["w"],"seconds":1.5}                    hold keys down: walking and jumping in games

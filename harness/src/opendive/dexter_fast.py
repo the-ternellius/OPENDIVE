@@ -12,8 +12,9 @@ from step to step, and the model is causal, so their results are identical too. 
 and runs only the rest of the prefix. With the same frame, results match the stock path up to float rounding (the
 work is split into two matrix products instead of one).
 
-The live stream draws the mouse cursor into the frame, so during a gesture only the few patches under the cursor
-change. A frame that differs in at most CURSOR_PATCHES patches counts as the same screen; the cursor's exact place
+When the live stream draws the mouse cursor into the frame (OPENDIVE_CURSOR_IN_FRAME=1), only the few patches under
+the cursor change during a gesture, and a frame that differs in at most CURSOR_PATCHES patches near it counts as the
+same screen. Without the cursor in the frame (OPENDIVE's default) only an identical frame does; the cursor's exact place
 still reaches the model through the cursor history and the fovea crop, which are always fresh. A cached frame is
 dropped when the instruction changes, when the cursor has moved more than MAX_CURSOR_MOVE of the screen since it
 was encoded, after MAX_REUSE steps or MAX_AGE_S seconds. Anything else that differs (a real change on screen)
@@ -41,15 +42,18 @@ from typing import Any
 log = logging.getLogger("opendive.dexter_fast")
 
 REUSABLE_SEGMENTS = ("TEXT", "FRAME")  # leading tokens that only change when the screen or the text changes
-# The live stream shows the mouse cursor, so while the pointer moves only the few patches under the cursor change.
-# A frame that differs from the cached one in at most this many patches counts as the same screen ...
-CURSOR_PATCHES = int(os.environ.get("OPENDIVE_DEXTER_CURSOR_PATCHES", "8"))
+CURSOR_IN_FRAME = os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1"  # the stock capture draws the cursor
+# With the cursor drawn in the frames, only the few patches under it change while the pointer moves: a frame that
+# differs from the cached one in at most this many patches near the cursor counts as the same screen. OPENDIVE's
+# capture leaves the cursor out (opendive/capture_child.py), so there any change near it is the screen itself (a
+# checkbox that toggled, a button that went down) and the frame is encoded afresh ...
+CURSOR_PATCHES = int(os.environ.get("OPENDIVE_DEXTER_CURSOR_PATCHES", "8" if CURSOR_IN_FRAME else "0"))
 # ... and the frame is encoded afresh at least every this many steps, so the model never looks at an old frame,
 MAX_REUSE = int(os.environ.get("OPENDIVE_DEXTER_MAX_REUSE", "6"))
 MAX_AGE_S = 4.0  # ... nor at one older than this,
 # ... nor at one drawn with the cursor far from where it is now (a share of the screen). OPENDIVE's capture leaves the
 # cursor out of the frames (opendive/capture_child.py), so a frame does not show where the cursor was: no limit then.
-MAX_CURSOR_MOVE = 0.25 if os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1" else 10.0
+MAX_CURSOR_MOVE = 0.25 if CURSOR_IN_FRAME else 10.0
 CURSOR_RADIUS = 2.5  # patches around the cursor (then or now) whose changes are the drawn cursor, not the screen
 
 

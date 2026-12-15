@@ -1,0 +1,123 @@
+"""Pressing and waiting for labels read on screen (opendive/text_finder.py) when the accessibility tree lacks them.
+
+These run macOS's text recognition on rendered images: no screen is read and nothing is clicked for real."""
+
+import time
+
+import numpy as np
+import pytest
+
+from opendive import executor as executor_module
+from opendive import text_finder
+from opendive.reflex import Frame
+
+FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
+
+
+def screen_with(labels: dict[tuple[int, int], str]) -> Frame:
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.truetype(FONT, 13)
+    image = Image.new("RGB", (1512, 982), (40, 40, 44))
+    draw = ImageDraw.Draw(image)
+    for (x, y), text in labels.items():
+        draw.text((x, y), text, fill=(235, 235, 235), font=font)
+    bgra = np.zeros((982, 1512, 4), np.uint8)
+    bgra[..., :3] = np.array(image)[..., ::-1]
+    bgra[..., 3] = 255
+    return Frame(bgra, time.monotonic(), 1, (0.0, 0.0, 1512.0, 982.0))
+
+
+def test_labels_are_found_in_any_language_and_ambiguity_is_kept():
+    frame = screen_with({(10, 6): "File   Edit   Render", (600, 300): "Сохранить", (900, 500): "Save",
+                         (900, 540): "Save"})
+    (match,) = text_finder.find_on_screen(frame, "сохранить")
+    assert match.whole_line and abs(match.center[0] - 632) < 25 and abs(match.center[1] - 309) < 8
+    (edit,) = text_finder.find_on_screen(frame, "Edit")  # a word inside the menu line
+    assert not edit.whole_line and 30 < edit.center[0] < 110
+    assert len(text_finder.find_on_screen(frame, "Save")) == 2
+    assert text_finder.find_on_screen(frame, "Export") == []
+    assert text_finder.find_on_screen(frame, "Edit", whole_line_only=True) == []
+
+
+class TextHand:
+    def __init__(self, frame):
+        self.frame, self.pointer_calls = frame, 0
+
+    def ready(self):
+        return True
+
+    def frame_pixels(self):
+        return self.frame
+
+    def pointer(self, instruction, timeout_s, end, stop, app=None):
+        self.pointer_calls += 1
+        return True, "clicked by the vision hand"
+
+
+def executor_with(frame, windows, monkeypatch):
+    from test_agent import make
+
+    agent, desktop, *_ = make([])
+    executor = agent.executor
+    executor.hand = TextHand(frame)
+    executor.reset([])
+    desktop.front.name = "Blender"
+    desktop.find = lambda target, role=None, elements=None: None  # nothing in the accessibility tree
+    monkeypatch.setattr(executor_module, "_windows_with_layers", lambda: windows)
+    return executor, desktop
+
+
+BLENDER = {"owner": "Blender", "layer": 0, "alpha": 1.0, "id": 1, "x": 0, "y": 0, "w": 1512, "h": 982}
+
+
+async def test_press_clicks_a_label_that_only_shows_on_screen(monkeypatch):
+    from opendive.plan import Action
+
+    executor, desktop = executor_with(screen_with({(600, 340): "Add Mesh"}), [BLENDER], monkeypatch)
+    result = await executor.run(Action("press", {"target": "Add Mesh", "count": 1}), "Blender")
+    assert result.ok and "read on screen" in result.detail, result.detail
+    clicks = [what for _, what in desktop.log if what.startswith("click")]
+    assert clicks and executor.hand.pointer_calls == 0
+
+
+async def test_an_ambiguous_label_goes_to_the_vision_hand(monkeypatch):
+    from opendive.plan import Action
+
+    executor, desktop = executor_with(screen_with({(900, 500): "Save", (900, 540): "Save"}), [BLENDER], monkeypatch)
+    result = await executor.run(Action("press", {"target": "Save", "count": 1}), "Blender")
+    assert result.ok and executor.hand.pointer_calls == 1 and "read on screen" not in result.detail
+
+
+async def test_a_label_under_another_apps_window_is_not_clicked(monkeypatch):
+    from opendive.plan import Action
+
+    cover = {"owner": "Notes", "layer": 0, "alpha": 1.0, "id": 2, "x": 550, "y": 300, "w": 300, "h": 100}
+    executor, desktop = executor_with(screen_with({(600, 340): "Add Mesh"}), [cover, BLENDER], monkeypatch)
+    result = await executor.run(Action("press", {"target": "Add Mesh", "count": 1}), "Blender")
+    assert executor.hand.pointer_calls == 1 and "read on screen" not in result.detail
+
+
+async def test_wait_for_sees_a_label_on_screen(monkeypatch):
+    from opendive.plan import Action
+
+    executor, desktop = executor_with(screen_with({(700, 400): "Render finished"}), [BLENDER], monkeypatch)
+    result = await executor.run(Action("wait_for", {"element": "Render finished", "timeout_s": 2.0}), "Blender")
+    assert result.ok, result.detail
+    result = await executor.run(Action("wait_for", {"gone": "Render finished", "timeout_s": 0.3}), "Blender")
+    assert not result.ok and "still there" in result.detail
+
+
+def test_text_finder_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(executor_module, "TEXT_FINDER", False)
+    executor, _ = executor_with(screen_with({(600, 340): "Add Mesh"}), [BLENDER], monkeypatch)
+    assert executor._text_matches("Add Mesh", False) is None
+
+
+pytestmark = pytest.mark.skipif(not __import__("pathlib").Path(FONT).exists(), reason="no system font to render")
+
+
+def test_a_label_across_a_tile_edge_is_read_once_and_whole():
+    for x, y in ((720, 485), (700, 470), (760, 495), (690, 10)):
+        lines = [line.text for line in text_finder.read(screen_with({(x, y): "Across the seam"}).pixels)]
+        assert lines == ["Across the seam"], (x, y, lines)

@@ -158,8 +158,17 @@ def test_a_small_change_away_from_the_cursor_is_a_new_screen():
     cache.computed_task = cache.task = "Click the blue square"
     cache.cursor = cache.computed_cursor = (0.5, 0.5)  # the cursor sits at row 18, column 27
     near = base.copy()
-    near[[index_of(18, 27), index_of(19, 28)]] = 1.0  # the drawn cursor
-    assert cache.same_frame(Frame(near))
+    near[[index_of(18, 27), index_of(19, 28)]] = 1.0  # the drawn cursor, or a checkbox right under it
+    assert fast.CURSOR_PATCHES == 0 and not cache.same_frame(Frame(near))  # no cursor in OPENDIVE's frames: real
+    fast.CURSOR_PATCHES = 8  # the stock capture (OPENDIVE_CURSOR_IN_FRAME=1) draws the cursor: that is the cursor
+    try:
+        assert cache.same_frame(Frame(near))
+    finally:
+        fast.CURSOR_PATCHES = 0
+    fast.CURSOR_PATCHES = 8
     far = base.copy()
     far[[index_of(3, 4), index_of(3, 5), index_of(4, 4)]] = 1.0  # a small square that appeared elsewhere
-    assert not cache.same_frame(Frame(far))
+    try:
+        assert not cache.same_frame(Frame(far))  # even with the cursor drawn
+    finally:
+        fast.CURSOR_PATCHES = 0
