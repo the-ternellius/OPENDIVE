@@ -117,7 +117,10 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             url = _text(raw, "url")
             if not url.lower().startswith(URL_SCHEMES):
                 raise PlanError("open_url takes http(s) or mailto URLs only")
-            return {"url": url}
+            browser = _text(raw, "browser", required=False, limit=100)
+            return {"url": url, **({"browser": browser.strip()} if browser and browser.strip() else {})}
+        case "quit_app":
+            return {"app": _text(raw, "app", limit=100)}
         case "press":
             return {
                 "target": _text(raw, "target", limit=300),
@@ -306,6 +309,7 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
 ACTION_KINDS = (
     "open_app",
     "open_url",
+    "quit_app",
     "press",
     "pointer",
     "click",
@@ -407,6 +411,8 @@ def describe(action: Action) -> str:
             return f"Open {a['app']}"
         case "open_url":
             return f"Open {_short(a['url'], 48)}"
+        case "quit_app":
+            return f"Quit “{_short(a['app'])}”"
         case "press":
             return f"Click “{_short(a['target'])}”"
         case "pointer":

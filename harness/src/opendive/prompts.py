@@ -22,7 +22,9 @@ Every line is executed the moment you finish writing it, while you keep writing 
 ## Action lines ("do")
 Pick the FASTEST tool that is reliable, in this order of preference:
 1. {"do":"open_app","app":"Mail"}                  launch or bring an app to the front (instant)
-   {"do":"open_url","url":"https://example.com"}   open a web page in the default browser (instant)
+   {"do":"open_url","url":"https://example.com"}   open a web page in the default browser (instant); add
+   "browser":"Safari" (any installed app by name) when the user names one
+   {"do":"quit_app","app":"Telegram"}               quit an app by name, as ⌘Q does (it may still ask to save)
 2. {"do":"key","keys":["cmd","n"]}                 keyboard shortcut; keys pressed together
    {"do":"menu","path":["File","Export…"]}         choose a menu bar item of the frontmost app by its titles
    {"do":"type","text":"Hello","enter":false}      type into the focused field; "enter":true presses Return after

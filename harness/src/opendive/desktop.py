@@ -1089,14 +1089,16 @@ def _wait_title_settles(pid: int, before: str | None, timeout_s: float, settle_s
     return last
 
 
-def open_url(url: str, timeout_s: float = 4.0) -> str:
-    """Open a URL in its default app and bring that app forward.
+def open_url(url: str, timeout_s: float = 4.0, browser: str | None = None) -> str:
+    """Open a URL in its default app (or in `browser`, an app by name) and bring that app forward.
 
     A plain `open URL` from a background process lets macOS (cooperative activation) load the page in the background
     without raising the browser, so the planner would look at the wrong app. `open -a <browser> URL` activates it.
     """
     front = frontmost_app()
-    app_path = default_app_for(url)
+    app_path = _app_path(browser) if browser and normalize(browser) not in BROWSER_WORDS else default_app_for(url)
+    if browser and app_path is None and normalize(browser) not in BROWSER_WORDS:
+        raise DesktopError(f'no app called "{browser}" to open {url} in')
     command = ["open", "-a", app_path, url] if app_path else ["open", url]
     result = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
     if result.returncode != 0:
@@ -1113,6 +1115,31 @@ def open_url(url: str, timeout_s: float = 4.0) -> str:
     before = window_title(browser.pid) if front is None or front.pid == browser.pid else None
     title = _wait_title_settles(browser.pid, before, timeout_s)
     return f'{browser.name} - "{title}"' if title else f"{browser.name} - page opened"
+
+
+def _app_path(name: str) -> str | None:
+    """The path of an installed app by its name ("Safari", "Google Chrome", "Dia"), or None."""
+    path = NSWorkspace.sharedWorkspace().fullPathForApplication_(name)
+    return str(path) if path else None
+
+
+def quit_app(name: str, timeout_s: float = 5.0) -> str:
+    """Ask a running app to quit, the way ⌘Q or its Dock menu does: it may still ask to save, and it decides. Never
+    force-quits. OPENDIVE itself is never quit."""
+    pid = running_pid(name)
+    if pid is None:
+        return f"{name} is not running"
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    label = str(app.localizedName() or name) if app is not None else name
+    if app is None or normalize(label) in {"opendive"}:
+        raise DesktopError(f"will not quit {label}")
+    app.terminate()
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if app.isTerminated():
+            return f"{label} quit"
+        time.sleep(0.1)
+    return f"{label} was asked to quit and is still open (it may be asking to save)"
 
 
 def screenshot_jpeg(max_side: int = 1280, quality: int = 60) -> bytes | None:

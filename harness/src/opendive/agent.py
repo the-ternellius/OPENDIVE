@@ -411,6 +411,7 @@ class Agent:
         self.live_follow: dict | None = None  # live text: the words after an anchor in the request go into a field
         self.live_lock = asyncio.Lock()
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
+        self.steering: list[str] = []  # what the user said or typed to the task while it ran
         self.spec_started_at = 0.0
         self.spec_latest: str | None = None
         self.spec_timer: asyncio.Task | None = None
@@ -736,10 +737,16 @@ class Agent:
             # idle: "pause it" / "stop the music" is a request about the screen, so the planner decides
             if verdict is addressing.Verdict.FOR_ME:
                 task = addressing.strip_name(task)
+                if self.busy():
+                    self.steer(task)  # "Pip, use the other window": the task goes on, adjusted
+                    return
             elif self.busy():
                 # chatter while working must not cancel the task: decide about it afterwards
                 self.pending = (self.pending + [task])[-MAX_PENDING:]
                 return
+        if self.busy() and source == "typed":
+            self.steer(task)  # typing while it works adjusts the task (zicojiao's steering): stop is the stop button
+            return
         if self.busy():
             self.stop()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -752,6 +759,13 @@ class Agent:
             spec = None
         self.running = asyncio.create_task(self._run_then_pending(task, source, spec))
 
+    def steer(self, text: str) -> None:
+        """A correction for the running task. The step in progress finishes, the rest of its batch is dropped, and the
+        next round plans with these words and a fresh look, without starting the task over."""
+        self.steering.append(text.strip())
+        self.bus.emit("steered", text=text.strip())
+        log.info("steered: %s", text.strip()[:120])
+
     async def _run_then_pending(self, task: str, source: str, spec: Speculation | None = None) -> None:
         self.executor.refused_targets.clear()  # a checked click may be refused once per task
         try:
@@ -762,6 +776,8 @@ class Agent:
             if not self.executor.spotlight_live:
                 self._voice_reset()
             self.live_follow = None
+        if self.steering and not self.stop_requested:  # came in as the task ended: do them next
+            self.pending, self.steering = [*self.steering, *self.pending], []
         while self.pending and not self.stop_requested:
             await self.run(self.pending.pop(0), "voice")
 
@@ -884,6 +900,8 @@ class Agent:
                 return "Stopped"
             if outcome.declined:
                 return "Stopped: you declined a step"
+            if self.steering and not outcome.failed:  # words came in while it finished: one more round for them
+                outcome.done, outcome.check = None, outcome.check or "the user added to the request"
             open_parts = self._open_parts(started_task)
             if outcome.done is not None and not outcome.failed and open_parts and not pushed_back:
                 # "done" with parts still open on its own checklist (Freefall verifies a done claim too): once per task
@@ -911,8 +929,13 @@ class Agent:
             frontmost = ctx.app_name
             if ctx.app_name and ctx.app_name not in record.apps:
                 record.apps.append(ctx.app_name)
-            follow = Turn("user", results_message(outcome.results, ctx.text, self.progress if self.progress_at >= started_task else None),
-                          ctx.image)  # fmt: skip
+            message = results_message(outcome.results, ctx.text, self.progress if self.progress_at >= started_task else None)
+            if self.steering:
+                said, self.steering = self.steering, []
+                message += ("\n\n## The user added, while you were working\n" + "\n".join(f"- {s}" for s in said)
+                            + "\nFollow this from here on: it changes the request; keep what is already done if it "
+                            "still fits.")  # fmt: skip
+            follow = Turn("user", message, ctx.image)
             turns.append(follow)
             record.turns.append(follow)
         return "Stopped after too many rounds"
@@ -1196,6 +1219,10 @@ class Agent:
                     outcome.actions += 1
                     metrics.actions += 1
                     outcome.results.append(f"{item.label}: {'ok' if result.ok else 'FAILED'} - {result.detail}")
+                    if self.steering and result.ok:  # the user redirected the task: plan the rest anew
+                        outcome.check = "the user added to the request"
+                        outcome.results.append("STOPPED here: the user added to the request (below)")
+                        break
                     front = await asyncio.to_thread(self.desktop.frontmost_app)
                     if front is not None and front.name not in SELF_APPS:
                         self.work_app = front.name

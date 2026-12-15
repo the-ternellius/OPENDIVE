@@ -1079,3 +1079,30 @@ async def test_spotlight_left_open_by_one_phrase_is_known_to_the_next():
     ctx = await agent._context(Metrics())
     turn = agent._first_turn("and type the telegram", ctx, "voice")
     assert "Spotlight is open now" in turn.text
+
+
+async def test_typing_while_it_works_steers_the_task_instead_of_replacing_it():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Notes"}', '{"do":"open_app","app":"Notes"}', '{"do":"wait","seconds":0.3}',
+         '{"do":"type","text":"old plan"}', '{"done":"ok"}'],
+        ['{"title":"Notes"}', '{"do":"type","text":"in the other window"}', '{"done":"ok"}'],
+    ])
+    await agent.submit("write a note", "typed")
+    await asyncio.sleep(0.15)  # the first step ran; the wait is in progress
+    await agent.submit("use the other window", "typed")
+    await agent.running
+    logged = [what for _, what in desktop.log]
+    assert "type old plan" not in logged and "type in the other window" in logged  # the batch stopped; replanned
+    assert planner.calls == 2
+    assert "The user added, while you were working" in planner.seen_turns[-1][-1].text
+    assert any(e["type"] == "steered" for e in events)
+
+
+def test_open_url_takes_a_browser_and_quit_app_names_an_app():
+    from opendive.plan import parse_item
+
+    step = parse_item({"do": "open_url", "url": "https://example.com", "browser": "Safari"})
+    assert step.args == {"url": "https://example.com", "browser": "Safari"}
+    assert parse_item({"do": "open_url", "url": "https://example.com"}).args == {"url": "https://example.com"}
+    quit_step = parse_item({"do": "quit_app", "app": "Telegram"})
+    assert quit_step.kind == "quit_app" and quit_step.label == "Quit “Telegram”"

@@ -559,9 +559,17 @@ class Executor:
         return "held"
 
     async def do_open_url(self, a: dict) -> str:
-        detail = await asyncio.to_thread(self.desktop.open_url, a["url"])
+        if a.get("browser"):
+            detail = await asyncio.to_thread(self.desktop.open_url, a["url"], 4.0, a["browser"])
+        else:
+            detail = await asyncio.to_thread(self.desktop.open_url, a["url"])
         self.elements = []
         return detail or "opened"
+
+    async def do_quit_app(self, a: dict) -> str:
+        detail = await asyncio.to_thread(self.desktop.quit_app, a["app"])
+        self.elements = []
+        return detail
 
     async def do_press(self, a: dict) -> str:
         element = await self._find(a["target"], a.get("role"))
