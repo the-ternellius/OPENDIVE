@@ -277,12 +277,27 @@ class Recorder:
         return final
 
 
+QOS_CLASS_USER_INTERACTIVE = 0x21
+
+
+def user_interactive() -> None:
+    """Run this thread at macOS's user-interactive service class (the class of the UI's own threads; no special
+    rights needed), so a busy Mac (a build, tests) does not make the reflex wait for a core."""
+    try:
+        import ctypes
+
+        ctypes.CDLL("/usr/lib/libSystem.dylib").pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run(frames, click, target: Target, start: Frame, until: float, check, region=None, clock=None) -> tuple[list[float], str]:
     """Click the target wherever it shows up next, frame after frame, until `until` (time.monotonic), as long as
     `check()` returns None (else its reason ends the loop). `region` (screen points) bounds where it may click.
     Returns the times between clicks (ms) and why it stopped."""
     import time
 
+    user_interactive()
     now = clock or time.monotonic
     gaps: list[float] = []
     STATS.clear()

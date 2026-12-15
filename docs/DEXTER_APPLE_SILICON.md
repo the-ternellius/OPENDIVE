@@ -94,6 +94,10 @@ window receives, the way Nexting-ai and Rikinshah787 measure; MacBook Pro 14", M
 | bare down + up through the HID stream, 20 s | 399, 0 misses | 50 ms | 41 ms | screen 29, 4, 3, click 7 |
 | **down + up through the session stream, 20 s** | **423, 0 misses** | **47 ms** | **40 ms** | screen 27, 5, 3, click 7 |
 | same, 60 s, while the Mac compiled another project | 998, 0 misses | 60 ms | 57 ms | screen 36, capture to reflex 12, reflex 3, click 6 |
+| same with the user-interactive service class for the capture queue and the reflex, 60 s, another project's tests running (load 18) | 1,057, 2 misses | 57 ms | 47 ms | screen 29, capture to reflex 7.6, reflex 2.7, click 6.6 |
+
+Without clicking, under similar load: frames reached the reflex in 4.5 ms (median) with the user-interactive class,
+10.2 ms without it.
 
 The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
 capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.

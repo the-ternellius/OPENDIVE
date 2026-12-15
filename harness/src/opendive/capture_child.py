@@ -75,6 +75,22 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
 
     capture.read_complete_frame = _read
 
+# ScreenCaptureKit hands frames over on this process's dispatch queue: give it the user-interactive service class
+# (the class of the UI's own threads), so a busy Mac does not delay the frames the reflex waits for.
+_stock_queue_create = capture.libdispatch.dispatch_queue_create
+
+
+def _queue_create(label, attr):
+    if attr is None:
+        try:
+            attr = capture.libdispatch.dispatch_queue_attr_make_with_qos_class(None, 0x21, 0)  # QOS_CLASS_USER_INTERACTIVE
+        except Exception:  # noqa: BLE001
+            attr = None
+    return _stock_queue_create(label, attr)
+
+
+capture.libdispatch.dispatch_queue_create = _queue_create
+
 if os.environ.get("OPENDIVE_OVERLAY_IN_FRAME", "0") != "1":
     capture.match_display = _match
     capture.whole_display_filter = _without_pip

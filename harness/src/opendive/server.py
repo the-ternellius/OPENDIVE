@@ -232,6 +232,9 @@ class LinkServer:
         from opendive import frame_share
 
         def run() -> dict:
+            from opendive.reflex import user_interactive
+
+            user_interactive()  # as the reflex's own thread
             width, height = self.agent.desktop.main_display_size()
             reader = frame_share.Reader(frame_share.name_for(os.getpid()), (0.0, 0.0, width, height))
             ages, frames, end = [], 0, time.monotonic() + seconds
@@ -246,7 +249,9 @@ class LinkServer:
                 reader.close()
             ages.sort()
             return {"ok": frames > 0, "frames": frames, "fps": round(frames / seconds, 1),
-                    "age_ms_median": round(ages[len(ages) // 2], 2) if ages else None}
+                    "age_ms_median": round(ages[len(ages) // 2], 2) if ages else None,
+                    "age_ms_p90": round(ages[int(len(ages) * 0.9)], 2) if ages else None,
+                    "age_ms_max": round(ages[-1], 2) if ages else None}
 
         try:
             self.bus.emit("debug_frame_share", **(await asyncio.to_thread(run)))
