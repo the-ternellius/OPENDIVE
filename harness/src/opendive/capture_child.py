@@ -195,6 +195,7 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
                 base = capture.Quartz.CVPixelBufferGetBaseAddress(image)
                 view = np.frombuffer(base.as_buffer(row * height), dtype=np.uint8).reshape(height, row)[:, : width * 4]
                 view = view.reshape(height, width, 4)
+                _follow_rate(writer)
                 reflex = _share.get("reflex")
                 if reflex is not None and view.shape == (writer.height, writer.width, 4):
                     reflex.step(view, _share.get("pts") or 0.0)
@@ -230,9 +231,29 @@ _stock_configure = capture.SckStream.configure
 
 
 def _configure(self, display):
+    _share["sck"], _share["display"] = self, display  # kept so the rate can change while the stream runs
     config = _stock_configure(self, display)
     config.setShowsCursor_(False)
     return config
+
+
+def _follow_rate(writer) -> None:
+    """Capture at the rate the harness asks for (opendive.capture_rate): full while Pip acts, slow while it waits."""
+    import struct
+
+    from opendive import frame_share
+
+    fps = struct.unpack_from("<I", writer.shm.buf, frame_share.RATE_AT)[0]
+    sck = _share.get("sck")
+    if not fps or sck is None or getattr(sck, "stream", None) is None or round(sck.fps) == fps:
+        return
+    from vla_client import config as client_config
+
+    sck.fps = float(fps)
+    watch = getattr(sck, "watch", None)
+    if watch is not None:  # fewer frames: allow a longer quiet spell before the stream counts as stalled
+        watch.limit_s = max(watch.limit_s, client_config.SILENT_FRAME_INTERVALS / fps)
+    sck.stream.updateConfiguration_completionHandler_(sck.configure(_share["display"]), lambda error: None)
 
 
 capture.SckStream.configure = _configure

@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from opendive import privacy
+from opendive import capture_rate, privacy
 from opendive.config import ActionSpeed, Settings, glide_seconds
 from opendive.events import EventBus
 from opendive.plan import Action
@@ -315,6 +315,7 @@ class Executor:
 
     async def run(self, action: Action, frontmost: str | None) -> StepResult:
         step_id = f"s{next(self.ids)}"
+        capture_rate.RATE.fast()  # acting: the freshest frames (the capture slows down again when Pip waits)
         reason = review_reason(action, frontmost)
         if reason is None and action.kind == "click":  # a click on "Send" by its pixels is still a send
             label_at = getattr(self.desktop, "label_at", None)

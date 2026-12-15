@@ -25,7 +25,7 @@ from opendive import addressing, game, reflexes
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
-from opendive import privacy
+from opendive import capture_rate, privacy
 from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
@@ -575,6 +575,7 @@ class Agent:
         While the room is just talking (see chatting()), only pauses and phrases that name Pip are planned ahead,
         so background conversation does not cost a model call per word.
         """
+        capture_rate.RATE.fast()  # the user is talking: Pip may act on the words any moment
         text = self._with_fragment(text)
         if self.live_follow is not None and not self.busy():
             await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words

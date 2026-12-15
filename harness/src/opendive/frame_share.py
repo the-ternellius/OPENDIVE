@@ -36,6 +36,7 @@ WANT_S = 1.0
 # clicks, and logs each click.
 CAPS_AT = 48  # uint32 written by the child: 1 when it runs reflex jobs
 CHILD_PID_AT = 52  # uint32: the child's pid (its clicks are OPENDIVE's own, not the user's mouse)
+RATE_AT = 56  # uint32 written by the harness: the capture rate it wants (0: leave it), see opendive.capture_rate
 JOB = struct.Struct("<9I5i7d")
 JOB_AT = 64
 # id, armed, method (METHODS), scale, width, height, flat, patch_h, patch_w; left, top, right, bottom (the search
