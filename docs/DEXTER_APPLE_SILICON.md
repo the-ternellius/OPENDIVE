@@ -121,7 +121,9 @@ three warm-up hits, as Nexting reports it):
 
 That limit also explains a regression to 42 ms in five runs between: the window server and the test window waited on
 swapped-out memory (screen link 28-34 ms, click delivery 5-9 ms instead of 19 and 3). In the last run 68% of reactions
-took 3 frames of the 120 Hz screen and 31% took 4.
+took 3 frames of the 120 Hz screen and 31% took 4. With the hand's view of just the test window (as in the 29.3 ms
+run): 2,013 hits, 0 misses, 27.9 ms. The first run right after the server restarted missed instead: the model
+pressed 28 times on an empty cell and the reflex refused to learn it; the next window-view run was clean.
 
 In that last run OPENDIVE's own links were 4.5 ms in all (frame delivery 0.5, the reflex 1.5, click delivery 2.5); the
 other 20.4 ms ran from the test window's draw command until the frame left the screen's compositor.
