@@ -129,3 +129,32 @@ def test_without_a_neural_engine_model_frames_stay_on_mlx(tmp_path):
         height, width, patches = 36, 54, None
 
     assert ane.models == {} and ane.encode(Image(), None) is None
+
+
+def test_a_small_change_away_from_the_cursor_is_a_new_screen():
+    import numpy as np
+
+    fast = load_fast()
+    height, width = 36, 54
+
+    class Frame:
+        def __init__(self, patches):
+            self.patches, self.height, self.width = patches, height, width
+
+    def index_of(row, col):  # inverse of patch_position
+        group = (row // 2) * (width // 2) + col // 2
+        return group * 4 + (row % 2) * 2 + col % 2
+
+    assert all(fast.patch_position(index_of(r, c), height, width) == (r, c) for r in range(height) for c in range(width))
+    base = np.zeros((height * width, 4), dtype=np.float32)
+    cache = fast.PrefixCache()
+    cache.frame_patches = base.copy()
+    cache.computed_at = fast.time.monotonic()
+    cache.computed_task = cache.task = "Click the blue square"
+    cache.cursor = cache.computed_cursor = (0.5, 0.5)  # the cursor sits at row 18, column 27
+    near = base.copy()
+    near[[index_of(18, 27), index_of(19, 28)]] = 1.0  # the drawn cursor
+    assert cache.same_frame(Frame(near))
+    far = base.copy()
+    far[[index_of(3, 4), index_of(3, 5), index_of(4, 4)]] = 1.0  # a small square that appeared elsewhere
+    assert not cache.same_frame(Frame(far))

@@ -40,6 +40,19 @@ Tried on the smaller input, 24 visible-text targets on five real screens (closed
 | Smaller frame (327,680 px instead of 518,400) | 12/24 | 335 ms | 70 ms | no: too many misses |
 | Skip decoder layers 21–22 / 17, 18, 21, 22 / 9–10 | 15/24 / 16/24 / 11/24 | 483 / 463 / 487 ms | 69 / 65 / 70 ms | no: 5–10 % faster for fewer hits |
 
+**Click-speed test** (docs/bench/click-test.html, a replica of the test in OpenAI's Skydive launch video: a blue square
+jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and again, base M3, Safari):
+
+| Run | Clicks / min | Avg. reaction | Accuracy |
+|---|---|---|---|
+| ChatGPT Computer Use (OpenAI's video) | 12 | 4,656 ms | — |
+| OPENDIVE, before the frame-cache fix | 6 | 1,201 ms | 6 of 84 clicks hit: a jumped square changed ≤8 patches, so the old frame was reused |
+| **OPENDIVE, hand alone** | **55** | **1,061 ms** | 55 of 56 |
+| Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
+
+A click takes ~1.04 s inside the gesture: ~400 ms for the first step on a new frame (Neural Engine frame encoding plus the
+decoder over ~500 frame tokens) and ~400–500 ms of cursor flight played at 30 Hz before the press.
+
 The first step of each new instruction (frame encoding plus the decoder over the instruction and the ~500 frame tokens)
 is now the biggest cost of a pointer action; the steps after it take ~75 ms.
 
@@ -50,7 +63,7 @@ is now the biggest cost of a pointer action; the steps after it take ~75 ms.
 `harness/src/opendive/dexter_fast.py` patches the server at load time (our modification; the Dexter-1 server itself is fetched and run as before):
 
 - The first ~498 prefix tokens (text + frame) only change when the screen or the instruction changes, and the model is causal, so their results can be kept: the vision tower's encoding of the frame, the keys and values of the 6 attention layers, and the recurrent state and convolution tail of the 18 gated-delta layers. A step then runs only the fovea and the rest of the prefix.
-- The live stream draws the mouse cursor, so during a gesture 3–9 of the frame's 1,944 patches change per step. A frame that differs in at most 8 patches counts as the same screen; the cursor's real place still reaches the model through the cursor history and the fovea, which are always fresh.
+- The live stream draws the mouse cursor, so during a gesture 3–9 of the frame's 1,944 patches change per step. A frame that differs only in patches within 2.5 patches of the cursor (where it is now, or where it was when the frame was encoded), and in at most 8 of them, counts as the same screen; any change away from the cursor is a new screen. The cursor's real place still reaches the model through the cursor history and the fovea, which are always fresh.
 - A cached frame is dropped when the instruction changes, when the cursor has moved more than 25% of the screen since the frame was encoded, after 6 steps or after 4 seconds. Without the cursor check, a cached frame showing the cursor far away once sent a waypoint 45% of the screen off course.
 
 ## How to use it

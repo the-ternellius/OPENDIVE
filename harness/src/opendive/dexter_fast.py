@@ -48,6 +48,15 @@ CURSOR_PATCHES = int(os.environ.get("OPENDIVE_DEXTER_CURSOR_PATCHES", "8"))
 MAX_REUSE = int(os.environ.get("OPENDIVE_DEXTER_MAX_REUSE", "6"))
 MAX_AGE_S = 4.0  # ... nor at one older than this,
 MAX_CURSOR_MOVE = 0.25  # ... nor at one drawn with the cursor far from where it is now (a share of the screen).
+CURSOR_RADIUS = 2.5  # patches around the cursor (then or now) whose changes are the drawn cursor, not the screen
+
+
+def patch_position(index: int, height: int, width: int) -> tuple[int, int]:
+    """(row, column) in the patch grid of the index-th patch: patches come grouped 2x2 for the merger, the groups
+    row by row."""
+    group, inner = divmod(index, 4)
+    group_row, group_col = divmod(group, width // 2)
+    return group_row * 2 + inner // 2, group_col * 2 + inner % 2
 
 
 def reusable_length(segment_row, segments: dict[str, int]) -> int:
@@ -101,17 +110,31 @@ class PrefixCache:
         scale = 1.0 if max(abs(x), abs(y), abs(cx), abs(cy)) <= 1.5 else 1500.0  # normalized or points
         return ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 <= MAX_CURSOR_MOVE * scale
 
-    def same_frame(self, patches) -> bool:
-        """The same screen: identical, or different only in the few patches under the moving cursor."""
+    def same_frame(self, frame) -> bool:
+        """The same screen: identical, or different only in a few patches right around the cursor (the live stream
+        draws the cursor into the frame). Any change away from the cursor, however small (a checkbox, a badge, a
+        target that jumped), is a new screen: reusing the old frame would aim at what is no longer there."""
         import numpy as np
 
+        patches = frame.patches
         if self.frame_patches is None or self.frame_patches.shape != patches.shape or not self.fresh_enough():
             return False
-        if np.array_equal(self.frame_patches, patches):
+        changed = np.flatnonzero(np.any(self.frame_patches != patches, axis=1))
+        self.changed.append(int(changed.size))
+        if changed.size == 0:
             return True
-        changed = int(np.count_nonzero(np.any(self.frame_patches != patches, axis=1)))
-        self.changed.append(changed)
-        return changed <= CURSOR_PATCHES
+        if changed.size > CURSOR_PATCHES:
+            return False
+        cursors = [c for c in (self.cursor, self.computed_cursor) if c is not None and max(abs(c[0]), abs(c[1])) <= 1.5]
+        if not cursors:
+            return False  # nowhere to put the cursor: only an identical frame is the same screen
+        height, width = int(frame.height), int(frame.width)
+        for index in changed.tolist():
+            row, col = patch_position(index, height, width)
+            if not any(abs(row + 0.5 - y * height) <= CURSOR_RADIUS and abs(col + 0.5 - x * width) <= CURSOR_RADIUS
+                       for x, y in cursors):  # fmt: skip
+                return False
+        return True
 
     def same_prefix(self, inputs, length: int) -> bool:
         import numpy as np
@@ -119,7 +142,7 @@ class PrefixCache:
         return (
             self.hidden is not None
             and length == self.length
-            and self.same_frame(inputs.frame.patches)
+            and self.same_frame(inputs.frame)
             and np.array_equal(self.token_ids, inputs.token_ids[:, :length])
             and np.array_equal(self.segment, inputs.segment[:, :length])
             and np.array_equal(self.index, inputs.index[:, :length])
