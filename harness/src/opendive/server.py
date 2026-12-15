@@ -224,6 +224,43 @@ class LinkServer:
         stats = await asyncio.to_thread(loop.run, seconds, None, threading.Event())
         self.bus.emit("debug_realtime", summary=stats.summary(time.monotonic() - started))
 
+    async def debug_pointer_loop(self, message: dict) -> None:
+        """Play one pointer instruction again and again through the executor for a while (a speed test of the hand
+        alone, e.g. the click test in docs/bench). Reports how many actions ran and how long each took."""
+        from opendive.plan import Action
+
+        instruction = str(message.get("instruction") or "Click the blue square")
+        seconds = float(message.get("seconds", 60))
+        hand = self.agent.hand
+        if hand is None or self.agent.busy():
+            self.bus.emit("debug_pointer_loop", ok=False, detail="no hand, or busy")
+            return
+        await asyncio.to_thread(hand.ensure_open)
+        await asyncio.to_thread(hand.wait_ready, 30.0)
+        app = message.get("app")  # the app showing the test: every click must land there, while it is in front
+        if not app:
+            self.bus.emit("debug_pointer_loop", ok=False, detail="say which app shows the test (\"app\")")
+            return
+        front = await asyncio.to_thread(self.agent.desktop.frontmost_app)
+        if front is None or front.name != app:
+            self.bus.emit("debug_pointer_loop", ok=False, detail=f"{front.name if front else 'nothing'} is in front, "
+                                                                  f"not {app}: not starting")  # fmt: skip
+            return
+        executor = self.agent.executor
+        executor.reset([])
+        times, ok, why = [], 0, None
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not executor.stopped.is_set():
+            started = time.monotonic()
+            result = await executor.run(Action("pointer", {"instruction": instruction, "end": "release",
+                                                           "timeout_s": min(5.0, max(0.5, deadline - started))}), app)  # fmt: skip
+            times.append(round((time.monotonic() - started) * 1000))
+            ok += result.ok
+            if not result.ok and ("is in front, not" in result.detail or "outside" in result.detail):
+                why = result.detail  # the test page is not where the clicks go any more: stop at once
+                break
+        self.bus.emit("debug_pointer_loop", ok=why is None, actions=len(times), succeeded=ok, ms=times, detail=why)
+
     async def test_hand(self, message: dict) -> None:
         """Play one pointer instruction through the VLA and report how long it took (Settings → Hands → Test)."""
         from opendive.plan import Action
@@ -379,6 +416,8 @@ class LinkServer:
                 asyncio.create_task(self.debug_frames(int(message.get("count", 30)), float(message.get("every_ms", 100))))
             case "debug_realtime":
                 asyncio.create_task(self.debug_realtime(message))
+            case "debug_pointer_loop":
+                asyncio.create_task(self.debug_pointer_loop(message))
             case "clear_annotations":
                 self.bus.emit("clear_annotations")
             case "ping":

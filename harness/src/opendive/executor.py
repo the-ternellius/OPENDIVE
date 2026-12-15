@@ -68,6 +68,8 @@ def _same(a: bytes, b: bytes, level: int = 10, share: float = 0.002) -> bool:
     return changed <= share * len(a)
 
 
+CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place: checked against the front app
+SELF_APP_NAMES = frozenset({"OPENDIVE"})
 MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
 
 
@@ -129,6 +131,8 @@ class Executor:
         self.focus: tuple[float, float] | None = None  # where the agent last worked: captions appear here
         self.points_per_pixel: tuple[float, float] | None = None  # of the screenshot the planner last saw
         self.elements: list[Any] = []
+        self.step_app: str | None = None  # the app the running step was planned on
+        self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
@@ -182,6 +186,12 @@ class Executor:
                 return StepResult(False, "the user declined this step", declined=True)
         if action.kind in MOUSE_KINDS:  # keyboard and accessibility steps never fight the user's mouse
             await self._wait_user_idle()
+        self.step_app = frontmost
+        if action.kind in CLICKING_KINDS and frontmost and not action.args.get("outside"):
+            front = await asyncio.to_thread(self.desktop.frontmost_app)
+            if front is not None and front.name != frontmost and front.name not in SELF_APP_NAMES:
+                return StepResult(False, f"{front.name} is in front, not {frontmost}: nothing was clicked (the screen "
+                                         "is not the one this step was planned on)")  # fmt: skip
         if self.stopped.is_set():
             return StepResult(False, "stopped", stopped=True)
         self.bus.emit("step", id=step_id, label=action.label, kind=action.kind, status="start")
@@ -280,7 +290,8 @@ class Executor:
             relay_thread = threading.Thread(target=relay, daemon=True)
             relay_thread.start()
             try:
-                ok, how = await asyncio.to_thread(self.hand.pointer, instruction, timeout_s, end, stop)
+                ok, how = await asyncio.to_thread(self.hand.pointer, instruction, timeout_s, end, stop,
+                                                  *([self.pointer_app] if self.pointer_app else []))  # fmt: skip
             finally:
                 stop.set()
                 self.bus.emit("cursor", action="idle")
@@ -400,6 +411,7 @@ class Executor:
         return True, "there"
 
     async def do_pointer(self, a: dict) -> str:
+        self.pointer_app = None if a.get("outside") else self.step_app  # presses stay in the planned app
         detail = await self._pointer(a["instruction"], a["timeout_s"], a["end"])
         self.elements = []
         return detail

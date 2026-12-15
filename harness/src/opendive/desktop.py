@@ -371,6 +371,21 @@ def label_at(x: float, y: float) -> str | None:
     return label or None
 
 
+def app_at(x: float, y: float) -> str | None:
+    """The app that owns whatever is under a screen point, by accessibility hit-testing (the same routing a click
+    takes): the front app's own menu bar items belong to it; the Dock, status items and other windows do not."""
+    from AppKit import NSRunningApplication
+
+    error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
+    if error != 0 or element is None:
+        return None
+    error, pid = AXUIElementGetPid(element, None)
+    if error != 0 or not pid:
+        return None
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return str(app.localizedName()) if app is not None and app.localizedName() else None
+
+
 def _utf16_len(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2  # accessibility text ranges count UTF-16 units
 

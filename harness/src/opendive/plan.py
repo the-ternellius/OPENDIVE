@@ -125,12 +125,14 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 "instruction": _text(raw, "instruction", limit=400),
                 "end": end,
                 "timeout_s": _number(raw, "timeout_s", 15.0, 1.0, MAX_POINTER_TIMEOUT_S),
+                "outside": bool(raw.get("outside", False)),
             }
         case "click":
             button = raw.get("button", "left")
             if button not in ("left", "right"):
                 raise PlanError("click button must be 'left' or 'right'")
-            common = {"button": button, "count": int(_number(raw, "count", 1, 1, 3))}
+            common = {"button": button, "count": int(_number(raw, "count", 1, 1, 3)),
+                      "outside": bool(raw.get("outside", False))}  # fmt: skip
             if "sx" in raw or "sy" in raw:  # pixels of the attached screenshot; the harness maps them to points
                 return {"sx": _number(raw, "sx", 0, 0, 100000), "sy": _number(raw, "sy", 0, 0, 100000), **common}
             if "x" not in raw or "y" not in raw:

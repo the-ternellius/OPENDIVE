@@ -62,6 +62,9 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    by its visible text in double quotes plus its kind and location, one target per instruction, no final period.
    For scrolling: "Scroll down until \\"Pricing\\" is visible". "end":"status" plays until the hand reports the
    task complete (up to ~3 targets); the default "release" ends at the first button release.
+   Clicks (click and pointer) land only in the frontmost app, and only if it is still the app the plan expected.
+   When a click is meant to land elsewhere (the Dock, the desktop, a menu bar status item, another app's window),
+   add "outside":true to that line.
    {"do":"when","file":"~/Downloads/*.zip","then":"Unzip the newest zip in Downloads"}   two jobs at once: for
    something slow (a download, an export, a render), start it, add a "when" line and finish with "done"; the
    user can give other requests meanwhile, and when it happens Pip runs "then" by itself as a new request.

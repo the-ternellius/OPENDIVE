@@ -111,3 +111,27 @@ def test_a_double_click_in_place_is_not_held_back():
         clock.t += 0.033
         guard.apply(Command(Point(300, 300), down))
     assert [c.left_down for c in desktop.applied] == [False, True, False, True, False]
+
+
+def test_a_press_outside_the_planned_app_is_held_back():
+    desktop = FakeDesktop()
+    owners = {"value": "Dock"}
+    guard = PressGuard(desktop, windows=lambda: [APP], settle_px=0, app_at=lambda x, y: owners["value"])
+    halt = threading.Event()
+    guard.arm(halt, app="Dia")
+    guard.apply(Command(Point(500, 960), True))  # a blue icon in the Dock
+    assert desktop.applied[-1].left_down is False and halt.is_set() and "Dock" in guard.blocked
+    for owner in ("Dia", "OPENDIVE", None):  # its own window or menus, our overlay, or an unknown owner: fine
+        desktop, halt = FakeDesktop(), threading.Event()
+        guard = PressGuard(desktop, windows=lambda: [APP], settle_px=0, app_at=lambda x, y, o=owner: o)
+        guard.arm(halt, app="Dia")
+        guard.apply(Command(Point(300, 300), True))
+        assert desktop.applied[-1].left_down is True and not halt.is_set()
+
+
+def test_without_an_app_presses_may_land_anywhere():
+    desktop = FakeDesktop()
+    guard = PressGuard(desktop, windows=lambda: [APP], settle_px=0, app_at=lambda x, y: "Dock")
+    guard.arm(threading.Event(), app=None)  # a step marked "outside": true
+    guard.apply(Command(Point(500, 960), True))
+    assert desktop.applied[-1].left_down is True

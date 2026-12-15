@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Click test</title>
+<style>
+  :root { --bg: #000; --grid: #2a3346; --line: #3b4660; --target: #2f8cff; --text: #f2f4f8; --dim: #8a93a6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 500 15px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  main { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  .panel { width: min(560px, 92vw); }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 16px; text-align: center; letter-spacing: -0.01em; }
+  #board { position: relative; width: 100%; aspect-ratio: 1; background: #0b1220;
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: calc(100% / 13) calc(100% / 13); border: 1px solid var(--line); cursor: crosshair; }
+  #target { position: absolute; width: calc(100% / 13); height: calc(100% / 13); background: var(--target);
+    border-radius: 2px; display: none; }
+  .stats { display: grid; grid-template-columns: 64px 1fr 1fr; align-items: center; gap: 12px; margin-top: 14px; }
+  .ring { width: 56px; height: 56px; border-radius: 50%; border: 3px solid var(--text); display: grid; place-items: center;
+    font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat small { display: block; color: var(--dim); font-size: 12px; }
+  .stat b { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #start { margin: 18px auto 0; display: block; padding: 12px 28px; font: inherit; font-weight: 600; border: 0;
+    border-radius: 10px; background: var(--target); color: #fff; cursor: pointer; }
+  #done { display: none; margin-top: 18px; padding: 22px; border-radius: 14px; background: #1e2f57; text-align: center; }
+  #done .big { font-size: 56px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  #done .row { display: flex; justify-content: space-around; margin-top: 12px; color: var(--dim); }
+  #done .row b { display: block; color: var(--text); font-size: 18px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="panel">
+    <h1>Click test</h1>
+    <div id="board" aria-label="Board"><div id="target" role="button" aria-label="Blue square"></div></div>
+    <div class="stats">
+      <div class="ring" id="clock" aria-label="Seconds left">60</div>
+      <div class="stat"><small>Clicks / min</small><b id="cpm">0.0</b></div>
+      <div class="stat"><small>Avg. reaction</small><b id="avg">—</b></div>
+    </div>
+    <button id="start">Start</button>
+    <div id="done" aria-label="Time's up">
+      <div>Time's up</div>
+      <div class="big" id="final-cpm">0</div>
+      <div>Clicks per minute</div>
+      <div class="row">
+        <div>Duration<b id="final-dur">60 s</b></div>
+        <div>Hits<b id="final-hits">0</b></div>
+        <div>Avg. reaction<b id="final-avg">—</b></div>
+      </div>
+    </div>
+  </div>
+</main>
+<script>
+  // A replica of the speed test from OpenAI's Skydive launch: a blue square jumps to a random cell of a 13x13 grid;
+  // every hit moves it; 60 seconds. Reaction = from the square appearing to the click that hits it.
+  // Results are also in window.clickTest and in document.title, so a harness can read them.
+  const N = 13, DURATION_S = Number(new URLSearchParams(location.search).get("s") || 60);
+  const board = document.getElementById("board"), target = document.getElementById("target");
+  const $ = (id) => document.getElementById(id);
+  const state = { running: false, started: 0, shownAt: 0, hits: 0, misses: 0, reactions: [], cell: -1 };
+  window.clickTest = state;
+
+  function place() {
+    let cell;
+    do { cell = Math.floor(Math.random() * N * N); } while (cell === state.cell);
+    state.cell = cell;
+    target.style.left = `${(cell % N) * 100 / N}%`;
+    target.style.top = `${Math.floor(cell / N) * 100 / N}%`;
+    target.style.display = "block";
+    requestAnimationFrame(() => { state.shownAt = performance.now(); });  // when it is actually on screen
+  }
+
+  function render() {
+    const elapsed = (performance.now() - state.started) / 1000;
+    const left = Math.max(0, DURATION_S - elapsed);
+    $("clock").textContent = String(Math.ceil(left)).padStart(2, "0");
+    const cpm = elapsed > 0 ? state.hits / (Math.min(elapsed, DURATION_S) / 60) : 0;
+    $("cpm").textContent = cpm.toFixed(cpm < 100 ? 1 : 0);
+    const avg = state.reactions.length ? state.reactions.reduce((a, b) => a + b, 0) / state.reactions.length : null;
+    $("avg").textContent = avg === null ? "—" : `${Math.round(avg).toLocaleString()} ms`;
+    document.title = `Click test · ${state.hits} hits · ${avg === null ? "—" : Math.round(avg) + " ms"}`;
+    if (left <= 0) return finish(cpm, avg);
+    if (state.running) requestAnimationFrame(render);
+  }
+
+  function finish(cpm, avg) {
+    state.running = false;
+    target.style.display = "none";
+    $("final-cpm").textContent = Math.round(state.hits / (DURATION_S / 60));
+    $("final-dur").textContent = `${DURATION_S} s`;
+    $("final-hits").textContent = state.hits;
+    $("final-avg").textContent = avg === null ? "—" : `${Math.round(avg).toLocaleString()} ms`;
+    $("done").style.display = "block";
+    state.result = { duration_s: DURATION_S, hits: state.hits, misses: state.misses,
+                     clicks_per_min: state.hits / (DURATION_S / 60), avg_reaction_ms: avg };
+    document.title = `Click test · done · ${state.hits} hits · ${avg === null ? "—" : Math.round(avg) + " ms"}`;
+  }
+
+  target.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+    if (!state.running) return;
+    state.hits += 1;
+    state.reactions.push(performance.now() - state.shownAt);
+    place();
+  });
+  board.addEventListener("pointerdown", () => { if (state.running) state.misses += 1; });
+  $("start").addEventListener("click", () => {
+    $("start").style.display = "none";
+    Object.assign(state, { running: true, started: performance.now(), hits: 0, misses: 0, reactions: [] });
+    place();
+    requestAnimationFrame(render);
+  });
+</script>
+</body>
+</html>

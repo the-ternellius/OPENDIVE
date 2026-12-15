@@ -644,3 +644,19 @@ async def test_clearing_all_drawings_also_removes_notes():
                                                  '{"do":"clear_annotations"}', '{"done":"ok"}']])
     await agent.run("note then clear")
     assert agent.executor.notes == {}
+
+
+async def test_a_click_is_refused_when_another_app_took_the_front():
+    from opendive.plan import Action
+
+    agent, desktop, planner, events, _ = make([])
+    executor = agent.executor
+    executor.reset([])
+    real = desktop.frontmost_app
+    desktop.frontmost_app = lambda: type("App", (), {"name": "Claude", "pid": 1, "bundle_id": None})()
+    try:
+        result = await executor.run(Action("click", {"x": 10, "y": 10, "button": "left", "count": 1}), "Dia")
+        assert not result.ok and "Claude is in front, not Dia" in result.detail
+        assert not any(what.startswith("click") for _, what in desktop.log)
+    finally:
+        desktop.frontmost_app = real

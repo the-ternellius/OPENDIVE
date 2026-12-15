@@ -75,9 +75,12 @@ class PressGuard:
     are fine: the set of known windows is renewed after every release."""
 
     def __init__(self, inner: Any, windows: Callable[[], list[dict]] = on_screen_windows,
-                 clock: Callable[[], float] = time.monotonic, settle_px: float | None = None) -> None:  # fmt: skip
+                 clock: Callable[[], float] = time.monotonic, settle_px: float | None = None,
+                 app_at: Callable[[float, float], str | None] | None = None) -> None:  # fmt: skip
         self.inner = inner
         self.windows = windows
+        self.app_at = app_at if app_at is not None else _app_at
+        self.app: str | None = None  # presses must land in this app (None: anywhere)
         self.clock = clock
         self.settle_px = SETTLE_PX if settle_px is None else settle_px
         self.known: set[int] | None = None
@@ -89,10 +92,11 @@ class PressGuard:
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
-    def arm(self, halt: threading.Event) -> None:
+    def arm(self, halt: threading.Event, app: str | None = None) -> None:
         self.known = {w["id"] for w in self.windows()}
         self.blocked = None
         self.halt = halt
+        self.app = app
         self.trail = []
         self.held_back = 0
 
@@ -104,6 +108,7 @@ class PressGuard:
     def disarm(self) -> None:
         self.known = None
         self.halt = None
+        self.app = None
 
     def apply(self, command: Any) -> None:
         pressing = command.left_down and not getattr(self.inner, "left_down", False)
@@ -116,6 +121,19 @@ class PressGuard:
             command = replace(command, left_down=False)
             pressing = False
         self.trail = [p for p in self.trail if now - p[0] <= SETTLE_S] + [(now, x, y)]
+        if pressing and self.known is not None and self.app:
+            try:
+                owner = self.app_at(x, y)
+            except Exception:  # noqa: BLE001 - a failed check never blocks the click
+                owner = None
+            if owner is not None and owner != self.app and owner not in OWN_WINDOWS:
+                self.blocked = (f"the click would land in {owner}, outside {self.app} (a step meant for the Dock "
+                                "or another app needs \"outside\":true)")  # fmt: skip
+                log.warning("press held back: %s", self.blocked)
+                if self.halt is not None:
+                    self.halt.set()
+                command = replace(command, left_down=False)
+                pressing = False
         if pressing and self.known is not None:
             try:
                 top = top_window_at(self.windows(), command.position.x, command.position.y)
@@ -230,8 +248,9 @@ class VlaHand:
 
     # -- actions
 
-    def pointer(self, instruction: str, timeout_s: float, end: str, stopped: threading.Event) -> tuple[bool, str]:
-        """Play one instruction. Returns (succeeded, how)."""
+    def pointer(self, instruction: str, timeout_s: float, end: str, stopped: threading.Event,
+                app: str | None = None) -> tuple[bool, str]:  # fmt: skip
+        """Play one instruction. Presses land only in `app` when it is given. Returns (succeeded, how)."""
         self.ensure_open()
         if not self.wait_ready(min(30.0, timeout_s + 15.0)):
             raise VlaUnavailable(f"the Dexter-1 session is not ready ({self.phase()})")
@@ -243,7 +262,7 @@ class VlaHand:
         relay = threading.Thread(target=_relay, args=(stopped, halt), daemon=True)
         relay.start()
         if guard is not None:
-            guard.arm(halt)
+            guard.arm(halt, app)
         try:
             result = self.session.play_pointer(instruction, None, timeout_s, halt, rule)
         except Refused as error:
@@ -276,6 +295,12 @@ class VlaHand:
         buffer = io.BytesIO()
         image.save(buffer, format="JPEG", quality=quality)
         return buffer.getvalue()
+
+
+def _app_at(x: float, y: float) -> str | None:
+    from opendive import desktop
+
+    return desktop.app_at(x, y)
 
 
 def _relay(source: threading.Event, target: threading.Event) -> None:
