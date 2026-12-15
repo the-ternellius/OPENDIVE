@@ -143,15 +143,29 @@ def sure(match: Match | None) -> bool:
     return match.second >= max(match.rmse * UNIQUE_RATIO, MAX_RMSE * 2) or match.second == float("inf")
 
 
+def _run_length(line: np.ndarray, start: int, color: np.ndarray, limit: int) -> int:
+    """How many pixels from `start` along `line` (both ways) have about `color`, up to `limit` each way."""
+    close = np.all(np.abs(line.astype(np.int16) - color) <= COLOR_TOLERANCE, axis=-1)
+    if not close[start]:
+        return 0
+    right = close[start:start + limit + 1]
+    left = close[max(0, start - limit):start + 1][::-1]
+    run_right = int(np.argmin(right)) if not right.all() else limit + 1
+    run_left = int(np.argmin(left)) if not left.all() else limit + 1
+    return run_left + run_right - 1
+
+
 def same_element(bgra: np.ndarray, match: Match, target: Target, tolerance: float = 0.25) -> bool:
     """For a flat element: what was found is an element of about the same size, not a patch of a bigger area of the
-    same color (an icon, a banner)."""
+    same color (an icon, a banner). Measured along the row and the column through the match (well under a ms)."""
     if not target.flat:
         return True
-    side = int(2.6 * max(target.width, target.height))  # room for the element and a ring around it, no more
-    left, top, right, bottom, flat = element_box(bgra, int(round(match.x)), int(round(match.y)), side)
-    w, h = right - left, bottom - top
-    return flat and abs(w - target.width) <= tolerance * target.width and abs(h - target.height) <= tolerance * target.height
+    height, width = bgra.shape[:2]
+    x, y = min(max(int(round(match.x)), 0), width - 1), min(max(int(round(match.y)), 0), height - 1)
+    color = rgb(bgra[y, x]).astype(np.int16)
+    w = _run_length(rgb(bgra[y, :]), x, color, int(target.width * 1.6))
+    h = _run_length(rgb(bgra[:, x]), y, color, int(target.height * 1.6))
+    return abs(w - target.width) <= tolerance * target.width + 2 and abs(h - target.height) <= tolerance * target.height + 2
 
 
 def changed_at(before: np.ndarray, after: np.ndarray, x: float, y: float, w: int, h: int, level: float = 12.0) -> bool:
@@ -193,7 +207,8 @@ class Frame:
 STATS: dict = {}  # timings of the last run (ms): frame age on arrival, matching work, guard and click
 ANSWER_WAIT_S = 0.25  # after a click, wait this long at most for the screen to change where it clicked
 LOST_S = 0.6  # no sure match for this long after the last click: the target is gone, look again with the model
-VERIFY_EVERY = 60  # after this many reflex clicks, the model looks again (and teaches the reflex anew)
+VERIFY_EVERY = 1000  # after this many reflex clicks ...
+VERIFY_S = 20.0  # ... or this long, the model looks again (and teaches the reflex anew)
 
 
 class Recorder:
@@ -251,7 +266,7 @@ def run(frames, click, target: Target, start: Frame, until: float, check, region
     STATS.clear()
     STATS.update(age=[], work=[], guard=[])
     last_number, before, clicked = start.number, start.pixels, None  # clicked: (x px, y px, when)
-    last_click = now()
+    last_click = began = now()
     while now() < until:
         reason = check()
         if reason:
@@ -289,6 +304,6 @@ def run(frames, click, target: Target, start: Frame, until: float, check, region
         STATS["guard"].append(round((t - found) * 1000, 1))  # the app check and the click itself
         gaps.append(round((t - last_click) * 1000, 1))
         last_click, before, clicked = t, frame.pixels, (match.x, match.y, t)
-        if len(gaps) >= VERIFY_EVERY:
+        if len(gaps) >= VERIFY_EVERY or t - began >= VERIFY_S:
             return gaps, "time to look again"
     return gaps, "time is up"

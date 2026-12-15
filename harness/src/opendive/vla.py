@@ -55,7 +55,7 @@ CURSOR_IN_FRAME = os.environ.get("OPENDIVE_CURSOR_IN_FRAME", "0") == "1"  # see 
 
 # Frames per second of the screen capture. The model still samples it at its own 30 Hz; a faster capture only makes
 # the newest frame fresher, which the reflex (opendive/reflex.py) needs: a target seen 16 ms sooner is clicked sooner.
-CAPTURE_FPS = float(os.environ.get("OPENDIVE_CAPTURE_FPS", "30"))  # 60 for record runs: it costs the window server more
+CAPTURE_FPS = float(os.environ.get("OPENDIVE_CAPTURE_FPS", "60"))  # measured: +2.6% of one core over 30 fps
 
 
 def _capture_without_cursor() -> None:

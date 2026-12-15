@@ -97,9 +97,9 @@ def test_the_reflex_follows_a_jumping_square_and_never_misses():
         next(frames)
         return page.frame()
 
-    clicks, why = reflex.run(frames_source, page.click, target, start, time.monotonic() + 5, lambda: None)
-    assert page.misses == 0 and page.hits == 1 + len(clicks) == reflex.VERIFY_EVERY + 1
-    assert why == "time to look again"
+    clicks, why = reflex.run(frames_source, page.click, target, start, time.monotonic() + 1, lambda: None)
+    assert page.misses == 0 and page.hits == 1 + len(clicks) and len(clicks) >= 20
+    assert why in ("time to look again", "time is up")
 
 
 def test_a_click_the_guard_refuses_ends_the_reflex():

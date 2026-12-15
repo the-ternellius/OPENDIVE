@@ -30,7 +30,8 @@ TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
 REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
 STALE_WINDOW_PT = 6.0  # a window that moved or resized by more than this since the screenshot makes sx/sy stale
-REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex (opendive/reflex.py); 0 turns it off
+REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"
+REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "1") != "0"  # the reflex's own window stream (reflex_capture.py)  # repeats by the reflex (opendive/reflex.py); 0 turns it off
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -148,6 +149,11 @@ class _WindowWatch:
         self.done.set()
 
 
+def _rounded(region: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    x0, y0, x1, y1 = (float(round(v)) for v in region)
+    return (x0, y0, x1 - x0, y1 - y0)
+
+
 def _inside(window: dict, x: float, y: float) -> bool:
     return window["x"] <= x < window["x"] + window["w"] and window["y"] <= y < window["y"] + window["h"]
 
@@ -175,7 +181,8 @@ class Executor:
         self.elements: list[Any] = []
         self.step_app: str | None = None  # the app the running step was planned on
         self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
-        self.repeat_ms: list[int] = []  # how long each gesture of the last pointer repeat took, settle included
+        self.repeat_ms: list[int] = []
+        self._reflex_stream = None  # opendive.reflex_capture.RegionStream while a pointer repeat runs  # how long each gesture of the last pointer repeat took, settle included
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
@@ -515,6 +522,7 @@ class Executor:
                 if misses >= 2:
                     why = f"twice nothing to do ({failure})"
                     break
+        await asyncio.to_thread(self._stop_reflex_stream)
         if self.stopped.is_set():
             raise StepFailed("stopped")
         self.elements = []
@@ -522,6 +530,11 @@ class Executor:
             raise StepFailed(f"vision hand: not once in {time.monotonic() - started:.1f} s; {why}")
         reflexes = f" ({self.reflex_clicks} of them by reflex)" if self.reflex_clicks else ""
         return f"vision hand: {done} times{reflexes} in {time.monotonic() - started:.1f} s; stopped because {why}"
+
+    def _stop_reflex_stream(self) -> None:
+        stream, self._reflex_stream = self._reflex_stream, None
+        if stream is not None:
+            stream.stop()
 
     def _reflex_recorder(self, a: dict):
         """A frame recorder for the next gesture when the reflex may take over the repeats: Fast or Balanced pace,
@@ -608,10 +621,21 @@ class Executor:
             self._cursor(cx, cy, "click")
             self.desktop.click(cx, cy, "left", 1)
 
+        frames = self.hand.frame_pixels
+        if REFLEX_STREAM and region is not None:  # frames of just the app's window, by event, in this process
+            if self._reflex_stream is None or self._reflex_stream.region != _rounded(region):
+                await asyncio.to_thread(self._stop_reflex_stream)
+                with contextlib.suppress(Exception):
+                    from opendive.reflex_capture import RegionStream
+
+                    width, height = await asyncio.to_thread(self.desktop.main_display_size)
+                    box = (region[0], region[1], region[2] - region[0], region[3] - region[1])
+                    self._reflex_stream = await asyncio.to_thread(RegionStream, box, (0.0, 0.0, width, height))
+            if self._reflex_stream is not None:
+                frames = self._reflex_stream.next
         self.pointer_interrupted.clear()
         try:
-            clicks, reason = await asyncio.to_thread(reflex.run, self.hand.frame_pixels, click, target, final, deadline,
-                                                     check, region)  # fmt: skip
+            clicks, reason = await asyncio.to_thread(reflex.run, frames, click, target, final, deadline, check, region)
         finally:
             watch.stop()
         stats = {k: (sorted(v)[len(v) // 2] if v else None) for k, v in reflex.STATS.items()}

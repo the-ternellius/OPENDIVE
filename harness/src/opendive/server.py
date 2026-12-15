@@ -224,6 +224,47 @@ class LinkServer:
         stats = await asyncio.to_thread(loop.run, seconds, None, threading.Event())
         self.bus.emit("debug_realtime", summary=stats.summary(time.monotonic() - started))
 
+    async def debug_reflex_stream(self, seconds: float) -> None:
+        """Stream the front app's window as the reflex would, for a few seconds, and report the frame rate and how
+        soon each frame reached this process (nothing is clicked)."""
+        from opendive.executor import _windows_with_layers
+        from opendive.reflex_capture import RegionStream
+
+        front = await asyncio.to_thread(self.agent.desktop.frontmost_app)
+        own = next((w for w in _windows_with_layers() if front and w["owner"] == front.name and w["layer"] == 0
+                    and w["w"] > 80 and w["h"] > 80), None)  # fmt: skip
+        if own is None:
+            self.bus.emit("debug_reflex_stream", ok=False, detail="no window of the front app")
+            return
+
+        def run() -> dict:
+            width, height = self.agent.desktop.main_display_size()
+            started = time.monotonic()
+            stream = RegionStream((own["x"], own["y"], own["w"], own["h"]), (0.0, 0.0, width, height))
+            opened = time.monotonic() - started
+            frames, waits, shape = 0, [], None
+            end = time.monotonic() + seconds
+            try:
+                while time.monotonic() < end:
+                    frame = stream.next(0.2)
+                    if frame is None:
+                        break
+                    if frame.number != getattr(run, "last", None):
+                        run.last = frame.number
+                        frames += 1
+                        waits.append((time.monotonic() - frame.at) * 1000)
+                        shape = frame.pixels.shape
+            finally:
+                stream.stop()
+            waits.sort()
+            return {"ok": frames > 0, "start_ms": round(opened * 1000), "frames": frames, "fps": round(frames / seconds, 1),
+                    "handoff_ms_median": round(waits[len(waits) // 2], 2) if waits else None, "shape": list(shape or [])}
+
+        try:
+            self.bus.emit("debug_reflex_stream", **(await asyncio.to_thread(run)))
+        except Exception as error:  # noqa: BLE001
+            self.bus.emit("debug_reflex_stream", ok=False, detail=f"{type(error).__name__}: {error}")
+
     async def debug_pointer_loop(self, message: dict) -> None:
         """Play one pointer instruction again and again through the executor for a while (a speed test of the hand
         alone, e.g. the click test in docs/bench). Reports how many actions ran and how long each took."""
@@ -412,6 +453,8 @@ class LinkServer:
                 asyncio.create_task(self.debug_realtime(message))
             case "debug_pointer_loop":
                 asyncio.create_task(self.debug_pointer_loop(message))
+            case "debug_reflex_stream":
+                asyncio.create_task(self.debug_reflex_stream(float(message.get("seconds", 3))))
             case "clear_annotations":
                 self.bus.emit("clear_annotations")
             case "ping":
