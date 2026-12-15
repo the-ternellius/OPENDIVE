@@ -1,0 +1,326 @@
+"""Faster Dexter-1 steps on Apple Silicon (an OPENDIVE modification applied to the Dexter-1 server at load time).
+
+Dexter-1 (Steelman Labs, Apache-2.0) re-reads its whole ~1,100-token prefix on every step: 10 text tokens, the
+486 tokens of the screen frame, then the fovea crop around the cursor, the cursor history and the head tokens.
+While the pointer moves over a screen that does not change, the first ~500 tokens (text + frame) are identical
+from step to step, and the model is causal, so their results are identical too. This module remembers them:
+
+- the vision tower's encoding of the frame (about 220 ms on a base M3);
+- every decoder layer's state after those tokens: keys and values of the attention layers, the recurrent state
+  and the convolution tail of the gated-delta layers, and the hidden states of the prefix,
+
+and runs only the rest of the prefix. With the same frame, results match the stock path up to float rounding (the
+work is split into two matrix products instead of one).
+
+The live stream draws the mouse cursor into the frame, so during a gesture only the few patches under the cursor
+change. A frame that differs in at most CURSOR_PATCHES patches counts as the same screen; the cursor's exact place
+still reaches the model through the cursor history and the fovea crop, which are always fresh. A cached frame is
+dropped when the instruction changes, when the cursor has moved more than MAX_CURSOR_MOVE of the screen since it
+was encoded, after MAX_REUSE steps or MAX_AGE_S seconds. Anything else that differs (a real change on screen)
+recomputes everything, so a changing screen costs what it did before.
+
+Nothing of the server is copied here: the server is fetched and run as usual, and this file only replaces
+MlxBackbone.encode_prefix after import. Turn it off with OPENDIVE_DEXTER_FAST=0.
+
+Run it in place of the `dexter-server` command, with the same arguments:
+    uv tool run --python 3.13 --from <dexter server> python dexter_fast.py serve --host ... --port ... --device mlx
+
+This file must not import anything from OPENDIVE: it runs inside the Dexter server's own environment.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+log = logging.getLogger("opendive.dexter_fast")
+
+REUSABLE_SEGMENTS = ("TEXT", "FRAME")  # leading tokens that only change when the screen or the text changes
+# The live stream shows the mouse cursor, so while the pointer moves only the few patches under the cursor change.
+# A frame that differs from the cached one in at most this many patches counts as the same screen ...
+CURSOR_PATCHES = int(os.environ.get("OPENDIVE_DEXTER_CURSOR_PATCHES", "8"))
+# ... and the frame is encoded afresh at least every this many steps, so the model never looks at an old frame,
+MAX_REUSE = int(os.environ.get("OPENDIVE_DEXTER_MAX_REUSE", "6"))
+MAX_AGE_S = 4.0  # ... nor at one older than this,
+MAX_CURSOR_MOVE = 0.25  # ... nor at one drawn with the cursor far from where it is now (a share of the screen).
+
+
+def reusable_length(segment_row, segments: dict[str, int]) -> int:
+    """How many leading tokens are text or frame tokens (the part that can be reused), if the frame is among them."""
+    allowed = {segments[name] for name in REUSABLE_SEGMENTS if name in segments}
+    frame = segments.get("FRAME")
+    count, has_frame = 0, False
+    for value in segment_row:
+        value = int(value)
+        if value not in allowed:
+            break
+        has_frame = has_frame or value == frame
+        count += 1
+    return count if has_frame else 0
+
+
+@dataclass
+class PrefixCache:
+    """The last prefix that was computed, with what is needed to check that a new step starts the same way."""
+
+    frame_patches: Any = None
+    frame_features: Any = None
+    length: int = 0
+    token_ids: Any = None
+    segment: Any = None
+    index: Any = None
+    positions: Any = None
+    hidden: Any = None
+    layers: list = field(default_factory=list)
+    reused: int = 0  # steps served from this entry since it was computed
+    computed_at: float = 0.0
+    task: Any = None  # the instruction and the cursor of the step that is running now (set by the runner wrapper)
+    cursor: Any = None
+    computed_task: Any = None
+    computed_cursor: Any = None
+    hits: int = 0
+    misses: int = 0
+    changed: deque = field(default_factory=lambda: deque(maxlen=256))  # patches that differed (diagnostics)
+
+    def note_step(self, task, cursor) -> None:
+        self.task, self.cursor = task, cursor
+
+    def fresh_enough(self) -> bool:
+        if self.reused >= MAX_REUSE or time.monotonic() - self.computed_at > MAX_AGE_S:
+            return False
+        if self.task != self.computed_task:
+            return False
+        if self.cursor is None or self.computed_cursor is None:
+            return self.cursor is None and self.computed_cursor is None
+        (x, y), (cx, cy) = self.cursor, self.computed_cursor
+        scale = 1.0 if max(abs(x), abs(y), abs(cx), abs(cy)) <= 1.5 else 1500.0  # normalized or points
+        return ((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 <= MAX_CURSOR_MOVE * scale
+
+    def same_frame(self, patches) -> bool:
+        """The same screen: identical, or different only in the few patches under the moving cursor."""
+        import numpy as np
+
+        if self.frame_patches is None or self.frame_patches.shape != patches.shape or not self.fresh_enough():
+            return False
+        if np.array_equal(self.frame_patches, patches):
+            return True
+        changed = int(np.count_nonzero(np.any(self.frame_patches != patches, axis=1)))
+        self.changed.append(changed)
+        return changed <= CURSOR_PATCHES
+
+    def same_prefix(self, inputs, length: int) -> bool:
+        import numpy as np
+
+        return (
+            self.hidden is not None
+            and length == self.length
+            and self.same_frame(inputs.frame.patches)
+            and np.array_equal(self.token_ids, inputs.token_ids[:, :length])
+            and np.array_equal(self.segment, inputs.segment[:, :length])
+            and np.array_equal(self.index, inputs.index[:, :length])
+            and np.array_equal(self.positions, inputs.positions[..., :length])
+        )
+
+
+def _attention(attn, x, cos, sin, cache, offset: int):
+    import mlx.core as mx
+
+    from dexter_mlx.decoder import centred_rms_norm
+
+    shape = attn.shape
+    batch, length, _ = x.shape
+    projected = attn.q_proj(x).reshape(batch, length, shape.heads, 2 * shape.head_dim)
+    query, gate = projected[..., : shape.head_dim], projected[..., shape.head_dim :]
+    query = centred_rms_norm(query, attn.q_norm.weight, shape.eps).transpose(0, 2, 1, 3)
+    key = attn.k_proj(x).reshape(batch, length, shape.kv_heads, shape.head_dim)
+    key = centred_rms_norm(key, attn.k_norm.weight, shape.eps).transpose(0, 2, 1, 3)
+    value = attn.v_proj(x).reshape(batch, length, shape.kv_heads, shape.head_dim).transpose(0, 2, 1, 3)
+    query, key = attn.rotate(query, cos, sin), attn.rotate(key, cos, sin)
+    if cache is not None:
+        key = mx.concatenate([cache[0], key], axis=2)
+        value = mx.concatenate([cache[1], value], axis=2)
+    if offset == 0:
+        mask = "causal"
+    else:  # query i sits at offset + i and sees every cached key plus the new keys up to itself
+        mask = mx.arange(key.shape[2])[None, :] <= (mx.arange(length)[:, None] + offset)
+    out = mx.fast.scaled_dot_product_attention(query, key, value, scale=shape.head_dim**-0.5, mask=mask)
+    out = out.transpose(0, 2, 1, 3).reshape(batch, length, -1)
+    return attn.o_proj(out * mx.sigmoid(gate.reshape(batch, length, -1))), (key, value)
+
+
+def _gated_delta(net, x, cache):
+    import mlx.core as mx
+    import mlx.nn as nn
+
+    from dexter_mlx.gated_delta import gated_delta_rule
+
+    shape = net.shape
+    batch, length, _ = x.shape
+    mixed = net.in_proj_qkv(x)
+    if cache is None:
+        tail = mx.zeros((batch, shape.conv_kernel - 1, mixed.shape[-1]), dtype=mixed.dtype)
+        state = mx.zeros((batch, shape.linear_value_heads, shape.linear_value_dim, shape.linear_key_dim))
+    else:
+        state, tail = cache
+    padded = mx.concatenate([tail.astype(mixed.dtype), mixed], axis=1)
+    new_tail = padded[:, padded.shape[1] - (shape.conv_kernel - 1) :]
+    mixed = nn.silu(mx.conv1d(padded, net.conv_weight.astype(mixed.dtype), groups=mixed.shape[-1]))
+    query = mixed[..., : net.key_width].reshape(batch, length, shape.linear_key_heads, shape.linear_key_dim)
+    key = mixed[..., net.key_width : 2 * net.key_width].reshape(
+        batch, length, shape.linear_key_heads, shape.linear_key_dim
+    )
+    value = mixed[..., 2 * net.key_width :].reshape(batch, length, shape.linear_value_heads, shape.linear_value_dim)
+    beta = mx.sigmoid(net.in_proj_b(x).astype(mx.float32))
+    softplus = nn.softplus(net.in_proj_a(x).astype(mx.float32) + net.dt_bias.astype(mx.float32))
+    log_decay = -mx.exp(net.A_log.astype(mx.float32)) * softplus
+    out, new_state = gated_delta_rule(query, key, value, log_decay, beta, state)
+    z = net.in_proj_z(x).reshape(batch, length, shape.linear_value_heads, shape.linear_value_dim)
+    out = net.norm(out.astype(x.dtype), z).reshape(batch, length, net.value_width)
+    return net.out_proj(out), (new_state, new_tail)
+
+
+def run_layers(language, embeds, cos, sin, caches, offset: int):
+    """The stock TextDecoder forward for the tokens at [offset, offset + n), continuing from per-layer caches."""
+    from dexter_mlx.config import FULL_ATTENTION
+    from dexter_mlx.decoder import centred_rms_norm
+
+    eps = language.shape.eps
+    hidden, new_caches = embeds, []
+    for layer, cache in zip(language.layers, caches):
+        normed = centred_rms_norm(hidden, layer.input_layernorm.weight, eps)
+        if layer.layer_type == FULL_ATTENTION:
+            out, cache = _attention(layer.self_attn, normed, cos, sin, cache, offset)
+        else:
+            out, cache = _gated_delta(layer.linear_attn, normed, cache)
+        mixed = hidden + out
+        hidden = mixed + layer.mlp(centred_rms_norm(mixed, layer.post_attention_layernorm.weight, eps))
+        new_caches.append(cache)
+    return centred_rms_norm(hidden, language.norm.weight, eps), new_caches
+
+
+def make_encode_prefix(backbone, cache: PrefixCache | None = None):
+    """A replacement for MlxBackbone.encode_prefix that reuses the unchanged leading tokens."""
+    import mlx.core as mx
+    import numpy as np
+
+    from dexter_mlx.backbone import PrefixOutputs, gather_slots
+    from dexter_mlx.decoder import text_rotary_tables
+
+    cache = cache if cache is not None else PrefixCache()
+    vision = backbone.visual
+    compiled_vision: dict = {}
+
+    def encode_image(image):
+        dtype = backbone.embed_tokens.weight.dtype
+        key = (image.patches.shape, image.height, image.width)
+        if key not in compiled_vision:
+            height, width = image.height, image.width
+            compiled_vision[key] = mx.compile(lambda patches: vision(patches, height, width))
+        return compiled_vision[key](mx.array(image.patches).astype(dtype))
+
+    def encode_prefix(inputs):
+        dtype = backbone.embed_tokens.weight.dtype
+        segments = inputs.segments
+        sources = {
+            segments["TEXT"]: backbone.embed_tokens(mx.array(inputs.token_ids)),
+            segments["STATE"]: backbone.state_proj(mx.array(inputs.projection_state).astype(dtype)),
+        }
+        if inputs.fovea is not None:
+            sources[segments["FOVEA"]] = encode_image(inputs.fovea)[None]
+        sources[segments["HEAD"]] = backbone.head_tokens.weight[None]
+        reuse = reusable_length(inputs.segment[0], segments) if inputs.segment.shape[0] == 1 else 0
+        total = inputs.segment.shape[1]
+        hit = 0 < reuse < total and cache.same_prefix(inputs, reuse)
+        frame = cache.frame_features if hit else encode_image(inputs.frame)[None]
+        sources[segments["FRAME"]] = frame
+        embeds = gather_slots(inputs, sources)
+        language = backbone.language
+        cos, sin = text_rotary_tables(language.shape, inputs.positions)
+        if hit:
+            cache.hits += 1
+            cache.reused += 1
+            head = cache.hidden
+            tail, _ = run_layers(language, embeds[:, reuse:], cos[:, reuse:], sin[:, reuse:], cache.layers, reuse)
+            hidden = mx.concatenate([head, tail], axis=1)
+        elif 0 < reuse < total:
+            cache.misses += 1
+            head, layers = run_layers(language, embeds[:, :reuse], cos[:, :reuse], sin[:, :reuse],
+                                      [None] * len(language.layers), 0)  # fmt: skip
+            tail, _ = run_layers(language, embeds[:, reuse:], cos[:, reuse:], sin[:, reuse:], layers, reuse)
+            hidden = mx.concatenate([head, tail], axis=1)
+            mx.eval(head, layers, frame)
+            cache.frame_patches = np.array(inputs.frame.patches, copy=True)
+            cache.frame_features = frame
+            cache.length = reuse
+            cache.token_ids = np.array(inputs.token_ids[:, :reuse], copy=True)
+            cache.segment = np.array(inputs.segment[:, :reuse], copy=True)
+            cache.index = np.array(inputs.index[:, :reuse], copy=True)
+            cache.positions = np.array(inputs.positions[..., :reuse], copy=True)
+            cache.hidden, cache.layers = head, layers
+            cache.reused = 0
+            cache.computed_at = time.monotonic()
+            cache.computed_task, cache.computed_cursor = cache.task, cache.cursor
+        else:  # nothing to reuse (a batch, or a layout without a leading frame): the stock decoder
+            cache.misses += 1
+            hidden = language(embeds, inputs.positions)
+        mx.eval(embeds, hidden)
+        return PrefixOutputs(embeds=np.asarray(embeds.astype(mx.float32)), hidden=np.asarray(hidden.astype(mx.float32)))
+
+    encode_prefix.cache = cache
+    return encode_prefix
+
+
+def speed_up(runner) -> PrefixCache:
+    """Apply the fast path to a loaded MlxRunner: reuse in encode_prefix, and tell it which step is running."""
+    encode_prefix = make_encode_prefix(runner.backbone)
+    runner.backbone.encode_prefix = encode_prefix
+    cache = encode_prefix.cache
+    original_run = runner.run
+
+    def run(fire):
+        states = getattr(fire, "states", None)
+        cursor = tuple(states[-1][:2]) if states else None
+        cache.note_step(getattr(fire, "task", None), cursor)
+        return original_run(fire)
+
+    runner.run = run
+    return cache
+
+
+def install() -> bool:
+    """Patch the Dexter-1 MLX backend in this process. Returns False when turned off or not applicable."""
+    if os.environ.get("OPENDIVE_DEXTER_FAST", "1") == "0":
+        log.info("OPENDIVE_DEXTER_FAST=0: the stock Dexter-1 MLX path")
+        return False
+    try:
+        from dexter_server import mlx_runner
+    except ImportError:
+        return False
+    original_load = mlx_runner.MlxRunner.load.__func__
+
+    def load(cls, *args, **kwargs):
+        runner = original_load(cls, *args, **kwargs)
+        speed_up(runner)
+        log.info("OPENDIVE fast path on: the unchanged frame and text tokens are reused between steps")
+        return runner
+
+    mlx_runner.MlxRunner.load = classmethod(load)
+    return True
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO)
+    install()
+    from dexter_server.server import main as serve
+
+    sys.argv[0] = "dexter-server"
+    serve()
+
+
+if __name__ == "__main__":
+    main()

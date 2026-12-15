@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -161,8 +162,19 @@ def local_server(port: int = 8765) -> LocalServer:
     uv = shutil.which("uv")
     if uv is None:
         raise VlaUnavailable("uv is needed to run the Dexter-1 server: https://docs.astral.sh/uv/")
-    command = [
-        uv, "tool", "run", "--python", "3.13", "--from", DEXTER_SERVER_SOURCE,
-        "dexter-server", "serve", "--host", "127.0.0.1", "--port", str(port), "--device", "mlx",
-    ]  # fmt: skip
-    return LocalServer(command, LOG_DIR, url=f"ws://127.0.0.1:{port}/ws")
+    return LocalServer(server_command(uv, port), LOG_DIR, url=f"ws://127.0.0.1:{port}/ws")
+
+
+def server_command(uv: str, port: int, fast: bool | None = None) -> list[str]:
+    """The command that runs the Dexter-1 server on this Mac.
+
+    By default it goes through dexter_fast.py (our load-time patch: the unchanged frame and text tokens are reused
+    between steps, about 2x faster while the pointer moves over a still screen). OPENDIVE_DEXTER_FAST=0 runs the
+    stock `dexter-server` command instead.
+    """
+    if fast is None:
+        fast = os.environ.get("OPENDIVE_DEXTER_FAST", "1") != "0"
+    launcher = [str(Path(__file__).with_name("dexter_fast.py"))] if fast else []
+    program = ["python", *launcher] if fast else ["dexter-server"]
+    return [uv, "tool", "run", "--python", "3.13", "--from", DEXTER_SERVER_SOURCE, *program,
+            "serve", "--host", "127.0.0.1", "--port", str(port), "--device", "mlx"]  # fmt: skip

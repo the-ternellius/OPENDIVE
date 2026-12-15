@@ -1,0 +1,57 @@
+# Dexter-1 on Apple Silicon
+
+Measured on a base MacBook with Apple M3 (16 GB), MLX 0.32.5, Dexter-1 0.8B in bf16, at the 1512×982 capture size. One step is one forward pass over a ~1,109-token prefix: 10 text tokens, 486 frame tokens, 2 text tokens, 441 fovea tokens (the crop around the cursor), the cursor history and 4 head tokens.
+
+## Where a step's time goes
+
+| Part | ms |
+|---|---|
+| vision tower, frame (1,944 patches) | 222 |
+| vision tower, fovea crop (1,764 patches) | 198 |
+| language decoder, 24 layers (18 gated-delta, 6 attention) | ~660 |
+| of which the gated-delta Metal scan itself | 7 per layer, 128 in all |
+
+The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-delta scan is not the bottleneck; the projections and MLPs over ~1,100 tokens are.
+
+## What was tried
+
+| Variant | ms per step | Speedup | Accuracy vs stock | Kept |
+|---|---|---|---|---|
+| Stock (bf16) | 1,015–1,060 | 1.00× | — | baseline |
+| `mx.compile` of vision and decoder | ~954 | ~1.09× | identical outputs | yes, for the vision tower (inside the fast path) |
+| fp16 instead of bf16 | ~same | ~1.0× | — | no |
+| 8-bit decoder weights (`nn.quantize`) | 1,253 vs 1,061 | 0.85× | pointer Δ 0.0014 | no: slower (prefill is compute-bound) |
+| 4-bit decoder weights | 1,207 vs 1,104 | 0.91× | pointer Δ 0.0010 | no: slower |
+| Chunked gated-delta (WY form) instead of the Metal scan | 15.5 vs 7.1 per layer | slower | unstable in float32 (doubling inverse) | no |
+| **Reuse the unchanged text + frame prefix**, still screen | **512** vs 1,015 | **1.98×** | pointer Δ ≤ 0.0067 on the same frames | **yes** |
+| Same, changing screen (every step a new frame) | 980 vs 1,013 | 1.03× | pointer Δ 0.0012 | (no slowdown) |
+| Same, cursor drawn into every frame, 7-step closed loop to 4 targets on a real screenshot | 657–912 vs 1,100–1,168 | 1.3–1.7× | every target reached within 1 pt (stock: 1–2 pt); waypoints Δ ≤ 0.021 | **yes** (default) |
+| No fovea / a smaller fovea | not measured | — | the layout requires the fovea grid and the model was trained with it | not done |
+
+Δ is the largest difference of the normalized pointer (a share of the screen). The closed-loop test moves the cursor to each waypoint, draws it into the next frame as the live stream does, and checks where the cursor ends after 7 steps.
+
+## How the fast path works
+
+`harness/src/opendive/dexter_fast.py` patches the server at load time (our modification; the Dexter-1 server itself is fetched and run as before):
+
+- The first ~498 prefix tokens (text + frame) only change when the screen or the instruction changes, and the model is causal, so their results can be kept: the vision tower's encoding of the frame, the keys and values of the 6 attention layers, and the recurrent state and convolution tail of the 18 gated-delta layers. A step then runs only the fovea and the rest of the prefix.
+- The live stream draws the mouse cursor, so during a gesture 3–9 of the frame's 1,944 patches change per step. A frame that differs in at most 8 patches counts as the same screen; the cursor's real place still reaches the model through the cursor history and the fovea, which are always fresh.
+- A cached frame is dropped when the instruction changes, when the cursor has moved more than 25% of the screen since the frame was encoded, after 6 steps or after 4 seconds. Without the cursor check, a cached frame showing the cursor far away once sent a waypoint 45% of the screen off course.
+
+## How to use it
+
+`opendive dexter-server` starts the server through the fast path by default:
+
+```bash
+cd harness && uv run opendive dexter-server
+```
+
+Switches (environment variables of the server process):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OPENDIVE_DEXTER_FAST` | `1` | `0` runs the stock `dexter-server` command |
+| `OPENDIVE_DEXTER_CURSOR_PATCHES` | `8` | changed patches still counted as the same screen; `0` reuses only identical frames |
+| `OPENDIVE_DEXTER_MAX_REUSE` | `6` | steps a cached frame may serve |
+
+The biggest remaining costs are the fovea encoding (~200 ms) and the decoder over the fovea and history tokens (~300 ms). On Pro/Max/M5 chips every part scales with GPU size; on a 4090 the model was trained for ~133 ms per step.
