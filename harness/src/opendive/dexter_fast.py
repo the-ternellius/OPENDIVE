@@ -510,17 +510,52 @@ def make_encode_prefix(backbone, cache: PrefixCache | None = None, ane: AneFrame
     return encode_prefix
 
 
+# MLX keeps freed GPU buffers in a cache for reuse, and by default lets it grow without a bound worth having on a
+# 16 GB Mac: within 40 minutes of clicks and new frame sizes the server held 7.8 GB of GPU memory (8.4 GB in all), the
+# Mac swapped 12 GB, and the window server and every app slowed down (a click test went from 29 to 42 ms). Freed
+# buffers beyond this are given back.
+CACHE_LIMIT_MB = int(os.environ.get("OPENDIVE_DEXTER_CACHE_MB", "512"))
+MEMORY_LOG_EVERY = 200  # steps between two memory lines in the server's log
+
+
+def limit_memory() -> None:
+    import mlx.core as mx
+
+    mx.set_cache_limit(CACHE_LIMIT_MB << 20)
+    log.info("MLX buffer cache limited to %d MB", CACHE_LIMIT_MB)
+
+
+def memory_line() -> str:
+    import mlx.core as mx
+
+    mb = 1 << 20
+    return (f"MLX memory: active {mx.get_active_memory() // mb} MB, cached {mx.get_cache_memory() // mb} MB, "
+            f"peak {mx.get_peak_memory() // mb} MB")  # fmt: skip
+
+
 def speed_up(runner) -> PrefixCache:
     """Apply the fast path to a loaded MlxRunner: reuse in encode_prefix, and tell it which step is running."""
+    try:
+        limit_memory()
+    except Exception:  # noqa: BLE001 - an older MLX: run without the limit
+        log.warning("could not limit the MLX buffer cache", exc_info=True)
     encode_prefix = make_encode_prefix(runner.backbone, ane=AneFrames())
     runner.backbone.encode_prefix = encode_prefix
     cache = encode_prefix.cache
     original_run = runner.run
 
+    steps = {"n": 0}
+
     def run(fire):
         states = getattr(fire, "states", None)
         cursor = tuple(states[-1][:2]) if states else None
         cache.note_step(getattr(fire, "task", None), cursor)
+        steps["n"] += 1
+        if steps["n"] % MEMORY_LOG_EVERY == 1:
+            try:
+                log.info("%s (after %d steps)", memory_line(), steps["n"])
+            except Exception:  # noqa: BLE001
+                pass
         return original_run(fire)
 
     runner.run = run

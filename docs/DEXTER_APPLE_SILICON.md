@@ -117,6 +117,12 @@ three warm-up hits, as Nexting reports it):
 | from the draw command, coarser search for one-colour targets (find 0.6-1.2 ms) | 30.7 ms (median 26.5) | 1,840, 1 miss | as above |
 | **from the draw command, no collector pauses, region-only shared frames, quieter window guard** | **29.3 ms** (median 25.3, fastest 16.1) | **1,954, 1 miss** | Nexting Realtime: 26.4 ms |
 
+| **same, Dexter server's MLX buffer cache limited to 512 MB (it had grown to 7.8 GB of GPU memory and pushed the Mac into 12 GB of swap)** | **27.5 ms** (median 25.0) | **2,109, 0 misses** | Nexting Realtime: 26.4 ms |
+
+That limit also explains a regression to 42 ms in five runs between: the window server and the test window waited on
+swapped-out memory (screen link 28-34 ms, click delivery 5-9 ms instead of 19 and 3). In the last run 68% of reactions
+took 3 frames of the 120 Hz screen and 31% took 4.
+
 In that last run OPENDIVE's own links were 4.5 ms in all (frame delivery 0.5, the reflex 1.5, click delivery 2.5); the
 other 20.4 ms ran from the test window's draw command until the frame left the screen's compositor.
 

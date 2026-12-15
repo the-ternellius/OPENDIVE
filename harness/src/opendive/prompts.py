@@ -68,8 +68,6 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    ({"title"|"element"|"gone": text}) ends it early. Use it whenever the target moves or changes after each click
    (games, reaction tests, "keep clicking X"): pixel clicks from one screenshot are blind once the screen changes,
    so never list several sx/sy clicks at something that moves. Name such a target without a place (it moves).
-   "area":"window" lets the hand see only the app's front window (the Dock and other apps are out of its view): use
-   it when the target is inside that window, not in a menu, the menu bar or the Dock.
    Clicks (click and pointer) land only in the frontmost app, and only if it is still the app the plan expected.
    When a click is meant to land elsewhere (the Dock, the desktop, a menu bar status item, another app's window),
    add "outside":true to that line.
