@@ -29,6 +29,19 @@ The step is compute-bound (~1 TFLOP of matrix products). The sequential gated-de
 | **Fused gated-delta kernel** (L2 norms, exp and the scan in one Metal kernel reading q, k, v straight from the mixed projection; 8 state rows per SIMD group; next step prefetched) | per layer 3.1 vs 6.1 at 1,100 tokens, 1.8 vs 3.4 at 600; per step 530 vs 572 in the closed loop, 505 vs 536 still screen, 948 vs 1,000 changing screen | 1.9–2.0× per layer, ~1.05–1.08× per step | state Δ ~2e-7 per layer; closed loop to 12 targets on a real screenshot: the same end point as stock for every target (±1 pt) | **yes** (default) |
 | **Smaller input** (fovea 128 px rendered at 192 px = 36 tokens instead of 224→672 = 441, and 8 cursor states instead of 60; the setting neolite/faster-dexter found) | 71–75 vs 499–627 per step | ~7–9× | as many hits or more: 8/12 vs 7/12 on a real screenshot, 7/32 vs 2/32 on AX targets of four app screens; points land 3–8 px from where the trained input lands | **yes** (default; OPENDIVE_DEXTER_FOVEA=trained restores the trained input) |
 
+Tried on the smaller input, 24 visible-text targets on five real screens (closed loop, 8 steps per target):
+
+| Variant | Hits | First step of a new instruction | Later steps | Kept |
+|---|---|---|---|---|
+| Smaller input, trained prefix order | 16–17/24 | 510–534 ms | 73–75 ms | **yes** |
+| Trained input (224→672, 60 states), same test | 11/24 | — | 503 ms | no |
+| Frame before the instruction (so the frame's state survives a new instruction) | 0/24 | 537 ms | 93 ms | no: the model needs the instruction first |
+| Smaller frame (327,680 px instead of 518,400) | 12/24 | 335 ms | 70 ms | no: too many misses |
+| Skip decoder layers 21–22 / 17, 18, 21, 22 / 9–10 | 15/24 / 16/24 / 11/24 | 483 / 463 / 487 ms | 69 / 65 / 70 ms | no: 5–10 % faster for fewer hits |
+
+The first step of each new instruction (frame encoding plus the decoder over the instruction and the ~500 frame tokens)
+is now the biggest cost of a pointer action; the steps after it take ~75 ms.
+
 Δ is the largest difference of the normalized pointer (a share of the screen). The closed-loop test moves the cursor to each waypoint, draws it into the next frame as the live stream does, and checks where the cursor ends after 7 steps.
 
 ## How the fast path works
