@@ -175,7 +175,11 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             text = raw.get("text")
             if not isinstance(text, str) or text == "":
                 raise PlanError("type needs non-empty 'text'")
-            return {"text": text[:20000], "enter": bool(raw.get("enter", False))}
+            out = {"text": text[:20000], "enter": bool(raw.get("enter", False))}
+            follows = _text(raw, "follows", required=False, limit=200)
+            if follows and follows.strip():  # live: the words after these in the spoken request
+                out["follows"] = follows.strip()
+            return out
         case "key":
             return {"keys": [k.lower() for k in _str_list(raw, "keys")]}
         case "menu":
@@ -192,7 +196,11 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
         case "wait":
             return {"seconds": _number(raw, "seconds", 0.5, 0.0, MAX_WAIT_S)}
         case "spotlight":  # an empty query only opens Spotlight (the words follow once the user says them)
-            return {"query": _text(raw, "query", required=False, limit=200) or "", "enter": bool(raw.get("enter", True))}
+            out = {"query": _text(raw, "query", required=False, limit=200) or "", "enter": bool(raw.get("enter", True))}
+            follows = _text(raw, "follows", required=False, limit=200)
+            if follows and follows.strip():
+                out["follows"] = follows.strip()
+            return out
         case "focus_window":
             title = _text(raw, "title", required=False, limit=200)
             app = _text(raw, "app", required=False, limit=100)

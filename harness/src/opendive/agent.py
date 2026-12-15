@@ -56,7 +56,7 @@ EARLY_KINDS = frozenset({"open_app", "open_url", "focus_window"})  # safe to sta
 EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n"), ("cmd", "l"), ("cmd", "f"),
                                                          ("cmd", "shift", "n"), ("cmd", "space")))  # fmt: skip
 UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
-SPECULATE_MIN_WORDS = 3
+SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
 SPECULATE_MIN_GAP_S = 0.35  # partial transcripts arrive every ~100 ms: plan on the latest a few times a second
 SELF_APPS = frozenset({"OPENDIVE"})
 CHATTER_STREAK = 2  # after this many voice phrases in a row that were not for Pip...
@@ -215,6 +215,22 @@ def _opening(item: Action) -> bool:
     return item.kind == "key" and frozenset(item.args.get("keys", ())) in EARLY_KEY_SETS
 
 
+def _after_anchor(text: str, anchor: str) -> str:
+    """The words of `text` after the last place `anchor` occurs (case and spacing ignored), without the punctuation a
+    recognizer ends a phrase with. "" when the anchor is not there."""
+    import re
+
+    words = re.findall(r"\w[\w'’\-.@/]*", anchor.casefold())
+    if not words:
+        return ""
+    pattern = r"\W+".join(re.escape(w) for w in words)
+    matches = list(re.finditer(pattern, text.casefold()))
+    if not matches:
+        return ""
+    tail = text[matches[-1].end():]
+    return tail.strip().strip(" ,.!?;:…").strip()
+
+
 def _step_key(item: Action) -> str:
     return json.dumps([item.kind, item.args], sort_keys=True, ensure_ascii=False)
 
@@ -288,6 +304,10 @@ class Speculation:
                     self.agent.bus.emit("title", text=self._title)
             if _opening(item) and _step_key(item) in self.agent.voice_early:
                 return StepResult(True, "done while you were speaking")  # an earlier partial already did it
+            if item.kind in ("type", "spotlight") and item.args.get("follows"):
+                # from now on the words after `follows` go into the field as the user says them, with no model call
+                self.agent.live_follow = {"anchor": item.args["follows"], "kind": item.kind,
+                                          "typed": item.args.get("text") or item.args.get("query") or ""}  # fmt: skip
             self.agent.bus.emit("early_step", label=item.label)
             result = await self.agent.executor.run(item, None)
             if result.ok:
@@ -388,6 +408,9 @@ class Agent:
         self.voice_early: dict[str, float] = {}  # opening steps already run while the user spoke (step -> when)
         self.voice_typed = False  # words were typed live into what those steps opened
         self.voice_at = 0.0
+        self.live_follow: dict | None = None  # live text: the words after an anchor in the request go into a field
+        self.live_lock = asyncio.Lock()
+        self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.spec_started_at = 0.0
         self.spec_latest: str | None = None
         self.spec_timer: asyncio.Task | None = None
@@ -456,6 +479,10 @@ class Agent:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
                                 live=ctx.live, progress=self._open_progress())  # fmt: skip
+        if self.executor.spotlight_live and time.monotonic() - self.voice_at < UTTERANCE_GAP_S:
+            # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
+            tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
+                     'Words to find go into it: {"do":"spotlight","query":"…"} (not the browser).')
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
 
     def _open_parts(self, since: float) -> list[str]:
@@ -547,6 +574,8 @@ class Agent:
         so background conversation does not cost a model call per word.
         """
         text = self._with_fragment(text)
+        if self.live_follow is not None and not self.busy():
+            await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words
         if self.dictation is not None or self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
@@ -570,6 +599,16 @@ class Agent:
             return
         if self.speculation is not None:
             if self.speculation.key == _key(text):
+                return
+            current = self.speculation
+            if not current.finished and not current.cancelled and _key(text).startswith(current.key):
+                # the user goes on with the same sentence: let the plan being written finish (its first steps open
+                # things while the user talks), then plan again on the newest words. Cancelling it on every partial
+                # (~3 a second, while the model needs ~0.7 s to its first step) meant nothing ran before the end.
+                self.spec_next = text
+                if not getattr(current, "chained", False):
+                    current.chained = True
+                    asyncio.create_task(self._after_speculation(current))
                 return
             self.speculation.cancel()
         if self.voice_at and time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
@@ -601,6 +640,7 @@ class Agent:
         self.voice_early.clear()
         self.voice_typed = False
         self.executor.spotlight_live = False
+        self.live_follow = None
 
     def _final_form(self, item: Action) -> tuple[Action, StepResult | None]:
         """A step of the final plan after speech-time steps: one they already did is not done again (a second ⌘T
@@ -614,6 +654,34 @@ class Agent:
         if item.kind == "spotlight":
             return Action("spotlight", {**item.args, "live": True}, item.sensitive), None
         return item, None
+
+    async def _after_speculation(self, spec: Speculation) -> None:
+        with contextlib.suppress(Exception):
+            await spec.task
+        text, self.spec_next = self.spec_next, None
+        if text and self.speculation is spec and not self.busy():
+            await self._start_speculation(text)
+
+    async def _follow_live(self, text: str) -> None:
+        """Keep the field opened while the user talks in step with their words: what follows the anchor the plan
+        named goes in at once, replacing what an earlier partial put there (Skydive's live typing: text arrives in
+        deltas before the request is complete)."""
+        follow = self.live_follow
+        if follow is None or self.live_lock.locked():
+            return
+        tail = _after_anchor(text, follow["anchor"])
+        if not tail or tail == follow["typed"]:
+            return
+        async with self.live_lock:
+            follow["typed"] = tail
+            if follow["kind"] == "spotlight":
+                action = Action("spotlight", {"query": tail, "enter": False, "live": True})
+            else:
+                action = Action("type", {"text": tail, "enter": False, "replace": True})
+            with contextlib.suppress(Exception):
+                result = await self.executor.run(action, None)
+                if result.ok:
+                    self.voice_typed, self.voice_at = True, time.monotonic()
 
     def _take_speculation(self, final_text: str) -> Speculation | None:
         spec, self.speculation = self.speculation, None
@@ -689,7 +757,11 @@ class Agent:
         try:
             await self.run(task, source, spec)
         finally:
-            self._voice_reset()  # the request that the speech-time steps were for is over
+            # the request is over. Spotlight still open and waiting means the words for it may come as the next
+            # phrase (the recognizer often splits "open Spotlight … and type Telegram" in two): keep it for that
+            if not self.executor.spotlight_live:
+                self._voice_reset()
+            self.live_follow = None
         while self.pending and not self.stop_requested:
             await self.run(self.pending.pop(0), "voice")
 

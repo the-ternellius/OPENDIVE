@@ -1024,3 +1024,58 @@ async def test_typing_reports_whether_the_focused_field_took_the_text():
     desktop.focused_text = lambda: "something else"
     result = await executor.run(Action("type", {"text": "hello there", "enter": False}), "Finder")
     assert "does NOT show it" in result.detail
+
+
+def test_the_words_after_an_anchor_are_found_in_any_language():
+    from opendive.agent import _after_anchor
+
+    assert _after_anchor("Could you open, please, the spotlight and type the telegram app?", "type the") == "telegram app"
+    assert _after_anchor("открой спотлайт и найди Телеграм", "и найди") == "Телеграм"
+    assert _after_anchor("open the spotlight and type", "type the") == ""  # not said yet
+    assert _after_anchor("type the a, then type the b", "type the") == "b"  # the latest place
+
+
+async def test_spotlight_text_follows_the_words_without_another_model_call():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Find"}', '{"do":"spotlight","query":"tele","follows":"type the","enter":false}',
+         '{"check":"not finished"}'],
+        ['{"title":"Find"}', '{"do":"spotlight","query":"telegram app","enter":true}', '{"done":"ok"}'],
+    ])
+    calls = []
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: calls.append(
+        (query, enter, already_open))
+    await agent.speculate("open the spotlight and type the tele")
+    await asyncio.sleep(0.2)
+    assert calls == [("tele", False, False)]
+    await agent.speculate("open the spotlight and type the telegram")
+    await agent.speculate("open the spotlight and type the telegram app")
+    assert calls[-1] == ("telegram app", False, True)  # into the open Spotlight, as the words come
+    assert planner.calls == 1  # no model call for the live words
+    await agent.submit("open the spotlight and type the telegram app", "voice")
+    await agent.running
+    assert calls[-1] == ("telegram app", True, True)  # Enter only now
+
+
+async def test_the_plan_being_written_is_not_cancelled_while_the_sentence_goes_on():
+    agent, desktop, planner, events, _ = make(
+        [['{"title":"Tab"}', '{"do":"key","keys":["cmd","t"]}', '{"check":"not finished"}'],
+         ['{"title":"Tab"}', '{"do":"key","keys":["cmd","t"]}', '{"check":"not finished"}']])
+    planner.delay_s = 0.06
+    await agent.speculate("open a new tab")
+    first = agent.speculation
+    agent.spec_started_at = 0
+    await agent.speculate("open a new tab and go")  # the user goes on before the first plan is out
+    assert agent.speculation is first and not first.cancelled
+    await asyncio.sleep(0.5)
+    assert [what for _, what in desktop.log].count("key cmd+t") == 1  # opened while talking, once
+
+
+async def test_spotlight_left_open_by_one_phrase_is_known_to_the_next():
+    agent, desktop, planner, events, _ = make([])
+    agent.executor.spotlight_live = True
+    agent.voice_at = time.monotonic()
+    from opendive.agent import Metrics
+
+    ctx = await agent._context(Metrics())
+    turn = agent._first_turn("and type the telegram", ctx, "voice")
+    assert "Spotlight is open now" in turn.text

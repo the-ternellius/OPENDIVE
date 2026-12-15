@@ -48,7 +48,9 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the address bar (["cmd","l"]), Spotlight
    ({"do":"spotlight","query":"","enter":false}), and the words to type so far ({"do":"type","text":"…"}), then end
    with {"check":"the request is not finished"}. Those steps run at once while the user talks; when the final words
-   arrive you plan the whole request again, and a step already done is not repeated.
+   arrive you plan the whole request again, and a step already done is not repeated. On such a type or spotlight step
+   add "follows": the user's words right before the text to type, as they said them ({"do":"spotlight","query":
+   "tele","follows":"type the"}): every word they say after those goes into the field as they say it.
 4. {"do":"click","sx":512,"sy":300,"target":"Send","button":"left","count":1}   click what you SEE in the
    screenshot, in its pixels (sx/sy). Instant and precise: prefer it to the vision hand for any visible target
    without an element (Dock icons, web content, images, toolbars). {"do":"click","x":640,"y":420} uses screen points
