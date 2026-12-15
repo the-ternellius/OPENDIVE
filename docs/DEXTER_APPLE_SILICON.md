@@ -96,8 +96,11 @@ window receives, the way Nexting-ai and Rikinshah787 measure; MacBook Pro 14", M
 | same, 60 s, while the Mac compiled another project | 998, 0 misses | 60 ms | 57 ms | screen 36, capture to reflex 12, reflex 3, click 6 |
 | same with the user-interactive service class for the capture queue and the reflex, 60 s, another project's tests running (load 18) | 1,057, 2 misses | 57 ms | 47 ms | screen 29, capture to reflex 7.6, reflex 2.7, click 6.6 |
 
+| the test as Rikinshah787's src/bench.rs runs it (continuous repaint, clock from the paint), 56 s, load 13-17 | 1,001, 0 misses | 49 ms | 46 ms (fastest 24) | screen 28, capture to reflex 8.3, reflex 4.2, click 5.6 |
+
 Without clicking, under similar load: frames reached the reflex in 4.5 ms (median) with the user-interactive class,
-10.2 ms without it.
+10.2 ms without it. The runs above were taken while another project on this Mac built and tested itself every few
+minutes (load average 5-25); none was on a quiet machine.
 
 The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
 capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.
