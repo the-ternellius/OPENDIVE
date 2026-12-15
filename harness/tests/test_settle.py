@@ -28,8 +28,11 @@ class Hand:
 
 class Stub:
     def __init__(self, hand):
+        from opendive.config import ActionSpeed
+
         self.hand = hand
         self.stopped = asyncio.Event()
+        self.settings = type("Settings", (), {"action_speed": ActionSpeed.BALANCED})()
 
 
 def _settle(hand, longest):

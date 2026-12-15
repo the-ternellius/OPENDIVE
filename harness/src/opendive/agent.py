@@ -178,6 +178,7 @@ class RoundOutcome:
     check: str | None = None
     ignored: str | None = None
     said: list[str] = field(default_factory=list)
+    timing: dict = field(default_factory=dict)  # when this round started, got its first token and its whole plan
     failed: bool = False
     declined: bool = False
     stopped: bool = False
@@ -655,6 +656,10 @@ class Agent:
                         log.info("learned how %r went in %s", record.request[:60], record.apps[0])
                 self.memory.add(record)
             self.bus.emit("state", state=state, detail=summary)
+            log.info("task: %s, first token %s ms, first action %s ms, total %s ms, %d rounds, %d steps (%d failed, %d "
+                     "early), context %s ms", state, metrics.ms(metrics.first_token), metrics.ms(metrics.first_action),
+                     metrics.ms(time.monotonic()), metrics.rounds, metrics.actions, metrics.failures, metrics.early,
+                     metrics.context_ms)  # fmt: skip
             self.bus.emit(
                 "metrics",
                 ttft_ms=metrics.ms(metrics.first_token),
@@ -718,6 +723,7 @@ class Agent:
             self.executor.planned_window = ctx.window_frame
             replay = spec if round_index == 0 else None
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
+            self._log_round(round_index, outcome, strong, replay is not None)
             self._journal(task, round_index, outcome)
             strong = outcome.failed
             idle_rounds = 0 if outcome.actions and not outcome.failed else idle_rounds + 1
@@ -908,9 +914,28 @@ class Agent:
                 return {}
         return {"x": round(point[0], 1), "y": round(point[1], 1)}
 
+    def _log_round(self, index: int, outcome: RoundOutcome, strong: bool, replayed: bool) -> None:
+        """One line per planner round: where a task's seconds went (the planner's first token, its whole plan, the
+        steps), so a slow task can be read from the log."""
+        t = outcome.timing
+        started = t.get("started")
+        if started is None:
+            return
+
+        def ms(at: float | None) -> str:
+            return "-" if at is None else f"{(at - started) * 1000:.0f}"
+
+        ending = ("done" if outcome.done is not None else "check" if outcome.check is not None else
+                  "ignored" if outcome.ignored is not None else "failed" if outcome.failed else "steps")  # fmt: skip
+        model = getattr(self.planner, "escalate_model", None) if strong else None
+        log.info("round %d: %s%s, first token %s ms, plan %s ms, round %s ms, %d steps, ended: %s", index + 1,
+                 "replayed speculation" if replayed else self.planner.name, f" (stronger: {model})" if model else "",
+                 ms(t.get("first_token")), ms(t.get("streamed")), ms(time.monotonic()), outcome.actions, ending)  # fmt: skip
+
     async def _round(self, turns: list[Turn], frontmost: str | None, metrics: Metrics,
                      spec: Speculation | None = None, strong: bool = False) -> RoundOutcome:  # fmt: skip
         outcome = RoundOutcome()
+        outcome.timing = {"started": time.monotonic(), "first_token": None, "streamed": None}
         stream_result = StreamResult()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         consumed_lines: list[str] = []
@@ -935,6 +960,8 @@ class Agent:
                 source = spec.replay(stream_result) if spec is not None else self.planner.stream(
                     turns, self.settings.model_speed, stream_result, **({"strong": True} if strong else {}))
                 async for chunk in source:
+                    if outcome.timing["first_token"] is None:
+                        outcome.timing["first_token"] = time.monotonic()
                     if metrics.first_token is None:
                         metrics.first_token = time.monotonic()
                     for line in splitter.feed(chunk):
@@ -945,6 +972,7 @@ class Agent:
             except PlannerError as error:
                 await queue.put(error)
             finally:
+                outcome.timing["streamed"] = time.monotonic()
                 await queue.put(None)
                 if spec is not None:
                     spec.cancel()

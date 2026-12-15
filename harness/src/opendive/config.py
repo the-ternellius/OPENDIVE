@@ -45,7 +45,9 @@ class Pace:
 PACES = {
     ActionSpeed.DELIBERATE: Pace(settle_s=1.2, type_chunk=1, type_gap_s=0.02, app_wait_s=4.0, glide_600_s=0.45),
     ActionSpeed.BALANCED: Pace(settle_s=0.4, type_chunk=8, type_gap_s=0.004, app_wait_s=3.0, glide_600_s=0.15),
-    ActionSpeed.FAST: Pace(settle_s=0.0, type_chunk=20, type_gap_s=0.0, app_wait_s=2.5, glide_600_s=0.0),
+    # Fast settles too, now that a settle costs ~50-90 ms (raw frames): the next step then sees what this one did,
+    # instead of the planner guessing a wait
+    ActionSpeed.FAST: Pace(settle_s=0.25, type_chunk=20, type_gap_s=0.0, app_wait_s=2.5, glide_600_s=0.0),
 }
 
 

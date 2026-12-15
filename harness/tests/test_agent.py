@@ -837,3 +837,51 @@ async def test_an_approval_on_an_unchanged_screen_goes_ahead():
     agent, desktop, planner, events, asked = make([['{"title":"Send"}', '{"do":"press","target":"Send"}', '{"done":"ok"}']])
     await agent.run("send it")
     assert asked and not any(e["type"] == "step" and e.get("status") == "fail" for e in events)
+
+
+async def test_each_round_and_the_task_leave_a_timing_line(caplog):
+    import logging
+
+    agent, desktop, planner, events, _ = make([['{"title":"Send"}', '{"do":"press","target":"Send"}',
+                                                '{"done":"sent"}']])
+    with caplog.at_level(logging.INFO, logger="opendive.agent"):
+        await agent.run("send it")
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("round 1: ") and "first token" in m and "ended: done" in m for m in lines), lines
+    assert any(m.startswith("task: ") and "first action" in m for m in lines), lines
+
+
+class FrameSource:
+    """Raw frames as the live stream gives them: a new number only when the screen changed."""
+
+    def __init__(self, moving_s: float):
+        import numpy as np
+
+        self.started, self.moving_s, self.number = time.monotonic(), moving_s, 0
+        self.np = np
+
+    def __call__(self):
+        from opendive.reflex import Frame
+
+        elapsed = time.monotonic() - self.started
+        if elapsed < self.moving_s:  # an animation: a new, different frame every ~8 ms
+            self.number = int(elapsed / 0.008) + 1
+        pixels = self.np.full((80, 120, 4), (self.number * 37) % 256, self.np.uint8)
+        return Frame(pixels, time.monotonic(), self.number, (0.0, 0.0, 120.0, 80.0))
+
+
+def test_settle_on_raw_frames_returns_soon_on_a_still_screen_and_waits_out_an_animation():
+    agent, *_ = make([])
+    executor = agent.executor
+    started = time.monotonic()
+    assert executor._settle_raw(FrameSource(0.0), 1.0)
+    still = time.monotonic() - started
+    assert still < 0.2  # SETTLE_MIN_S + SETTLE_STILL_S, not the 1 s cap
+    started = time.monotonic()
+    assert executor._settle_raw(FrameSource(0.3), 1.0)
+    moving = time.monotonic() - started
+    assert 0.3 <= moving < 0.5  # until the animation ended, then a still moment
+    started = time.monotonic()
+    assert executor._settle_raw(FrameSource(5.0), 0.25)
+    assert time.monotonic() - started < 0.4  # never still: the cap
+    assert executor._settle_raw(lambda: None, 1.0) is False  # no frames: the caller falls back

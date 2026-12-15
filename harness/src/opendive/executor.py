@@ -19,7 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from opendive.config import glide_seconds, Settings
+from opendive.config import ActionSpeed, Settings, glide_seconds
 from opendive.events import EventBus
 from opendive.plan import Action
 from opendive.safety import review_label, review_reason
@@ -69,6 +69,24 @@ class StepFailed(RuntimeError):
 SETTLE_POLL_S = 0.035  # about one frame of the 30 fps live stream
 SETTLE_FALLBACK_S = 0.08  # without a live stream: a short fixed pause
 SETTLE_MIN_S = 0.04  # always give the app this long to start reacting
+SETTLE_STILL_S = 0.05  # raw frames: no new frame for this long (6 refreshes at 120 Hz) is a still screen
+SETTLE_RAW = os.environ.get("OPENDIVE_SETTLE_RAW", "1") != "0"
+
+
+def _look(pixels) -> "np.ndarray":
+    """A frame sampled every 8 pixels, green channel (~23k values): enough to tell a still screen from a moving one."""
+    import numpy as np
+
+    return np.asarray(pixels[::8, ::8, 1], dtype=np.int16)
+
+
+def _looks_same(a, b, level: int = 10, share: float = 0.002) -> bool:
+    """As _same: at most `share` of the samples moved by more than `level`."""
+    import numpy as np
+
+    if a.shape != b.shape:
+        return False
+    return int(np.count_nonzero(np.abs(a - b) > level)) <= share * a.size
 
 
 def _fingerprint(jpeg: bytes) -> bytes:
@@ -352,9 +370,15 @@ class Executor:
     async def _settle(self, longest_s: float) -> None:
         """Wait until the screen stops changing after a step (two fresh frames in a row look the same), at most
         longest_s. A quick UI costs a frame or two (~70 ms); a slow one gets the time it needs to finish drawing."""
+        raw = getattr(self.hand, "frame_pixels", None) if self.hand is not None else None
+        if raw is not None and SETTLE_RAW:
+            done = await asyncio.to_thread(self._settle_raw, raw, longest_s)
+            if done:
+                return
         frames = getattr(self.hand, "frame_jpeg", None) if self.hand is not None else None
         if frames is None:
-            await asyncio.sleep(min(longest_s, SETTLE_FALLBACK_S))
+            if self.settings.action_speed != ActionSpeed.FAST:  # Fast settles only on frames it can look at
+                await asyncio.sleep(min(longest_s, SETTLE_FALLBACK_S))
             return
         deadline = time.monotonic() + longest_s
         await asyncio.sleep(SETTLE_MIN_S)  # let the app start reacting before judging stillness
@@ -372,6 +396,35 @@ class Executor:
             if previous is not None and _same(previous, current):
                 return
             previous = current
+
+    def _settle_raw(self, frames, longest_s: float) -> bool:
+        """_settle on the live stream's raw frames: no JPEG encode and decode per look (13 ms of CPU each before; a
+        sampled diff costs ~0.1 ms), and every frame of the 120 fps stream is seen instead of one in 35 ms.
+        ScreenCaptureKit sends a frame only when the screen changed, so a screen that sent none for SETTLE_STILL_S, or
+        two new frames that look the same, has settled. False when there are no frames to judge by."""
+        started = time.monotonic()
+        deadline = started + longest_s
+        time.sleep(SETTLE_MIN_S)  # let the app start reacting before judging stillness
+        frame = frames()
+        if frame is None:
+            return False
+        number, look, changed_at = frame.number, _look(frame.pixels), time.monotonic()
+        while not self.stopped.is_set():
+            now = time.monotonic()
+            if now >= deadline or now - changed_at >= SETTLE_STILL_S:
+                return True
+            time.sleep(0.004)
+            frame = frames()
+            if frame is None:
+                return False
+            if frame.number == number:
+                continue
+            current = _look(frame.pixels)
+            number = frame.number
+            if _looks_same(look, current):
+                return True
+            look, changed_at = current, time.monotonic()
+        return True
 
     def _cursor(self, x: float, y: float, action: str) -> None:
         self.focus = (x, y)
