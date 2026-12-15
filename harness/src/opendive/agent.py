@@ -13,7 +13,9 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import re
+from pathlib import Path
 import time
 from dataclasses import dataclass, field
 from collections.abc import AsyncIterator
@@ -29,6 +31,7 @@ from opendive.plan import (
     Action,
     Check,
     Done,
+    Progress,
     Ignore,
     LineSplitter,
     PlanError,
@@ -77,6 +80,15 @@ Reply with exactly one JSON object and nothing else:
 
 
 WATCH_POLL_S = 1.0
+# Long tasks: no fixed small number of rounds; a task stops when MAX_IDLE_ROUNDS rounds in a row got nothing done, or
+# after MAX_TASK_S (the user can stop it any time). settings.max_rounds stays an outer cap.
+MAX_IDLE_ROUNDS = 3
+MAX_TASK_S = float(os.environ.get("OPENDIVE_MAX_TASK_S", "900"))
+LONG_TASK_ROUND = 2  # from this round (0-based) on, a long task is planned by the stronger model
+LONG_TASK_STRONG = os.environ.get("OPENDIVE_LONG_TASK_STRONG", "1") != "0"
+PROGRESS_KEEP_S = 1800.0  # a checklist is offered to the next requests for this long (the work may continue)
+JOURNAL = os.environ.get("OPENDIVE_JOURNAL", "1") != "0"
+JOURNAL_DIR = Path.home() / "Library" / "Logs" / "OPENDIVE" / "tasks"
 PARTIAL_DOWNLOADS = (".crdownload", ".download", ".part", ".partial", ".tmp")
 
 
@@ -316,6 +328,8 @@ class Agent:
         self.stop_requested = False
         self.pending: list[str] = []
         self.last_reply_at: float | None = None
+        self.progress: str | None = None  # the planner's checklist of the current (or last) long task
+        self.progress_at = 0.0
         self.say_ids = 0
         self.speculation: Speculation | None = None
         self.spec_started_at = 0.0
@@ -384,8 +398,14 @@ class Agent:
     def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str) -> Turn:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
-                                live=ctx.live)  # fmt: skip
+                                live=ctx.live, progress=self._open_progress())  # fmt: skip
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
+
+    def _open_progress(self) -> str | None:
+        """The checklist of recent long work, for a request that may continue it (kept PROGRESS_KEEP_S)."""
+        if self.progress and time.monotonic() - self.progress_at < PROGRESS_KEEP_S:
+            return self.progress
+        return None
 
     def _memory(self, ctx: screen.ScreenContext) -> str:
         """Long-term facts, plus what worked before in the apps in play (checked against this screen)."""
@@ -658,14 +678,23 @@ class Agent:
         record.apps = [ctx.app_name] if ctx.app_name else []
         frontmost = ctx.app_name
         strong = False  # the replan after a failed step goes to the stronger model
+        started_task, idle_rounds = time.monotonic(), 0
         for round_index in range(self.settings.max_rounds):
+            if time.monotonic() - started_task > MAX_TASK_S:
+                return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
+            if idle_rounds >= MAX_IDLE_ROUNDS:
+                return f"Stopped: {MAX_IDLE_ROUNDS} rounds in a row got nothing done"
+            # a long task is planned by the stronger model from its third round on: the plan matters more than speed
+            strong = strong or (LONG_TASK_STRONG and round_index >= LONG_TASK_ROUND)
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
             self.executor.points_per_pixel = ctx.points_per_pixel
             self.executor.planned_window = ctx.window_frame
             replay = spec if round_index == 0 else None
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
+            self._journal(task, round_index, outcome)
             strong = outcome.failed
+            idle_rounds = 0 if outcome.actions and not outcome.failed else idle_rounds + 1
             assistant = Turn("assistant", outcome.text or '{"done":""}')
             turns.append(assistant)
             record.turns.append(assistant)
@@ -693,10 +722,28 @@ class Agent:
             frontmost = ctx.app_name
             if ctx.app_name and ctx.app_name not in record.apps:
                 record.apps.append(ctx.app_name)
-            follow = Turn("user", results_message(outcome.results, ctx.text), ctx.image)
+            follow = Turn("user", results_message(outcome.results, ctx.text, self.progress if self.progress_at >= started_task else None),
+                          ctx.image)  # fmt: skip
             turns.append(follow)
             record.turns.append(follow)
         return "Stopped after too many rounds"
+
+    def _journal(self, task: str, round_index: int, outcome: RoundOutcome) -> None:
+        """One line per planner round in ~/Library/Logs/OPENDIVE/tasks/<day>.jsonl: the request, what the planner
+        wrote, what came of it. Local only, for working out why a long task went wrong; the last 14 days are kept."""
+        if not JOURNAL:
+            return
+        with contextlib.suppress(Exception):
+            folder = JOURNAL_DIR
+            folder.mkdir(parents=True, exist_ok=True)
+            day = time.strftime("%Y-%m-%d")
+            entry = {"at": time.strftime("%H:%M:%S"), "task": task[:300], "round": round_index + 1,
+                     "plan": outcome.text[:6000], "results": outcome.results[:60], "done": outcome.done,
+                     "check": outcome.check, "failed": outcome.failed, "progress": self.progress}  # fmt: skip
+            with (folder / f"{day}.jsonl").open("a", encoding="utf-8") as out:
+                out.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            for old in sorted(folder.glob("*.jsonl"))[:-14]:
+                old.unlink()
 
     # -- background waits ("download it, and unzip it when it is done" while doing other things)
 
@@ -908,6 +955,9 @@ class Agent:
                 elif isinstance(item, Remember):
                     if self.long_term.remember(item.fact):
                         self.bus.emit("remembered", text=item.fact)
+                elif isinstance(item, Progress):
+                    self.progress, self.progress_at = item.text, time.monotonic()
+                    self.bus.emit("progress", text=item.text)
                 elif isinstance(item, Check):
                     outcome.check = item.reason
                     break

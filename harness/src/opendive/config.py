@@ -90,7 +90,7 @@ class Settings:
     reasoning_effort: str | None = None  # openai provider: e.g. "none" for Cerebras/Groq Qwen (reasoning is on by default)
     extra_body: tuple[tuple[str, Any], ...] = ()  # openai provider: provider-specific request fields (DeepSeek thinking off)
     vision: bool = True
-    max_rounds: int = 6
+    max_rounds: int = 60  # an outer cap; long tasks stop earlier when they stall (agent.MAX_IDLE_ROUNDS)
     reflexes: bool = True  # zero-model fast path for one-step commands
     app_launch: str = "launchservices"  # or "spotlight": open apps the way Skydive does (slower, visible)
     # Hands: Dexter-1 VLA server. None disables the VLA (fast paths only).
@@ -131,7 +131,7 @@ class Settings:
             effort=_env("OPENDIVE_EFFORT", "low"),
             reasoning_effort=_env("OPENDIVE_REASONING_EFFORT"),
             vision=_env("OPENDIVE_VISION", "1") not in ("0", "false", "no"),
-            max_rounds=int(_env("OPENDIVE_MAX_ROUNDS", "6")),
+            max_rounds=int(_env("OPENDIVE_MAX_ROUNDS", "60")),
             reflexes=_env("OPENDIVE_REFLEXES", "1") not in ("0", "false", "no"),
             app_launch=_env("OPENDIVE_APP_LAUNCH", "launchservices"),
             dexter_url=None if dexter in ("off", "none", "0") else dexter,

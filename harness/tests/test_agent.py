@@ -727,3 +727,34 @@ async def test_a_pixel_click_is_refused_when_its_window_moved_since_the_screensh
     assert not stale.ok and "moved" in stale.detail
     outside = await executor.run(parse_item({"do": "click", "sx": 300, "sy": 950, "outside": True}), None)
     assert outside.ok  # a click meant for the Dock is not about this window
+
+
+async def test_a_long_task_keeps_going_past_six_rounds_with_its_checklist_and_a_stronger_planner():
+    build = [['{"title":"Build"}', '{"progress":"[x] part 1\\n[ ] part 2"}', '{"do":"key","keys":["cmd","n"]}',
+              '{"check":"see it"}']]  # fmt: skip
+    build += [['{"do":"key","keys":["cmd","n"]}', '{"check":"next part"}'] for _ in range(8)]
+    build += [['{"progress":"[x] part 1\\n[x] part 2"}', '{"do":"key","keys":["cmd","s"]}', '{"done":"Built it"}']]
+    agent, desktop, planner, events, _ = make(build)
+    summary = await agent.run("build the whole thing")
+    assert summary == "Built it" and planner.calls == 10  # not cut off after 6 rounds
+    follow = planner.seen_turns[1][-1].text
+    assert "## Your progress checklist" in follow and "[ ] part 2" in follow
+    assert planner.strong[:2] == [False, False] and all(planner.strong[2:])  # round 3 on: the stronger model
+
+
+async def test_a_long_task_stops_when_rounds_get_nothing_done():
+    stuck = [['{"title":"Try"}', '{"check":"look"}']] + [['{"check":"look again"}'] for _ in range(10)]
+    agent, desktop, planner, events, _ = make(stuck)
+    summary = await agent.run("do something impossible")
+    assert "rounds in a row got nothing done" in summary and planner.calls == 3
+
+
+async def test_the_next_request_sees_the_checklist_of_the_work_it_may_continue():
+    rounds = [['{"title":"Snowman"}', '{"progress":"[x] body\\n[x] head\\n[ ] hat"}', '{"do":"key","keys":["cmd","n"]}',
+               '{"done":"Made the body and head"}'],
+              ['{"do":"key","keys":["cmd","n"]}', '{"done":"Added the hat"}']]  # fmt: skip
+    agent, desktop, planner, events, _ = make(rounds)
+    await agent.run("make a snowman")
+    await agent.run("now give him a hat")
+    first = planner.seen_turns[1][-1].text
+    assert "## Work in progress" in first and "[ ] hat" in first

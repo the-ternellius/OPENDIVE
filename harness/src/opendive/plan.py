@@ -65,6 +65,13 @@ class Remember:
 
 
 @dataclass(frozen=True)
+class Progress:
+    """The planner's working checklist for a long task (kept by the agent and shown back every round)."""
+
+    text: str
+
+
+@dataclass(frozen=True)
 class Check:
     reason: str
 
@@ -74,7 +81,7 @@ class Done:
     summary: str
 
 
-PlanItem = Action | Title | Say | Remember | Ignore | Check | Done
+PlanItem = Action | Title | Say | Remember | Progress | Ignore | Check | Done
 
 
 def _text(raw: dict, name: str, *, required: bool = True, limit: int = 2000) -> str | None:
@@ -319,6 +326,11 @@ def parse_item(raw: Any) -> PlanItem:
         return Ignore(reason if isinstance(reason, str) else "not addressed to me")
     if "remember" in raw:
         return Remember(_text(raw, "remember", limit=300))
+    if "progress" in raw:
+        value = raw["progress"]
+        if isinstance(value, list):  # a list of lines is the same checklist
+            raw = {"progress": "\n".join(str(line) for line in value)}
+        return Progress(_text(raw, "progress", limit=2000))
     if "check" in raw:
         reason = raw["check"]
         return Check(reason if isinstance(reason, str) else "verify the screen")

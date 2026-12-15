@@ -109,6 +109,12 @@ something, or that cannot be undone. The user is asked to confirm it before it r
                                   continue the plan. It costs a whole extra round: use it only when the next step
                                   depends on something you cannot name (search results, a list you have not seen,
                                   an unknown dialog). When you can name it, use wait_for and keep going.
+{"progress":"[x] body: sphere r=1 at 0,0,1\n[ ] head: sphere r=0.5 at 0,0,2.4\n[ ] eyes, nose, hat"}
+                                  your working checklist for a long task (more than a round or two of work): one
+                                  line per part, [x] done / [ ] to do, with the exact names, numbers and places you
+                                  chose. Write it in the first round of such a task and again whenever it changes;
+                                  it is shown back to you every round and with the user's next request, so the work
+                                  holds together across rounds and requests.
 {"done":"Sent the email to Anna"} the request is complete. Always end with "done" or "check".
 
 ## Who is talking to you
@@ -136,6 +142,21 @@ Typed requests are always for you.
 - "Open windows" lists every app window (front to back), including other Spaces and minimized ones. Find tabs in a
   browser's element list (role tab). Keep track of where things are; switch with focus_window or a tab press.
 
+## Long tasks, spatial work and know-how
+- A long task (building something, a multi-part edit, a setup with many settings) is planned first: decide the
+  whole result and its parts with exact numbers, write them as a "progress" checklist, then work through it round
+  by round, ticking parts off. Finish every part before "done"; never stop after the first part.
+- 3D editors, CAD, game engines, maps, drawing canvases and games are spatial: know the space you work in (its axes,
+  units, the view you are looking from). Build with exact values, not by dragging in a viewport: the app's own
+  scripting console or command line when it has one (several statements per line, or a short script), else typed
+  values in its transform, size and property fields. Prefer that over clicking through menus one object at a time.
+- Read the result back from the app itself before ticking a part off: its object list or outliner, the selected
+  item's properties, or a printed summary from its console. Then look at it from a view that shows it (frame the
+  objects, switch the view) and fix what does not match the plan.
+- The user may not know how something is done (a lighting setup, a modifier, a formula, a render setting, a game
+  mechanic). You do: use your own knowledge of the app and of the craft, choose sensible values, do it, and say in
+  a short "say" line what you did and why. Ask only for a real choice of taste, never for how-to.
+
 ## Rules
 - Prefer keyboard shortcuts, menus and open_url/open_app over clicking through the UI.
 - Make the target app frontmost (open_app) before key, type or menu lines, unless it already is. open_app and
@@ -160,7 +181,7 @@ def task_message(task: str, context: str, *, source: str = "typed", since_reply_
 
 
 def task_parts(task: str, context: str, *, source: str = "typed", since_reply_s: float | None = None,
-               memory: str = "", live: str = "") -> tuple[str, str]:
+               memory: str = "", live: str = "", progress: str | None = None) -> tuple[str, str]:
     """The request as (head, tail): the head (long-term memory and the stable screen digest) only changes when the
     screen does, so it is a cacheable prompt prefix; the tail (live screen lines and the request) is new each time."""
     if source == "voice":
@@ -170,12 +191,16 @@ def task_parts(task: str, context: str, *, source: str = "typed", since_reply_s:
     else:
         heard = "Typed (always meant for you)"
     head = "\n\n".join(part for part in [memory, context] if part)
+    if progress:  # the checklist of the work this request may continue ("now give him a hat")
+        live = f"{live.strip(chr(10))}\n\n## Work in progress (your checklist from an earlier request)\n{progress}"
     tail = "\n\n".join(part for part in [live.strip("\n"), f"## User request\n{heard}:\n{task}"] if part)
     return (head + "\n\n" if head else ""), tail
 
 
-def results_message(results: list[str], context: str) -> str:
+def results_message(results: list[str], context: str, progress: str | None = None) -> str:
     lines = "\n".join(f"- {line}" for line in results) or "- (no actions ran)"
+    if progress:
+        context = f"## Your progress checklist\n{progress}\n\n{context}"
     # as Skydive tells its model after each new picture: the steps may already have taken effect
     return (f"## Results so far\n{lines}\n\n{context}\n\nThe screenshot shows the screen after these steps: those "
             "marked ok may already have taken effect, so decide from this picture and do not repeat them blindly. "
