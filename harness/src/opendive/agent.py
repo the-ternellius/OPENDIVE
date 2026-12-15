@@ -643,12 +643,14 @@ class Agent:
         record.turns = [first]
         record.apps = [ctx.app_name] if ctx.app_name else []
         frontmost = ctx.app_name
+        strong = False  # the replan after a failed step goes to the stronger model
         for round_index in range(self.settings.max_rounds):
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
             self.executor.points_per_pixel = ctx.points_per_pixel
             replay = spec if round_index == 0 else None
-            outcome = await self._round(turns, frontmost, metrics, replay)
+            outcome = await self._round(turns, frontmost, metrics, replay, strong)
+            strong = outcome.failed
             assistant = Turn("assistant", outcome.text or '{"done":""}')
             turns.append(assistant)
             record.turns.append(assistant)
@@ -806,7 +808,7 @@ class Agent:
         return {"x": round(point[0], 1), "y": round(point[1], 1)}
 
     async def _round(self, turns: list[Turn], frontmost: str | None, metrics: Metrics,
-                     spec: Speculation | None = None) -> RoundOutcome:  # fmt: skip
+                     spec: Speculation | None = None, strong: bool = False) -> RoundOutcome:  # fmt: skip
         outcome = RoundOutcome()
         stream_result = StreamResult()
         queue: asyncio.Queue[Any] = asyncio.Queue()
@@ -830,7 +832,7 @@ class Agent:
             splitter = LineSplitter()
             try:
                 source = spec.replay(stream_result) if spec is not None else self.planner.stream(
-                    turns, self.settings.model_speed, stream_result)
+                    turns, self.settings.model_speed, stream_result, **({"strong": True} if strong else {}))
                 async for chunk in source:
                     if metrics.first_token is None:
                         metrics.first_token = time.monotonic()

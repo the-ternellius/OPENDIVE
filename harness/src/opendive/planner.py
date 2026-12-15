@@ -64,13 +64,15 @@ class StreamResult:
 class Planner(Protocol):
     name: str
 
-    def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]: ...
+    def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult,
+               strong: bool = False) -> AsyncIterator[str]: ...
 
     async def quick(self, system: str, text: str, image: bytes | None, speed: ModelSpeed) -> str: ...
 
     async def prewarm(self, speed: ModelSpeed) -> None: ...
 
 
+ESCALATE_MODEL = "claude-opus-5-5"
 CACHE = {"type": "ephemeral"}
 # Cache the session so far and the current screen as a prompt prefix (and warm it while the user talks).
 # OPENDIVE_PREFIX_CACHE=0 caches only the system prompt, as before.
@@ -119,6 +121,10 @@ class AnthropicPlanner:
         self.use_fallbacks = True
         self.fast_ok = True
         self.name = f"anthropic:{settings.model}"
+        # after a failed step the replan goes to a stronger model (slower to start, but a wrong replan costs a whole
+        # extra round); OPENDIVE_ESCALATE_MODEL=off keeps every round on the chosen model
+        escalate = os.environ.get("OPENDIVE_ESCALATE_MODEL", ESCALATE_MODEL)
+        self.escalate_model = None if escalate in ("", "off", "0", settings.model) else escalate
 
     def system(self) -> list[dict]:
         return [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
@@ -155,8 +161,9 @@ class AnthropicPlanner:
             _mark_last_block(out[last_user - 1])
         return out
 
-    def params(self, turns: list[Turn], speed: ModelSpeed, max_tokens: int) -> dict[str, Any]:
-        model = self.settings.model_fastest if speed is ModelSpeed.FASTEST and self.settings.model_fastest else self.settings.model
+    def params(self, turns: list[Turn], speed: ModelSpeed, max_tokens: int, model: str | None = None) -> dict[str, Any]:
+        model = model or (self.settings.model_fastest if speed is ModelSpeed.FASTEST and self.settings.model_fastest
+                          else self.settings.model)  # fmt: skip
         params: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
@@ -182,12 +189,16 @@ class AnthropicPlanner:
             return True
         return False
 
-    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]:
+    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult,
+               strong: bool = False) -> AsyncIterator[str]:
         anthropic = self.anthropic
         for attempt in range(3):
             emitted = False
             try:
-                async with self.client.beta.messages.stream(**self.params(turns, speed, MAX_TOKENS)) as stream:
+                model = self.escalate_model if strong else None
+                if model:
+                    log.info("replanning after a failure with %s", model)
+                async with self.client.beta.messages.stream(**self.params(turns, speed, MAX_TOKENS, model)) as stream:
                     async for text in stream.text_stream:
                         emitted = True
                         result.text += text
@@ -318,7 +329,8 @@ class OpenAICompatPlanner:
             out.append({"role": "user", "content": content})
         return out
 
-    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]:
+    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult,
+               strong: bool = False) -> AsyncIterator[str]:
         import openai
 
         for attempt in range(4):
@@ -404,7 +416,8 @@ class DemoPlanner:
     async def prewarm(self, speed: ModelSpeed) -> None:
         return None
 
-    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]:
+    async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult,
+               strong: bool = False) -> AsyncIterator[str]:
         import asyncio
         import json
 

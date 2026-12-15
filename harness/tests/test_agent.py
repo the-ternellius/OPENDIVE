@@ -102,12 +102,14 @@ class ScriptedPlanner:
         self.calls = 0
         self.stream_ended: list[float] = []
         self.seen_turns: list[list] = []
+        self.strong: list[bool] = []  # per call: was it the replan after a failure (the stronger model)?
 
     async def prewarm(self, speed):
         pass
 
-    async def stream(self, turns, speed, result: StreamResult):
+    async def stream(self, turns, speed, result: StreamResult, strong: bool = False):
         self.seen_turns.append(list(turns))
+        self.strong.append(strong)
         lines = self.rounds[self.calls]
         self.calls += 1
         for line in lines:
@@ -202,6 +204,7 @@ async def test_failed_step_is_replanned():
     assert summary == "recovered"
     assert [what for _, what in desktop.log] == ["press Send"]
     assert "FAILED" in planner.seen_turns[1][-1].text
+    assert planner.strong == [False, True]  # only the replan after the failure goes to the stronger model
 
 
 async def test_reflex_skips_the_model_entirely():
