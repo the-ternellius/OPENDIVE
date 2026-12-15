@@ -373,15 +373,15 @@ class AneFrames:
 
     def encode(self, image, dtype):
         """The frame's tokens (tokens, 1024) as an mx.array, or None when there is no model for its grid."""
+        lib = self.lib
+        entry = self.models.get((image.height, image.width))
+        if lib is None or entry is None:
+            return None
         import ctypes
 
         import mlx.core as mx
         import numpy as np
 
-        lib = self.lib
-        entry = self.models.get((image.height, image.width))
-        if lib is None or entry is None:
-            return None
         handle, tokens = entry
         try:
             import torch
