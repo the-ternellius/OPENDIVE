@@ -5,8 +5,10 @@ let package = Package(
     name: "OPENDIVE",
     platforms: [.macOS(.v14)],
     targets: [
+        .target(name: "ObjCCatch", path: "Sources/ObjCCatch"),
         .executableTarget(
             name: "OPENDIVE",
+            dependencies: ["ObjCCatch"],
             path: "Sources/OPENDIVE",
             linkerSettings: [
                 .linkedFramework("Carbon"),

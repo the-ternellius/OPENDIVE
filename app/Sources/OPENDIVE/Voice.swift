@@ -1,4 +1,5 @@
 import AVFoundation
+import ObjCCatch
 import Speech
 
 /// Always-on, on-device speech input while OPENDIVE is open (like Skydive's listening mode).
@@ -30,7 +31,8 @@ final class VoiceInput {
 
     private var engine = AVAudioEngine()
     private var engineMode = 0  // 0: plain, 1: Live with echo cancellation, 2: Live without it
-    private var voiceProcessingFailed = false  // echo cancellation would not start on this Mac's audio setup
+    private var voiceProcessingFailed = false
+    private var deviceObserver: Any?  // echo cancellation would not start on this Mac's audio setup
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -103,8 +105,7 @@ final class VoiceInput {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         live?.prepare(inputFormat: format)
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let tap: AVAudioNodeTapBlock = { [weak self] buffer, _ in
             if let live, let data = live.pcm16(buffer) {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
             }
@@ -115,9 +116,8 @@ final class VoiceInput {
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
             }
         }
-        engine.prepare()
         do {
-            try engine.start()
+            try startEngine(input, format: format, tap: tap)
         } catch {
             input.removeTap(onBus: 0)
             if self.live && engineMode == 1 {
@@ -231,8 +231,7 @@ final class VoiceInput {
             onLog?("fast recognizer did not start: \(error.localizedDescription)")
             return false
         }
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let tap: AVAudioNodeTapBlock = { [weak self] buffer, _ in
             recognizer.feed(buffer)
             if let live, let data = live.pcm16(buffer) {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
@@ -243,9 +242,8 @@ final class VoiceInput {
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
             }
         }
-        engine.prepare()
         do {
-            try engine.start()
+            try startEngine(input, format: format, tap: tap)
         } catch {
             recognizer.stop()
             input.removeTap(onBus: 0)
@@ -375,6 +373,44 @@ final class VoiceInput {
         if !text.isEmpty { onFinal?(text) }
     }
 
+    // MARK: - starting the engine safely
+
+    /// Install the tap and start the engine. AVAudioEngine raises Objective-C exceptions (not Swift errors) for a
+    /// format that no longer matches or a device that went away; they are turned into errors here instead of
+    /// ending the app.
+    private func startEngine(_ input: AVAudioInputNode, format: AVAudioFormat, tap: @escaping AVAudioNodeTapBlock) throws {
+        var failure: Error?
+        let engine = self.engine
+        if let exception = ODCatchException({
+            input.removeTap(onBus: 0)
+            input.installTap(onBus: 0, bufferSize: 1024, format: format, block: tap)
+            engine.prepare()
+            do { try engine.start() } catch { failure = error }
+        }) {
+            throw AudioException(exception)
+        }
+        if let failure { throw failure }
+        watchDevices()
+    }
+
+    /// AirPods connect, an HDMI display brings its speakers: the engine's configuration changes under it. Start the
+    /// microphone again on a fresh engine instead of leaving it dead (or crashing on the next format mismatch).
+    private func watchDevices() {
+        guard deviceObserver == nil else { return }
+        deviceObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.running, (note.object as AnyObject?) === self.engine else { return }
+                self.onLog?("audio devices changed: restarting the microphone")
+                let locale = self.localeIdentifier
+                self.stop()
+                self.engineMode = -1  // a fresh engine for the new devices
+                self.start(localeIdentifier: locale)
+            }
+        }
+    }
+
     // MARK: - Live mode audio
 
     /// Before the engine starts: echo cancellation and the player for Live mode, or neither. Returns the live audio
@@ -393,7 +429,15 @@ final class VoiceInput {
         let input = engine.inputNode
         do {
             guard mode == 1 else { throw NSError(domain: "OPENDIVE", code: 1, userInfo: [NSLocalizedDescriptionKey: "it did not start before"]) }
-            if !input.isVoiceProcessingEnabled { try input.setVoiceProcessingEnabled(true) }
+            if !input.isVoiceProcessingEnabled {
+                var failure: Error?
+                if let exception = ODCatchException({
+                    do { try input.setVoiceProcessingEnabled(true) } catch { failure = error }
+                }) {
+                    throw AudioException(exception)
+                }
+                if let failure { throw failure }
+            }
             if #available(macOS 14.0, *) {  // do not turn the user's music down while Pip listens
                 input.voiceProcessingOtherAudioDuckingConfiguration =
                     AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
@@ -477,4 +521,16 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func stop() { synth.stopSpeaking(at: .immediate) }
+}
+
+
+/// An Objective-C exception from AVAudioEngine, as a Swift error.
+struct AudioException: LocalizedError {
+    let name: String
+    let reason: String
+    init(_ exception: NSException) {
+        name = exception.name.rawValue
+        reason = exception.reason ?? ""
+    }
+    var errorDescription: String? { "\(name): \(reason)" }
 }
