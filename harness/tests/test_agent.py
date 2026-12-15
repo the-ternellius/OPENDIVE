@@ -750,11 +750,22 @@ async def test_a_long_task_stops_when_rounds_get_nothing_done():
 
 
 async def test_the_next_request_sees_the_checklist_of_the_work_it_may_continue():
-    rounds = [['{"title":"Snowman"}', '{"progress":"[x] body\\n[x] head\\n[ ] hat"}', '{"do":"key","keys":["cmd","n"]}',
-               '{"done":"Made the body and head"}'],
+    rounds = [['{"title":"Snowman"}', '{"progress":"[x] body\\n[x] head\\n[-] hat (not asked for yet)"}',
+               '{"do":"key","keys":["cmd","n"]}', '{"done":"Made the body and head"}'],
               ['{"do":"key","keys":["cmd","n"]}', '{"done":"Added the hat"}']]  # fmt: skip
     agent, desktop, planner, events, _ = make(rounds)
     await agent.run("make a snowman")
     await agent.run("now give him a hat")
     first = planner.seen_turns[1][-1].text
-    assert "## Work in progress" in first and "[ ] hat" in first
+    assert "## Work in progress" in first and "[-] hat" in first
+
+
+async def test_done_with_open_parts_on_the_checklist_is_sent_back_once():
+    rounds = [['{"title":"Snowman"}', '{"progress":"[x] body\\n[ ] head\\n[ ] hat"}', '{"do":"key","keys":["cmd","n"]}',
+               '{"done":"Made a snowman"}'],
+              ['{"progress":"[x] body\\n[x] head\\n[x] hat"}', '{"do":"key","keys":["cmd","n"]}', '{"done":"Made a snowman"}']]  # fmt: skip
+    agent, desktop, planner, events, _ = make(rounds)
+    summary = await agent.run("make a snowman")
+    assert summary == "Made a snowman" and planner.calls == 2
+    pushed = planner.seen_turns[1][-1].text
+    assert "still has open parts" in pushed and "[ ] head" in pushed

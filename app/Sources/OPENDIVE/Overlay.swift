@@ -319,7 +319,7 @@ struct AgentCursorLayer: View {
             }
         case .follow:
             // Dexter-1 drives the real pointer: ring it so it is clearly the agent's hand.
-            TimelineView(.animation) { _ in
+            TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
                 let m = NSEvent.mouseLocation
                 let p = CGPoint(x: m.x, y: screenHeight - m.y)
                 ZStack {

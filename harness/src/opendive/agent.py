@@ -401,6 +401,12 @@ class Agent:
                                 live=ctx.live, progress=self._open_progress())  # fmt: skip
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None)
 
+    def _open_parts(self, since: float) -> list[str]:
+        """The [ ] lines of the checklist written during this task."""
+        if not self.progress or self.progress_at < since:
+            return []
+        return [line.strip() for line in self.progress.splitlines() if line.strip().startswith("[ ]")]
+
     def _open_progress(self) -> str | None:
         """The checklist of recent long work, for a request that may continue it (kept PROGRESS_KEEP_S)."""
         if self.progress and time.monotonic() - self.progress_at < PROGRESS_KEEP_S:
@@ -678,7 +684,7 @@ class Agent:
         record.apps = [ctx.app_name] if ctx.app_name else []
         frontmost = ctx.app_name
         strong = False  # the replan after a failed step goes to the stronger model
-        started_task, idle_rounds = time.monotonic(), 0
+        started_task, idle_rounds, pushed_back = time.monotonic(), 0, False
         for round_index in range(self.settings.max_rounds):
             if time.monotonic() - started_task > MAX_TASK_S:
                 return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
@@ -706,6 +712,17 @@ class Agent:
                 return "Stopped"
             if outcome.declined:
                 return "Stopped: you declined a step"
+            open_parts = self._open_parts(started_task)
+            if outcome.done is not None and not outcome.failed and open_parts and not pushed_back:
+                # "done" with parts still open on its own checklist (Freefall verifies a done claim too): once per task
+                pushed_back = True
+                ctx = await self._context(metrics, fresh=True)
+                follow = Turn("user", results_message(outcome.results, ctx.text, self.progress) + "\n\nYour checklist "
+                              "still has open parts:\n" + "\n".join(open_parts) + "\nFinish them now, or update the "
+                              "checklist if they are no longer needed, then end with done.", ctx.image)  # fmt: skip
+                turns.append(follow)
+                record.turns.append(follow)
+                continue
             if outcome.done is not None and not outcome.failed:
                 self.last_reply_at = time.monotonic()
                 record.succeeded = outcome.actions > 0

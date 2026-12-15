@@ -111,7 +111,7 @@ something, or that cannot be undone. The user is asked to confirm it before it r
                                   an unknown dialog). When you can name it, use wait_for and keep going.
 {"progress":"[x] body: sphere r=1 at 0,0,1\n[ ] head: sphere r=0.5 at 0,0,2.4\n[ ] eyes, nose, hat"}
                                   your working checklist for a long task (more than a round or two of work): one
-                                  line per part, [x] done / [ ] to do, with the exact names, numbers and places you
+                                  line per part, [x] done / [ ] to do / [-] skipped or left for later, with the exact names, numbers and places you
                                   chose. Write it in the first round of such a task and again whenever it changes;
                                   it is shown back to you every round and with the user's next request, so the work
                                   holds together across rounds and requests.

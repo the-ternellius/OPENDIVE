@@ -24,7 +24,9 @@ struct PipMascot: View {
 
     var body: some View {
         if animated && time == nil {
-            TimelineView(.animation) { timeline in
+            // 30 fps is plenty for a small mascot, and an idle one only breathes: redrawing it at the display's
+            // 60-120 Hz all day cost the app ~11% CPU and the window server more
+            TimelineView(.animation(minimumInterval: dim ? 1.0 / 8 : 1.0 / 30)) { timeline in
                 canvas(t: timeline.date.timeIntervalSinceReferenceDate)
             }
         } else {
