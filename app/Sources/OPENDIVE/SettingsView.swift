@@ -33,6 +33,12 @@ struct BrainInfo: Identifiable, Equatable {
         BrainInfo(id: "cerebras", label: "Cerebras · Qwen3.8-27B", model: "qwen-3.8-27b", hasKey: false, needsKey: true,
                   keyURL: "https://cloud.cerebras.ai",
                   note: "Paid: $0.99 / $1.49 per million tokens. $5 trial credit for 30 days (needs a payment method)."),
+        BrainInfo(id: "openai", label: "OpenAI · GPT-6 Luna", model: "gpt-6-luna", hasKey: false, needsKey: true,
+                  keyURL: "https://platform.openai.com/api-keys",
+                  note: "Paid: $0.10 / $0.50 per million tokens. OpenAI's fastest model; reasoning off for speed."),
+        BrainInfo(id: "deepseek", label: "DeepSeek · V4.1 Flash", model: "deepseek-flash", hasKey: false, needsKey: true,
+                  keyURL: "https://platform.deepseek.com/api_keys",
+                  note: "Paid: $0.15 / $0.60 per million tokens off-peak. V4.1-Flash-1214; thinking off for speed."),
         BrainInfo(id: "ollama", label: "Local · Ollama", model: "llama3.2", hasKey: false, needsKey: false,
                   keyURL: "https://ollama.com", note: "Free, runs on this Mac. Slower and much less capable."),
     ]

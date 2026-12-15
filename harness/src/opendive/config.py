@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import os
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -73,6 +75,7 @@ class Settings:
     api_key: str | None = None
     effort: str = "low"
     reasoning_effort: str | None = None  # openai provider: e.g. "none" for Cerebras/Groq Qwen (reasoning is on by default)
+    extra_body: tuple[tuple[str, Any], ...] = ()  # openai provider: provider-specific request fields (DeepSeek thinking off)
     vision: bool = True
     max_rounds: int = 6
     reflexes: bool = True  # zero-model fast path for one-step commands

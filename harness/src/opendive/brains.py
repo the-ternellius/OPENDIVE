@@ -50,6 +50,7 @@ class Brain:
     key_url: str | None
     note: str
     models: tuple[ModelOption, ...] = ()
+    extra_body: tuple[tuple[str, Any], ...] = ()  # provider-specific request fields
 
 
 BRAINS: dict[str, Brain] = {
@@ -81,6 +82,38 @@ BRAINS: dict[str, Brain] = {
         note="Paid: $0.99 / $1.49 per million tokens. $5 trial credit for 30 days (needs a payment method). "
         "~1,850 tokens/s. The trial allows 2 images per request.",
         models=(ModelOption("qwen-3.8-27b", "Qwen3.8-27B", "Sees images; reasoning turned off for speed."),),
+    ),
+    "openai": Brain(
+        id="openai",
+        label="OpenAI · GPT-6 Luna",
+        provider="openai",
+        model="gpt-6-luna",
+        base_url=None,
+        reasoning_effort="none",
+        vision=True,
+        needs_key=True,
+        key_env=("OPENAI_API_KEY",),
+        key_url="https://platform.openai.com/api-keys",
+        note="Paid: $0.10 / $0.50 per million tokens ($0.01 cached). OpenAI's fastest model; sees images; "
+        "reasoning turned off for speed.",
+        models=(ModelOption("gpt-6-luna", "GPT-6 Luna", "Fast, cheap, sees images."),),
+    ),
+    "deepseek": Brain(
+        id="deepseek",
+        label="DeepSeek · V4.1 Flash",
+        provider="openai",
+        model="deepseek-flash",
+        base_url="https://api.deepseek.com",
+        reasoning_effort=None,
+        vision=True,
+        needs_key=True,
+        key_env=("DEEPSEEK_API_KEY",),
+        key_url="https://platform.deepseek.com/api_keys",
+        note="Paid: $0.15 / $0.60 per million tokens off-peak, twice that at peak hours; cached input almost free. "
+        "deepseek-flash is V4.1-Flash-1214 (Dec 14, 2026), tuned for agents and computer use; thinking turned off "
+        "for speed.",
+        models=(ModelOption("deepseek-flash", "V4.1 Flash 1214", "Sees images; thinking off."),),
+        extra_body=(("thinking", {"type": "disabled"}),),
     ),
     "ollama": Brain(
         id="ollama",
@@ -185,6 +218,7 @@ def settings_for(settings: Settings, store: Store, brain_id: str, model: str | N
         base_url=brain.base_url,
         api_key=store.key_for(brain),
         reasoning_effort=brain.reasoning_effort,
+        extra_body=brain.extra_body,
         vision=brain.vision,
     )
 

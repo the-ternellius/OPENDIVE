@@ -51,7 +51,7 @@ It picks the language pack for your macOS languages (English + Russian + Ukraini
 ## Settings window (menu bar → Settings…)
 
 In Pip's menu in the menu bar, choose **Settings…** (⌘,):
-- **Brain.** Pick the brain: Claude Opus 5.5, Cerebras · Qwen3.8-27B or a local Ollama. Here too: the model, the API key field (the key is kept in the macOS Keychain and never shown back in the UI), and the "Use this brain" and "Check" buttons; Check is a free test of the key and model. The brain switches on the fly and the session memory is kept.
+- **Brain.** Pick the brain: Claude, Cerebras · Qwen3.8-27B, OpenAI · GPT-6 Luna, DeepSeek · V4.1 Flash or a local Ollama. Here too: the model, the API key field (the key is kept in the macOS Keychain and never shown back in the UI), and the "Use this brain" and "Check" buttons; Check is a free test of the key and model. The brain switches on the fly and the session memory is kept.
 - **Speed.** Model speed (Default/Fastest) and Action speed (Deliberate/Balanced/Fast).
 - **Hands.** The Dexter-1 server address and its status.
 - **Live mode — Gemini Live.** The Gemini API key (from aistudio.google.com; kept in the Keychain) and the Live switch. While Live is on, your voice and screen frames go to Google.
@@ -65,6 +65,8 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 |---|---|---|
 | Claude Opus 5.5 | paid API | best at understanding the task; Fastest adds fast mode |
 | Cerebras · Qwen3.8-27B | $0.99 / $1.49 per 1M tokens; $5 trial for 30 days (a payment method is required) | ~1850 tokens/s, sees images; up to 2 images per request on the trial tier |
+| OpenAI · GPT-6 Luna | $0.10 / $0.50 per 1M tokens | OpenAI's fastest model, sees images; reasoning is turned off for speed |
+| DeepSeek · V4.1 Flash | $0.15 / $0.60 per 1M tokens off-peak (2x at peak); cached input almost free | the Dec 14, 2026 Flash update, tuned for agents and computer use, sees images; thinking is turned off |
 | Local · Ollama | free | works offline, but is weaker and shares memory with Dexter |
 
 ## Environment variables (`~/.opendive/env`)

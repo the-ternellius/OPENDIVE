@@ -267,6 +267,8 @@ class OpenAICompatPlanner:
         self.settings = settings
         self.client = openai.AsyncOpenAI(base_url=settings.base_url, api_key=settings.api_key or "not-needed")
         self.vision = settings.vision
+        self.completion_tokens = False  # send max_completion_tokens instead of max_tokens
+        self.temperature = True  # send temperature=0
         self.name = f"openai:{settings.model}@{settings.base_url or 'api.openai.com'}"
 
     def model(self, speed: ModelSpeed) -> str:
@@ -275,10 +277,28 @@ class OpenAICompatPlanner:
         return self.settings.model
 
     def extra(self) -> dict[str, Any]:
-        """Provider-specific knobs, e.g. reasoning_effort=none on Cerebras/Groq so the first token comes at once."""
+        """Provider-specific knobs: reasoning_effort=none (Cerebras/Groq Qwen, GPT-6 Luna) or thinking off (DeepSeek)
+        so the first token comes at once; max_tokens or max_completion_tokens, and temperature, as the API takes."""
+        body: dict[str, Any] = dict(self.settings.extra_body)
         if self.settings.reasoning_effort:
-            return {"extra_body": {"reasoning_effort": self.settings.reasoning_effort}}
-        return {}
+            body["reasoning_effort"] = self.settings.reasoning_effort
+        params: dict[str, Any] = {"extra_body": body} if body else {}
+        params["max_completion_tokens" if self.completion_tokens else "max_tokens"] = MAX_TOKENS
+        if self.temperature:
+            params["temperature"] = 0
+        return params
+
+    def adapt(self, error: Exception) -> bool:
+        """A parameter this API does not take (reasoning models want max_completion_tokens and no temperature):
+        drop or rename it and retry. True if something changed."""
+        text = str(error).lower()
+        if "max_tokens" in text and not self.completion_tokens:
+            self.completion_tokens = True
+            return True
+        if "temperature" in text and self.temperature:
+            self.temperature = False
+            return True
+        return False
 
     def messages(self, turns: list[Turn]) -> list[dict]:
         out: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -301,15 +321,13 @@ class OpenAICompatPlanner:
     async def stream(self, turns: list[Turn], speed: ModelSpeed, result: StreamResult) -> AsyncIterator[str]:
         import openai
 
-        for attempt in range(2):
+        for attempt in range(4):
             emitted = False
             try:
                 response = await self.client.chat.completions.create(
                     model=self.model(speed),
                     messages=self.messages(turns),
                     stream=True,
-                    temperature=0,
-                    max_tokens=MAX_TOKENS,
                     **self.extra(),
                 )
                 async for chunk in response:
@@ -324,7 +342,10 @@ class OpenAICompatPlanner:
                         result.stop_reason = choice.finish_reason
                 return
             except openai.BadRequestError as error:
-                if emitted or attempt or not self.vision:
+                if not emitted and attempt < 3 and self.adapt(error):
+                    log.info("retrying without a parameter the API refused: %s", error)
+                    continue
+                if emitted or not self.vision:
                     raise PlannerError(f"bad request: {error}") from error
                 log.warning("the model refused the image, continuing text-only: %s", error)
                 self.vision = False
