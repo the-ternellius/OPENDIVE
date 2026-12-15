@@ -71,6 +71,8 @@ front stop it.
 | reflex, first try (Pip's own ripple was in the frames) | 288 | 202 ms | 288 of 299 |
 | reflex, Pip left out of the frames | 338 | 167 ms | 338 of 349 |
 | **reflex, 60 fps capture, background window guard, verify every 60** | **546** | **96 ms** | 546 of 558 |
+| same, while another app used 250% CPU (load average 10), default 1x client clock | 488 | 113 ms | 488 of 497 |
+| the whole of Pip from a typed request (Claude pressed Start, the hand and the reflex clicked) | 488 | 111 ms | 488 of 490 |
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
 
 Per reflex click: the frame reaches the harness ~5.5 ms after capture, matching and checks take ~5.5 ms, the guard

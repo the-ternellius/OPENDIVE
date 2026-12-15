@@ -485,8 +485,8 @@ class Executor:
                 break
             if self.step_app is not None and self.pointer_app is not None:
                 front = await asyncio.to_thread(self.desktop.frontmost_app)
-                if front is None or front.name != self.pointer_app and front.name not in SELF_APP_NAMES:
-                    why = f"{front.name if front else 'nothing'} came to the front"
+                if front is not None and front.name != self.pointer_app and front.name not in SELF_APP_NAMES:
+                    why = f"{front.name} came to the front"
                     break
             begun = time.monotonic()
             recorder = self._reflex_recorder(a)
@@ -581,9 +581,9 @@ class Executor:
             now = time.monotonic()
             if now - state["front"] > 0.3:
                 state["front"] = now
-                front = self.desktop.frontmost_app()
-                if front is None or front.name != app and front.name not in SELF_APP_NAMES:
-                    return f"{front.name if front else 'nothing'} came to the front"
+                front = self.desktop.frontmost_app()  # None (a moment the system could not say) is not a change
+                if front is not None and front.name != app and front.name not in SELF_APP_NAMES:
+                    return f"{front.name} came to the front"
             if until and now - state["condition"] > 0.5:
                 state["condition"] = now
                 if self._condition(until)[0]:

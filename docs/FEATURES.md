@@ -30,6 +30,9 @@ Voice commands are understood in English and Russian by the built-in reflexes an
 
 ## Added since the first release
 
+- **Reflex clicks.** For "keep clicking X", the vision hand clicks X once. Pip then remembers how it looked and finds it again in every new frame in a few milliseconds, then clicks at once. When a match is unsure, and every 60 clicks, the model looks again. On the Skydive-style click test (base M3, 60 s): 546 hits a minute at a 96 ms average reaction (Skydive Fastest in OpenAI's video: 322 and 178 ms). The whole of Pip from a typed request: 488 hits, 111 ms, 488 of 490 on target.
+- **Safer clicks and typing.** A click by screenshot pixels is refused if its window moved since the screenshot. Typing stops if another app comes to the front, and never presses Enter into it. Pip's own windows stay out of what the models see. Each new screenshot tells the planner that the steps marked ok may already have taken effect.
+- **Skydive-style pointer pacing.** On Fast the pointer jumps to the target. On Balanced and Deliberate it glides there in log(distance) time (150 / 450 ms for 600 points), so you can see where it goes and take over.
 - **Acts before you finish.** Every partial phrase is planned (a few plans a second), and safe first steps (opening an app or a page) start before your last word. The fast on-device recognizer ends a phrase about 0.3 s after you stop.
 - **Send countdown.** A send waits 5 seconds on the review card and then goes; Tab or saying "send" / "да" sends now, Esc stops, and anything else you say pauses it. Money, deleting and signing always wait for an explicit yes.
 - **Dictation.** `{"do":"dictate","translate_to":"English"}`: your next phrases are typed at the caret, cleaned up and translated, 0.7–0.9 s after you say them; "at the beginning, write Dear Anna instead" edits the text through accessibility; "that's it" ends it, a command ("send it") ends it and runs.
