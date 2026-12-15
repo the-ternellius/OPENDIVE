@@ -488,6 +488,8 @@ class Agent:
         self.executor.stop()
         if self.running is not None and not self.running.done():
             self.running.cancel()
+        else:  # nothing runs here, but the app may still show a step as working (one run outside a task, e.g. by
+            self.bus.emit("state", state="stopped", detail="")  # opendive bench): stop always brings it back
 
     def busy(self) -> bool:
         return self.running is not None and not self.running.done()

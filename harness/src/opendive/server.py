@@ -329,6 +329,7 @@ class LinkServer:
                                                        "window_only": os.environ.get("OPENDIVE_DEBUG_WINDOW_ONLY", "1") == "1"}),
                                     app)  # fmt: skip
         times = list(executor.repeat_ms)
+        self.bus.emit("state", state="done", detail="")  # the run went through the executor, not a task: end it in the app
         self.bus.emit("debug_pointer_loop", ok=result.ok, actions=len(times), succeeded=len(times), ms=times,
                       detail=result.detail)  # fmt: skip
 
