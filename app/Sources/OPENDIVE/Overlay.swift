@@ -315,7 +315,7 @@ struct AgentCursorLayer: View {
                 Ripple().id(cursor.clicks).position(cursor.point)
                 AgentPointer(size: 28)
                     .position(x: cursor.point.x + 10, y: cursor.point.y + 12)
-                    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: cursor.point)
+                    .animation(.spring(response: 0.12, dampingFraction: 0.9), value: cursor.point)  // keeps up
             }
         case .follow:
             // Dexter-1 drives the real pointer: ring it so it is clearly the agent's hand.

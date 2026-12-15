@@ -24,6 +24,8 @@ import numpy as np
 HEADER = struct.Struct("<QdIId")
 HEADER_BYTES = 64
 WANTED_AT = 24  # byte offset of `wanted` in the header
+REGION = struct.Struct("<IIII")  # x, y, w, h in frame pixels: the part the reader looks at (0 0 0 0: all of it)
+REGION_AT = 32
 WANT_S = 1.0
 
 
@@ -67,7 +69,13 @@ class Writer:
         if time.monotonic() > wanted or pixels.shape != (self.height, self.width, 4):
             return False
         seq = self.seq + 1
-        np.copyto(self.buffers[seq % 2], pixels)
+        x, y, w, h = REGION.unpack_from(self.shm.buf, REGION_AT)
+        if w and h:  # only the part the reader looks at: an app's window is often a fraction of the screen
+            x, y = min(x, self.width), min(y, self.height)
+            w, h = min(w, self.width - x), min(h, self.height - y)
+            np.copyto(self.buffers[seq % 2][y:y + h, x:x + w], pixels[y:y + h, x:x + w])
+        else:
+            np.copyto(self.buffers[seq % 2], pixels)
         struct.pack_into("<dII", self.shm.buf, 8, at, self.height, self.width)
         struct.pack_into("<Q", self.shm.buf, 0, seq)  # last: a reader that sees seq finds the frame complete
         self.seq = seq
@@ -89,6 +97,14 @@ class Reader:
     def want(self) -> None:
         self._keep_wanting(time.monotonic())
 
+    def look_at(self, region: tuple[float, float, float, float] | None) -> None:
+        """Ask the writer to copy only this part (left, top, right, bottom in frame pixels; None: everything)."""
+        if region is None:
+            REGION.pack_into(self.shm.buf, REGION_AT, 0, 0, 0, 0)
+            return
+        left, top, right, bottom = (int(round(v)) for v in region)
+        REGION.pack_into(self.shm.buf, REGION_AT, max(0, left), max(0, top), max(0, right - left), max(0, bottom - top))
+
     def next(self, timeout_s: float = 0.1):
         from opendive.reflex import Frame
 
@@ -102,7 +118,7 @@ class Reader:
             seq, at, height, width, _ = HEADER.unpack_from(self.shm.buf, 0)
             if seq > self.last or now > deadline:
                 break
-            time.sleep(0.0005)
+            time.sleep(0.0002)
         if seq == 0:
             return None
         self.last = seq
@@ -120,6 +136,7 @@ class Reader:
     def close(self) -> None:
         try:
             struct.pack_into("<d", self.shm.buf, WANTED_AT, 0.0)
+            REGION.pack_into(self.shm.buf, REGION_AT, 0, 0, 0, 0)
             self.shm.close()
         except Exception:  # noqa: BLE001
             pass

@@ -226,7 +226,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         voice.onLevel = { [weak self] level in
             guard let self else { return }
-            self.state.audioLevel = self.state.audioLevel * 0.6 + level * 0.4
+            self.state.meter.feed(level)
         }
         voice.onPartial = { [weak self] text in
             guard let self, !self.state.live else { return }

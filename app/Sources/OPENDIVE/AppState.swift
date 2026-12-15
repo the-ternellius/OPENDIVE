@@ -66,7 +66,13 @@ final class AppState: ObservableObject {
     @Published var annotations: [Annotation] = []
     @Published var notes: [Note] = []
     @Published var confirm: ConfirmRequest?
-    @Published var audioLevel: Double = 0
+    /// The microphone level lives in its own small object: it changes many times a second while the mic is on, and
+    /// as a field of AppState it made every view watching the state (the full-screen overlay too) redraw each time.
+    let meter = AudioMeter()
+    var audioLevel: Double {
+        get { meter.level }
+        set { meter.level = newValue }
+    }
     @Published var connected = false
     @Published var vlaStatus = "off"
     @Published var planner = ""
@@ -132,5 +138,22 @@ final class AppState: ObservableObject {
         cards.removeAll()
         confirm = nil
         lastMetrics = nil
+    }
+}
+
+
+/// The microphone level, watched only by the views that show it (the mascot, the level dots).
+final class AudioMeter: ObservableObject {
+    @Published var level: Double = 0
+    private var lastShown = Date.distantPast
+
+    /// Smooth a raw level in, publishing at most 20 times a second and only on a visible change.
+    func feed(_ raw: Double) {
+        let next = level * 0.6 + raw * 0.4
+        let now = Date()
+        if abs(next - level) < 0.02 && next > 0.01 { return }
+        if now.timeIntervalSince(lastShown) < 0.05 && abs(next - level) < 0.15 { return }
+        lastShown = now
+        level = next
     }
 }

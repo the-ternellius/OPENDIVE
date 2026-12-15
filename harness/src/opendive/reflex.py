@@ -299,8 +299,21 @@ def run(frames, click, target: Target, start: Frame, until: float, check, region
     Returns the times between clicks (ms) and why it stopped."""
     import time
 
+    import gc
+
     user_interactive()
-    now = clock or time.monotonic
+    collecting = gc.isenabled()
+    gc.disable()  # no collector pauses while it reacts (reference counting still frees everything it makes)
+    try:
+        return _run(frames, click, target, start, until, check, region, clock or time.monotonic)
+    finally:
+        if collecting:
+            gc.enable()
+
+
+def _run(frames, click, target: Target, start: Frame, until: float, check, region, now) -> tuple[list[float], str]:
+    import time
+
     gaps: list[float] = []
     STATS.clear()
     STATS.update(age=[], work=[], guard=[], find=[], clicks=[])

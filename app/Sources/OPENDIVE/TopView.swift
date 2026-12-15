@@ -54,7 +54,7 @@ struct TalkField: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            PipMascot(phase: state.busy ? .acting : .listening, level: state.audioLevel, size: 22)
+            MeterMascot(meter: state.meter, phase: state.busy ? .acting : .listening, size: 22)
             TextField("Talk or type", text: $state.typed)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -82,7 +82,7 @@ struct TalkField: View {
                     }
                     state.typed = ""
                 }
-            LevelDots(level: state.muted ? 0 : state.audioLevel)
+            MeterDots(meter: state.meter, muted: state.muted)
             StopButton(action: onStop)
         }
         .padding(.leading, 8)
@@ -209,7 +209,7 @@ struct TopView: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else {
                 ZStack(alignment: .topLeading) {
-                    PipMascot(phase: state.phase, level: state.audioLevel, size: 46)
+                    MeterMascot(meter: state.meter, phase: state.phase, size: 46)
                         .onTapGesture { actions.toggleMute() }
                     if hovering {
                         Button(action: actions.hide) {
@@ -265,4 +265,25 @@ struct TopActions {
     var hide: () -> Void
     var toggleMute: () -> Void
     var answer: (String, Bool) -> Void
+}
+
+
+/// The mascot fed by the microphone meter: only this view redraws when the level moves.
+struct MeterMascot: View {
+    @ObservedObject var meter: AudioMeter
+    var phase: Phase
+    var size: CGFloat
+
+    var body: some View {
+        PipMascot(phase: phase, level: meter.level, size: size)
+    }
+}
+
+struct MeterDots: View {
+    @ObservedObject var meter: AudioMeter
+    var muted: Bool
+
+    var body: some View {
+        LevelDots(level: muted ? 0 : meter.level)
+    }
 }

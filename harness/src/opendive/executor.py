@@ -142,10 +142,10 @@ def _windows_with_layers() -> list[dict]:
 
 class _WindowWatch:
     """The on-screen window list while a reflex runs. Every `every` s it reads just the window ids (~0.1 ms); the full
-    list (5-20 ms, holding the interpreter, which delayed the reflex's frames) only when the ids change, and once a
-    second for windows that moved."""
+    list (5-20 ms, holding the interpreter, which delayed the reflex's frames) only when the ids change, and every 5 s
+    for windows that moved."""
 
-    def __init__(self, every: float = 0.05, full_every: float = 1.0) -> None:
+    def __init__(self, every: float = 0.05, full_every: float = 5.0) -> None:
         self.windows = _windows_with_layers()
         self.done = threading.Event()
         self.every, self.full_every = every, full_every
@@ -651,7 +651,8 @@ class Executor:
                 self.desktop.quick_click(cx, cy, REFLEX_CLICK, app_pid)
             else:
                 self.desktop.click(cx, cy, "left", 1)
-            self._cursor(cx, cy, "click")  # after the click: the overlay's ripple must not cost the click any time
+            self.focus = (cx, cy)  # no overlay pointer per reflex click: at ~30 clicks a second it trailed the real
+            # pointer and redrew the full-screen overlay for nothing; the real pointer shows where it clicks
 
         frames = self.hand.frame_pixels
         if REFLEX_SHM and self._frame_reader is None:  # frames from the capture child through shared memory
@@ -666,6 +667,10 @@ class Executor:
                     self._frame_reader = None
         if self._frame_reader is not None:
             frames = self._frame_reader.next
+            if region is not None:  # the writer copies just the app's window (frames are in points here: 1x)
+                with contextlib.suppress(Exception):
+                    (l, t), (r, b) = final.to_pixels(region[0], region[1]), final.to_pixels(region[2], region[3])
+                    self._frame_reader.look_at((l - 4, t - 4, r + 4, b + 4))
         if REFLEX_STREAM and region is not None:  # frames of just the app's window, by event, in this process
             if self._reflex_stream is None or self._reflex_stream.region != _rounded(region):
                 await asyncio.to_thread(self._stop_reflex_stream)
@@ -678,6 +683,7 @@ class Executor:
             if self._reflex_stream is not None:
                 frames = self._reflex_stream.next
         self.pointer_interrupted.clear()
+        self.bus.emit("cursor", action="idle")  # hide Pip's pointer while the reflex clicks (see click above)
         try:
             clicks, reason = await asyncio.to_thread(reflex.run, frames, click, target, final, deadline, check, region)
         finally:
