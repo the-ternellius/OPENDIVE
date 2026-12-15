@@ -25,7 +25,7 @@ from opendive import addressing, game, reflexes
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
-from opendive.executor import Executor
+from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
     Action,
@@ -51,6 +51,11 @@ MAX_PENDING = 3
 FRAGMENT_JOIN_S = 6.0  # a phrase cut off by a pause joins the next one said within this time
 FRAGMENT_WAIT_S = 1.6  # ... and goes alone to the planner if nothing follows
 EARLY_KINDS = frozenset({"open_app", "open_url", "focus_window"})  # safe to start before the user finishes
+# Shortcuts that only open or focus something (a tab, a window, the address bar, find, Spotlight): safe to press
+# while the user is still talking. What gets typed into what they open follows the words live (see early_form).
+EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n"), ("cmd", "l"), ("cmd", "f"),
+                                                         ("cmd", "shift", "n"), ("cmd", "space")))  # fmt: skip
+UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
 SPECULATE_MIN_WORDS = 3
 SPECULATE_MIN_GAP_S = 0.35  # partial transcripts arrive every ~100 ms: plan on the latest a few times a second
 SELF_APPS = frozenset({"OPENDIVE"})
@@ -203,6 +208,17 @@ def _key(text: str) -> str:
     return " ".join(re.findall(r"\w+", text.lower()))
 
 
+def _opening(item: Action) -> bool:
+    """A step that only opens or focuses something: safe to run before the user finishes, and done once."""
+    if item.kind in EARLY_KINDS:
+        return True
+    return item.kind == "key" and frozenset(item.args.get("keys", ())) in EARLY_KEY_SETS
+
+
+def _step_key(item: Action) -> str:
+    return json.dumps([item.kind, item.args], sort_keys=True, ensure_ascii=False)
+
+
 class Speculation:
     """A plan started from a partial transcript, while the user is still talking.
 
@@ -226,6 +242,7 @@ class Speculation:
         self.cancelled = False
         self.early: list[tuple[str, asyncio.Task]] = []  # action lines started before the final transcript
         self._early_closed = False
+        self._opened = False  # an early step opened something to type into (a tab, Spotlight, a field)
         self._title: str | None = None
         self._splitter = LineSplitter()
         self.task = asyncio.create_task(self._pull(agent.planner, agent.settings.model_speed))
@@ -244,10 +261,17 @@ class Speculation:
             if isinstance(item, Title):
                 self._title = item.text
                 continue
-            if (isinstance(item, Action) and self._title is not None and item.kind in EARLY_KINDS
-                    and not item.sensitive and not self.agent.busy()):  # fmt: skip
+            early = (self.agent.early_form(item, self._opened)
+                     if isinstance(item, Action) and self._title is not None and not item.sensitive
+                     and not self.agent.busy() else None)  # fmt: skip
+            if early is not None:
                 previous = self.early[-1][1] if self.early else None
-                self.early.append((line, asyncio.create_task(self._run_early(item, previous))))
+                self.early.append((line, asyncio.create_task(self._run_early(early, previous))))
+                if _opening(early) or early.kind == "spotlight":
+                    self._opened = True
+                if early.kind in ("type", "spotlight"):  # the words so far are in: Enter and the rest wait
+                    self._early_closed = True
+                    return
                 continue
             self._early_closed = True  # ignore, done, check or a step that must wait for the final words
             return
@@ -262,8 +286,17 @@ class Speculation:
                 self.agent.executor.reset([])
                 if self._title:
                     self.agent.bus.emit("title", text=self._title)
+            if _opening(item) and _step_key(item) in self.agent.voice_early:
+                return StepResult(True, "done while you were speaking")  # an earlier partial already did it
             self.agent.bus.emit("early_step", label=item.label)
-            return await self.agent.executor.run(item, None)
+            result = await self.agent.executor.run(item, None)
+            if result.ok:
+                self.agent.voice_at = time.monotonic()
+                if _opening(item):
+                    self.agent.voice_early[_step_key(item)] = self.agent.voice_at
+                else:  # live text: the final words replace it rather than add to it
+                    self.agent.voice_typed = True
+            return result
         except Exception:  # noqa: BLE001 - an early step is an optimisation; the adopted plan runs it again
             log.exception("early step failed: %s", item.label)
             return None
@@ -352,6 +385,9 @@ class Agent:
         self.progress_at = 0.0
         self.say_ids = 0
         self.speculation: Speculation | None = None
+        self.voice_early: dict[str, float] = {}  # opening steps already run while the user spoke (step -> when)
+        self.voice_typed = False  # words were typed live into what those steps opened
+        self.voice_at = 0.0
         self.spec_started_at = 0.0
         self.spec_latest: str | None = None
         self.spec_timer: asyncio.Task | None = None
@@ -536,6 +572,8 @@ class Agent:
             if self.speculation.key == _key(text):
                 return
             self.speculation.cancel()
+        if self.voice_at and time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
+            self._voice_reset()  # a new request: what an earlier one opened is not this one's to skip
         if reflexes.match(addressing.strip_name(text)) is not None:
             self.speculation = None  # reflexes are instant anyway
             return
@@ -546,6 +584,36 @@ class Agent:
         first = self._first_turn(task, ctx, "voice")
         self.speculation = Speculation(self, text, [*self.memory.history(), first], ctx)
         self.bus.emit("speculating", text=text)
+
+    def early_form(self, item: Action, opened: bool) -> Action | None:
+        """The form a planned step may take while the user is still talking, or None to wait for the final words.
+        Opening steps run as they are. Spotlight opens and shows the words so far, without Enter. Text typed right
+        after an opening step follows the words live, replacing what an earlier partial typed; Enter waits."""
+        if _opening(item):
+            return item
+        if item.kind == "spotlight":
+            return Action("spotlight", {**item.args, "enter": False, "live": True})
+        if item.kind == "type" and opened:
+            return Action("type", {**item.args, "enter": False, "replace": True})
+        return None
+
+    def _voice_reset(self) -> None:
+        self.voice_early.clear()
+        self.voice_typed = False
+        self.executor.spotlight_live = False
+
+    def _final_form(self, item: Action) -> tuple[Action, StepResult | None]:
+        """A step of the final plan after speech-time steps: one they already did is not done again (a second ⌘T
+        would open another tab, a second Spotlight shortcut would close it); typed words are replaced, not added."""
+        if not self.voice_early and not self.voice_typed:
+            return item, None
+        if _opening(item) and _step_key(item) in self.voice_early:
+            return item, StepResult(True, "done while you were speaking")
+        if self.voice_typed and item.kind == "type":
+            return Action("type", {**item.args, "replace": True}, item.sensitive), None
+        if item.kind == "spotlight":
+            return Action("spotlight", {**item.args, "live": True}, item.sensitive), None
+        return item, None
 
     def _take_speculation(self, final_text: str) -> Speculation | None:
         spec, self.speculation = self.speculation, None
@@ -617,7 +685,11 @@ class Agent:
         self.running = asyncio.create_task(self._run_then_pending(task, source, spec))
 
     async def _run_then_pending(self, task: str, source: str, spec: Speculation | None = None) -> None:
-        await self.run(task, source, spec)
+        self.executor.refused_targets.clear()  # a checked click may be refused once per task
+        try:
+            await self.run(task, source, spec)
+        finally:
+            self._voice_reset()  # the request that the speech-time steps were for is over
         while self.pending and not self.stop_requested:
             await self.run(self.pending.pop(0), "voice")
 
@@ -1045,6 +1117,8 @@ class Agent:
                         for _, pending in early[early_index:]:
                             await pending
                         early_index = len(early)
+                    if result is None:
+                        item, result = self._final_form(item)
                     if result is None:
                         result = await self.executor.run(item, frontmost)
                     outcome.actions += 1

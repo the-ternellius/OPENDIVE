@@ -937,3 +937,90 @@ async def test_presses_that_keep_changing_the_screen_go_on():
     finally:
         executor_module.REFLEX = original
     assert result.ok and agent.executor.hand.calls == 6 and "end condition" in result.detail, result.detail
+
+
+async def test_a_new_tab_opens_while_the_user_talks_and_the_words_follow_live():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Open page"}', '{"do":"key","keys":["cmd","t"]}', '{"check":"the request is not finished"}'],
+        ['{"title":"Open page"}', '{"do":"key","keys":["cmd","t"]}', '{"do":"type","text":"wikipedia","enter":false}',
+         '{"check":"the request is not finished"}'],
+        ['{"title":"Open page"}', '{"do":"key","keys":["cmd","t"]}', '{"do":"type","text":"wikipedia.org","enter":true}',
+         '{"done":"opened"}'],
+    ])
+    await agent.speculate("open a new tab and")
+    await asyncio.sleep(0.2)
+    assert [what for _, what in desktop.log] == ["key cmd+t"]  # the tab opens while the user is still talking
+    agent.spec_started_at = 0
+    await agent.speculate("open a new tab and go to wikipedia")
+    await asyncio.sleep(0.25)
+    assert [what for _, what in desktop.log] == ["key cmd+t", "key cmd+a", "type wikipedia"]  # no second tab
+    await agent.submit("open a new tab and go to wikipedia dot org", "voice")
+    await agent.running
+    assert [what for _, what in desktop.log] == ["key cmd+t", "key cmd+a", "type wikipedia",
+                                                 "key cmd+a", "type wikipedia.org", "key enter"]  # replaced, then Enter
+    assert agent.voice_early == {} and not agent.voice_typed  # the request is over: nothing carries to the next
+
+
+async def test_spotlight_opens_on_its_name_and_shows_the_words_so_far():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Find a file"}', '{"do":"spotlight","query":"","enter":false}', '{"check":"not finished"}'],
+        ['{"title":"Find a file"}', '{"do":"spotlight","query":"budget","enter":true}', '{"done":"found"}'],
+    ])
+    calls = []
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: calls.append(
+        (query, enter, already_open))
+    await agent.speculate("open spotlight and find")
+    await asyncio.sleep(0.2)
+    assert calls == [("", False, False)]  # Spotlight is up before the user says what to find
+    await agent.submit("open spotlight and find budget", "voice")
+    await agent.running
+    assert calls == [("", False, False), ("budget", True, True)]  # typed into the open Spotlight, not reopened
+
+
+async def test_a_type_with_nothing_opened_first_still_waits_for_the_final_words():
+    agent, desktop, planner, events, _ = make([['{"title":"Type"}', '{"do":"type","text":"hello"}', '{"done":"ok"}']])
+    await agent.speculate("type hello in the note")
+    await asyncio.sleep(0.15)
+    assert desktop.log == []
+
+
+async def test_a_checked_click_moves_onto_its_named_target_nearby():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    executor = agent.executor
+    executor.reset([desktop.send])  # "Send" at 100,100 60x24: centre 130,112
+    desktop.label_at = lambda x, y: "Cancel"
+    result = await executor.run(Action("click", {"x": 200, "y": 150, "button": "left", "count": 1, "target": "Send"}),
+                                "Finder")  # fmt: skip
+    assert result.ok and 'moved' in result.detail and '"Send"' in result.detail
+    assert [what for _, what in desktop.log][-1] == "click 130.0,112.0"
+
+
+async def test_a_checked_click_on_something_else_is_refused_once():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    executor = agent.executor
+    executor.reset([])
+    desktop.label_at = lambda x, y: "Delete account"
+    click = Action("click", {"x": 600, "y": 500, "button": "left", "count": 1, "target": "Save"})
+    first = await executor.run(click, "Finder")
+    assert not first.ok and 'is on "Delete account", not "Save"' in first.detail
+    assert not any(what.startswith("click") for _, what in desktop.log)
+    second = await executor.run(click, "Finder")  # the planner looked again and insists: its call
+    assert second.ok
+
+
+async def test_typing_reports_whether_the_focused_field_took_the_text():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    executor = agent.executor
+    executor.reset([])
+    desktop.focused_text = lambda: "Dear Anna, the snowman is done"
+    result = await executor.run(Action("type", {"text": "the snowman is done", "enter": False}), "Finder")
+    assert result.ok and "the focused field shows it" in result.detail
+    desktop.focused_text = lambda: "something else"
+    result = await executor.run(Action("type", {"text": "hello there", "enter": False}), "Finder")
+    assert "does NOT show it" in result.detail

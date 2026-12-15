@@ -31,6 +31,7 @@ TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
 REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
 STALE_WINDOW_PT = 6.0  # a window that moved or resized by more than this since the screenshot makes sx/sy stale
+SNAP_PT = 160  # a checked click moves onto its named target if it is this close (Rikinshah787's radius)
 REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex (opendive/reflex.py); 0 turns it off
 # The reflex's own in-process window stream (reflex_capture.py): measured slower than the capture child's frames
 # (13x13 click test: 486 hits, 115 ms avg vs 885 hits, 60 ms), its frame copies compete with the reflex for the
@@ -283,6 +284,8 @@ class Executor:
         self.drawings_task = -1  # the request that made the drawings
         self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
+        self.spotlight_live = False  # Spotlight was opened while the user was still talking
+        self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
         if user_mouse is not None:
             user_mouse.listeners.append(self._user_moved)
@@ -521,9 +524,15 @@ class Executor:
         return f"{app.name} is in front" if app is not None else "opened"
 
     async def do_spotlight(self, a: dict) -> str:
+        # live (while the user is still talking): Spotlight opens once and shows the words so far; later words
+        # replace them, and Enter waits for the final request (a second shortcut would close Spotlight again)
+        reopen = not self.spotlight_live
         app = await asyncio.to_thread(self.desktop.spotlight, a["query"], a["enter"], self.settings.pace.type_chunk,
-                                      self.settings.pace.app_wait_s)  # fmt: skip
+                                      self.settings.pace.app_wait_s, not reopen)  # fmt: skip
+        self.spotlight_live = bool(a.get("live")) and not a["enter"]
         self.elements = []
+        if not a["query"]:
+            return "Spotlight is open"
         return f"{app.name} is in front" if app is not None else "typed into Spotlight"
 
     async def do_focus_window(self, a: dict) -> str:
@@ -1041,6 +1050,9 @@ class Executor:
 
     async def do_click(self, a: dict) -> str:
         x, y = self._click_point(a)
+        note = ""
+        if a.get("target"):
+            x, y, note = await asyncio.to_thread(self._checked_point, a["target"], x, y)
         at_600 = self.settings.pace.glide_600_s
         if at_600 > 0 and hasattr(self.desktop, "glide"):  # steerable, like Skydive's Balanced and Deliberate
             with contextlib.suppress(Exception):
@@ -1051,15 +1063,71 @@ class Executor:
         self._cursor(x, y, "click")
         await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
         self.elements = []
-        return f"clicked at {round(x)},{round(y)} points"
+        return f"clicked at {round(x)},{round(y)} points{note}"
+
+    def _checked_point(self, target: str, x: float, y: float) -> tuple[float, float, str]:
+        """A click aimed from pixels, checked against what it should hit (Rikinshah787's checked clicks): models name
+        the right button but aim a few hundred points beside it. What is under the point (accessibility) must be
+        the target; else the target nearby (accessibility, then text on screen) takes the click; else, if
+        something else is plainly there, the click is refused once so the planner looks again."""
+        def same(label: str | None) -> bool:
+            a, b = " ".join((label or "").casefold().split()), " ".join(target.casefold().split())
+            return bool(a and b) and (b in a or a in b)
+
+        label_at = getattr(self.desktop, "label_at", None)
+        under = None
+        with contextlib.suppress(Exception):
+            under = label_at(x, y) if label_at is not None else None
+        if same(under):
+            return x, y, ""
+        near = [(e, ((e.center[0] - x) ** 2 + (e.center[1] - y) ** 2) ** 0.5) for e in self.elements
+                if e.center is not None and same(e.label)]  # fmt: skip
+        near = [(e, d) for e, d in near if d <= SNAP_PT]
+        if near:
+            element, distance = min(near, key=lambda pair: pair[1])
+            cx, cy = element.center
+            return cx, cy, f' (moved {round(distance)} pt onto "{element.label[:60]}")'
+        with contextlib.suppress(Exception):
+            found = self._text_matches(target, whole_line_only=False)
+            if found:
+                frame, _, matches = found
+                points = [frame.to_points(*m.center) for m in matches]
+                points = [(px, py) for px, py in points if ((px - x) ** 2 + (py - y) ** 2) ** 0.5 <= SNAP_PT]
+                if len(points) == 1:
+                    return points[0][0], points[0][1], f' (moved onto "{target[:60]}" read on screen)'
+        if under and target.casefold() not in self.refused_targets:
+            self.refused_targets.add(target.casefold())
+            raise StepFailed(f'the point {round(x)},{round(y)} is on "{under[:80]}", not "{target[:80]}", and no '
+                             f'"{target[:80]}" is within {SNAP_PT} pt: nothing was clicked; look again')  # fmt: skip
+        return x, y, ""  # nothing to check against (a canvas, a game), or the planner insisted after looking again
 
     async def do_type(self, a: dict) -> str:
         pace = self.settings.pace
+        if a.get("replace"):  # words typed live while the user spoke: these replace them
+            await asyncio.to_thread(self.desktop.press_keys, ["cmd", "a"])
         await asyncio.to_thread(self.desktop.type_text, a["text"], pace.type_chunk, pace.type_gap_s)
+        landed = await asyncio.to_thread(self._where_typed, a["text"])  # before Enter: a sent message clears its field
         if a["enter"]:
             await asyncio.to_thread(self.desktop.press_keys, ["enter"])
         self.elements = []
-        return f"typed {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
+        return f"typed {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "") + landed
+
+    def _where_typed(self, text: str) -> str:
+        """Where the typed text went, from the focused field (Rikinshah787 reports it too): without this the planner
+        learned only that keys were sent, not that a field took them."""
+        read = getattr(self.desktop, "focused_text", None)
+        if read is None:
+            return ""
+        try:
+            value = read()
+        except Exception:  # noqa: BLE001
+            return ""
+        if value is None:
+            return "; no text field in focus reports its text (a canvas, a web page or a game may still have it)"
+        tail = text.strip()[-40:]
+        if not tail or tail in value or " ".join(tail.split()) in " ".join(value.split()):
+            return "; the focused field shows it"
+        return "; the focused field does NOT show it: the caret was likely elsewhere - look before going on"
 
     async def do_paste(self, a: dict) -> str:
         await asyncio.to_thread(self.desktop.paste_text, a["text"])

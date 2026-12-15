@@ -43,9 +43,18 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    front window.
    {"do":"spotlight","query":"Bluetooth","enter":true}   open anything by name through Spotlight (apps with
    localized names, settings panes, files). open_app already falls back to it.
-4. {"do":"click","sx":512,"sy":300,"button":"left","count":1}   click what you SEE in the screenshot, in its
-   pixels (sx/sy). Instant and precise: prefer it to the vision hand for any visible target without an element
-   (Dock icons, web content, images, toolbars). {"do":"click","x":640,"y":420} uses screen points (element frames).
+   Voice requests are planned while the user is still speaking, so the request may stop mid-sentence ("open
+   Spotlight and find…", "open a new tab and…"). Then write the steps the words already allow, in order: open
+   the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the address bar (["cmd","l"]), Spotlight
+   ({"do":"spotlight","query":"","enter":false}), and the words to type so far ({"do":"type","text":"…"}), then end
+   with {"check":"the request is not finished"}. Those steps run at once while the user talks; when the final words
+   arrive you plan the whole request again, and a step already done is not repeated.
+4. {"do":"click","sx":512,"sy":300,"target":"Send","button":"left","count":1}   click what you SEE in the
+   screenshot, in its pixels (sx/sy). Instant and precise: prefer it to the vision hand for any visible target
+   without an element (Dock icons, web content, images, toolbars). {"do":"click","x":640,"y":420} uses screen points
+   (element frames). "target": the name of what you mean to hit, as it reads on screen. Give it whenever the target
+   has a name: the click is checked before the mouse moves, moves onto that name if it is a little off, and is
+   refused once (look again) if something else is plainly there.
    {"do":"paste","text":"...","enter":false}   put a long text (a script, a whole document) into the focused field at
    once through the clipboard (the user's clipboard is put back after); prefer it to type for more than a few lines.
    {"do":"scroll","direction":"down","amount":5}              raw wheel scroll at the mouse position

@@ -998,13 +998,21 @@ def spotlight_shortcut() -> tuple[int, int]:
     return int(code), int(modifiers)  # NSEvent modifier bits == CGEventFlags bits
 
 
-def spotlight(query: str, enter: bool = True, chunk: int = 20, app_wait_s: float = 3.0) -> AppInfo | None:
+def spotlight(query: str, enter: bool = True, chunk: int = 20, app_wait_s: float = 3.0,
+              already_open: bool = False) -> AppInfo | None:
+    """Open Spotlight, type `query` and (with enter) open the top hit. already_open: Spotlight is up from words typed
+    while the user was still talking; select what is there and type over it instead of pressing the shortcut, which
+    would close it. An empty query only opens it."""
     before = frontmost_app()
-    code, flags = spotlight_shortcut()
-    press_code(code, flags)
-    time.sleep(0.22)  # the Spotlight panel animates in
-    type_text(query, chunk)
-    if not enter:
+    if already_open:
+        press_keys(["cmd", "a"])
+    else:
+        code, flags = spotlight_shortcut()
+        press_code(code, flags)
+        time.sleep(0.22)  # the Spotlight panel animates in
+    if query:
+        type_text(query, chunk)
+    if not enter or not query:
         return None
     time.sleep(0.45)  # results settle (the top hit changes while typing)
     press_keys(["enter"])

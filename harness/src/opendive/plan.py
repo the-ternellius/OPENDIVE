@@ -158,6 +158,9 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 raise PlanError("click button must be 'left' or 'right'")
             common = {"button": button, "count": int(_number(raw, "count", 1, 1, 3)),
                       "outside": bool(raw.get("outside", False))}  # fmt: skip
+            target = _text(raw, "target", required=False, limit=200)
+            if target and target.strip():  # what the click must hit: checked before the mouse moves
+                common["target"] = target.strip()
             if "sx" in raw or "sy" in raw:  # pixels of the attached screenshot; the harness maps them to points
                 return {"sx": _number(raw, "sx", 0, 0, 100000), "sy": _number(raw, "sy", 0, 0, 100000), **common}
             if "x" not in raw or "y" not in raw:
@@ -188,8 +191,8 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             }
         case "wait":
             return {"seconds": _number(raw, "seconds", 0.5, 0.0, MAX_WAIT_S)}
-        case "spotlight":
-            return {"query": _text(raw, "query", limit=200), "enter": bool(raw.get("enter", True))}
+        case "spotlight":  # an empty query only opens Spotlight (the words follow once the user says them)
+            return {"query": _text(raw, "query", required=False, limit=200) or "", "enter": bool(raw.get("enter", True))}
         case "focus_window":
             title = _text(raw, "title", required=False, limit=200)
             app = _text(raw, "app", required=False, limit=100)
@@ -419,7 +422,7 @@ def describe(action: Action) -> str:
         case "wait":
             return f"Wait {a['seconds']:g}s"
         case "spotlight":
-            return f"Spotlight “{_short(a['query'])}”"
+            return f"Spotlight “{_short(a['query'])}”" if a["query"] else "Open Spotlight"
         case "focus_window":
             return f"Switch to “{_short(a.get('title') or a.get('app') or 'window')}”"
         case "hold":
