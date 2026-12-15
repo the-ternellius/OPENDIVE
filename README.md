@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="https://the-ternellius.github.io/OPENDIVE/"><b>Website</b></a> ·
   <a href="docs/FEATURES.md">Features</a> ·
   <a href="docs/SPEED.md">How it's fast</a> ·
   <a href="docs/SETUP.md">Setup</a> ·
