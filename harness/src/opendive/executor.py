@@ -397,6 +397,15 @@ class Executor:
                 return
             previous = current
 
+    def _screen_look(self):
+        """A sampled look at the live screen (see _look), or None without a live stream."""
+        frames = getattr(self.hand, "frame_pixels", None) if self.hand is not None else None
+        try:
+            frame = frames() if frames is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+        return _look(frame.pixels) if frame is not None else None
+
     def _settle_raw(self, frames, longest_s: float) -> bool:
         """_settle on the live stream's raw frames: no JPEG encode and decode per look (13 ms of CPU each before; a
         sampled diff costs ~0.1 ms), and every frame of the 120 fps stream is seen instead of one in 35 ms.
@@ -681,6 +690,7 @@ class Executor:
         deadline = started + a["repeat_s"]
         until = a.get("until")
         done, misses, why = 0, 0, "time is up"
+        unchanged = 0  # presses in a row after which the screen looked the same
         self.repeat_ms = []
         self.reflex_clicks = 0
         while not self.stopped.is_set():
@@ -699,6 +709,7 @@ class Executor:
                     break
             begun = time.monotonic()
             recorder = self._reflex_recorder(a)
+            before = await asyncio.to_thread(self._screen_look)
             try:
                 if recorder is not None:
                     with recorder:
@@ -709,8 +720,15 @@ class Executor:
                 if self.settings.pace.settle_s:  # as after any step: the next look must see what this click did
                     await self._settle(self.settings.pace.settle_s)
                 self.repeat_ms.append(round((time.monotonic() - begun) * 1000))
+                after = await asyncio.to_thread(self._screen_look)
+                unchanged = unchanged + 1 if before is not None and after is not None and _looks_same(before, after) else 0
+                if unchanged >= 2:  # pressing where nothing happens, again and again: the hand is off target
+                    why = "two presses in a row changed nothing on screen"
+                    break
                 if recorder is not None:  # the model found it once: now the reflex finds it again, click after click
                     clicks, reason = await self._reflex(recorder, deadline, until)
+                    if clicks:
+                        unchanged = 0
                     done += len(clicks)
                     self.repeat_ms.extend(clicks)
                     self.reflex_clicks += len(clicks)

@@ -885,3 +885,55 @@ def test_settle_on_raw_frames_returns_soon_on_a_still_screen_and_waits_out_an_an
     assert executor._settle_raw(FrameSource(5.0), 0.25)
     assert time.monotonic() - started < 0.4  # never still: the cap
     assert executor._settle_raw(lambda: None, 1.0) is False  # no frames: the caller falls back
+
+
+class ScreenHand(CountingHand):
+    """A counting hand with a live screen: each press changes the screen only when `changes` says so."""
+
+    def __init__(self, desktop, changes):
+        super().__init__(desktop)
+        import numpy as np
+
+        self.np, self.changes, self.shade = np, changes, 0
+
+    def pointer(self, instruction, timeout_s, end, stop, app=None):
+        if self.changes(self.calls):
+            self.shade = (self.shade + 90) % 256
+        return super().pointer(instruction, timeout_s, end, stop, app)
+
+    def frame_pixels(self):
+        from opendive.reflex import Frame
+
+        return Frame(self.np.full((80, 120, 4), self.shade, self.np.uint8), time.monotonic(), self.calls,
+                     (0.0, 0.0, 120.0, 80.0))  # fmt: skip
+
+
+async def test_a_repeating_pointer_stops_after_two_presses_that_change_nothing():
+    from opendive import executor as executor_module
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    agent.executor.hand = ScreenHand(desktop, changes=lambda n: n < 3)  # three presses do something, then none
+    original, executor_module.REFLEX = executor_module.REFLEX, False  # the hand alone, no reflex
+    try:
+        result = await agent.executor.run(parse_item({"do": "pointer", "instruction": "Click the blue square",
+                                                      "repeat_s": 20}), "Finder")  # fmt: skip
+    finally:
+        executor_module.REFLEX = original
+    assert result.ok and agent.executor.hand.calls == 5 and "changed nothing" in result.detail, result.detail
+
+
+async def test_presses_that_keep_changing_the_screen_go_on():
+    from opendive import executor as executor_module
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    agent.executor.hand = ScreenHand(desktop, changes=lambda n: True)
+    agent.executor.hand.done_after = 6
+    original, executor_module.REFLEX = executor_module.REFLEX, False
+    try:
+        result = await agent.executor.run(parse_item({"do": "pointer", "instruction": "Click the blue square",
+                                                      "repeat_s": 20, "until": {"title": "done"}}), "Finder")  # fmt: skip
+    finally:
+        executor_module.REFLEX = original
+    assert result.ok and agent.executor.hand.calls == 6 and "end condition" in result.detail, result.detail
