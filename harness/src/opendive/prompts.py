@@ -65,7 +65,7 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    "repeat_s":60 plays it again and again for that long, each time from a fresh look at the live screen; "until"
    ({"title"|"element"|"gone": text}) ends it early. Use it whenever the target moves or changes after each click
    (games, reaction tests, "keep clicking X"): pixel clicks from one screenshot are blind once the screen changes,
-   so never list several sx/sy clicks at something that moves.
+   so never list several sx/sy clicks at something that moves. Name such a target without a place (it moves).
    Clicks (click and pointer) land only in the frontmost app, and only if it is still the app the plan expected.
    When a click is meant to land elsewhere (the Dock, the desktop, a menu bar status item, another app's window),
    add "outside":true to that line.
