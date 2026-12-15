@@ -211,7 +211,7 @@ class LinkServer:
             case "speculate":
                 text = str(message.get("text", "")).strip()
                 if text:
-                    asyncio.create_task(self.agent.speculate(text))
+                    asyncio.create_task(self.agent.speculate(text, pause=bool(message.get("pause"))))
             case "prewarm":
                 asyncio.create_task(self.agent.prewarm())
             case "confirm":

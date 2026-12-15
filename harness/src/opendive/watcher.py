@@ -27,7 +27,8 @@ class Change:
     at: float
     text: str
     app: str
-    kind: str
+    kind: str  # front | title | open | close
+    version: int = 0
 
 
 def _ago(seconds: float) -> str:
@@ -46,6 +47,7 @@ class ScreenWatcher:
         self._title: str | None = None
         self._windows: dict[tuple[int, str], str] | None = None
         self._lock = threading.Lock()
+        self._poll_lock = threading.Lock()  # the background thread and the agent (right after a step) both poll
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -65,7 +67,10 @@ class ScreenWatcher:
                 log.debug("screen watcher tick failed", exc_info=True)
 
     def poll(self, now: float | None = None) -> None:
-        now = time.monotonic() if now is None else now
+        with self._poll_lock:
+            self._poll(time.monotonic() if now is None else now)
+
+    def _poll(self, now: float) -> None:
         front = self.desktop.frontmost_app()
         if front is not None and front.name not in SELF_APPS:
             if self._front is None or front.pid != self._front[0]:
@@ -96,12 +101,18 @@ class ScreenWatcher:
     def _add(self, at: float, text: str, app: str, kind: str) -> None:
         with self._lock:
             last = self.changes[-1] if self.changes else None
+            self.version += 1
+            change = Change(at, text, app, kind, self.version)
             if kind == "title" and last is not None and last.kind == "title" and last.app == app \
                     and at - last.at < MERGE_TITLE_S:  # fmt: skip
-                self.changes[-1] = Change(at, text, app, kind)
+                self.changes[-1] = change
             else:
-                self.changes.append(Change(at, text, app, kind))
-            self.version += 1
+                self.changes.append(change)
+
+    def since(self, version: int) -> list[Change]:
+        """Changes logged after `version` (the value of .version at some earlier moment)."""
+        with self._lock:
+            return [c for c in self.changes if c.version > version]
 
     def recent(self, within_s: float = 180.0, limit: int = 10, now: float | None = None) -> list[str]:
         """The latest changes, oldest first, as lines for the planner."""

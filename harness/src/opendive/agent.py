@@ -50,6 +50,9 @@ EARLY_KINDS = frozenset({"open_app", "open_url", "focus_window"})  # safe to sta
 SPECULATE_MIN_WORDS = 3
 SPECULATE_MIN_GAP_S = 0.35  # partial transcripts arrive every ~100 ms: plan on the latest a few times a second
 SELF_APPS = frozenset({"OPENDIVE"})
+CHATTER_STREAK = 2  # after this many voice phrases in a row that were not for Pip...
+ACTIVE_WINDOW_S = 30.0  # ...plan ahead only at pauses, unless Pip was spoken to within this time or by name
+SWITCHING_KINDS = frozenset({"open_app", "open_url", "focus_window", "arrange_window", "spotlight", "key", "menu"})
 _CUT_OFF = re.compile(
     r"(?:[,:]|\b(?:the|a|an|to|and|or|on|in|at|of|for|with|my|your|open|click|find|show|search|go|can|could|would|"
     r"и|в|во|на|с|со|к|по|для|про|из|открой|нажми|найди|покажи|включи|запусти|можешь|сможешь))\s*$",
@@ -241,6 +244,8 @@ class Agent:
         self.fragment: tuple[str, float] | None = None  # a voice phrase cut off by a pause, waiting for the rest
         self.fragment_timer: asyncio.Task | None = None
         self.work_app: str | None = None  # the app Pip last acted in
+        self.chatter_streak = 0  # voice phrases in a row that were not for Pip
+        self.last_accepted_at = 0.0
         executor.player = self._play
 
     async def _play(self, goal: str, seconds: float, keys: list[str], stopped) -> str:
@@ -308,10 +313,21 @@ class Agent:
             return f"{self.fragment[0]} {text}".strip()
         return text
 
-    async def speculate(self, text: str) -> None:
-        """Plan ahead from a partial voice transcript; called on every partial, a few plans a second at most."""
+    def chatting(self) -> bool:
+        """The room is talking, not to Pip: several phrases in a row were not for him and none was lately."""
+        return (self.chatter_streak >= CHATTER_STREAK
+                and time.monotonic() - self.last_accepted_at > ACTIVE_WINDOW_S)  # fmt: skip
+
+    async def speculate(self, text: str, pause: bool = False) -> None:
+        """Plan ahead from a partial voice transcript; called on every partial, a few plans a second at most.
+
+        While the room is just talking (see chatting()), only pauses and phrases that name Pip are planned ahead,
+        so background conversation does not cost a model call per word.
+        """
         text = self._with_fragment(text)
         if self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
+            return
+        if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
             return
         wait = SPECULATE_MIN_GAP_S - (time.monotonic() - self.spec_started_at)
         if wait > 0:
@@ -419,6 +435,7 @@ class Agent:
     async def run(self, task: str, source: str = "typed", spec: Speculation | None = None) -> str:
         metrics = Metrics()
         self.stop_requested = False
+        accepted_before = self.last_accepted_at
         self.executor.focus = None
         self.bus.emit("task", text=task, source=source)
         self.bus.emit("state", state="thinking", detail=task)
@@ -428,6 +445,8 @@ class Agent:
             summary = await self._run(task, source, metrics, record, spec)
             if summary.startswith("ignored:"):
                 state = "ignored"
+                if source == "voice":
+                    self.chatter_streak += 1
                 if source == "voice" and _UNFINISHED.search(summary):
                     self.fragment = (task, time.monotonic())
         except asyncio.CancelledError:
@@ -439,6 +458,8 @@ class Agent:
             state, summary = "error", f"{type(error).__name__}: {error}"
         finally:
             if state != "ignored":
+                self.chatter_streak = 0
+                self.last_accepted_at = max(time.monotonic(), accepted_before)
                 record.outcome = record.outcome or summary
                 self.memory.add(record)
             self.bus.emit("state", state=state, detail=summary)
@@ -528,6 +549,18 @@ class Agent:
             record.turns.append(follow)
         return "Stopped after too many rounds"
 
+    def _surprise(self, item: Action, frontmost: str | None, version: int) -> str | None:
+        """A change the step should not have caused: another app jumping forward, a window from a third app."""
+        for change in self.watcher.since(version):
+            if change.app in SELF_APPS:
+                continue
+            if change.kind == "front" and item.kind not in SWITCHING_KINDS and change.app != frontmost:
+                return change.text
+            if change.kind == "open" and change.app not in (frontmost, self.work_app) \
+                    and item.kind not in ("open_app", "open_url", "spotlight"):  # fmt: skip
+                return change.text
+        return None
+
     def _caption_anchor(self) -> dict[str, float]:
         point = self.executor.focus
         if point is None:
@@ -580,6 +613,7 @@ class Agent:
 
         early = list(spec.early) if spec is not None else []
         early_index = 0
+        seen_version = self.watcher.version if self.watcher is not None else 0
         producer = asyncio.create_task(produce())
         try:
             while True:
@@ -648,6 +682,14 @@ class Agent:
                     front = await asyncio.to_thread(self.desktop.frontmost_app)
                     if front is not None and front.name not in SELF_APPS:
                         self.work_app = front.name
+                    if self.watcher is not None and result.ok:
+                        await asyncio.to_thread(self.watcher.poll)
+                        surprise = self._surprise(item, frontmost, seen_version)
+                        seen_version = self.watcher.version
+                        if surprise is not None:  # do not press on blindly: look again and replan at once
+                            outcome.check = f"the screen changed unexpectedly: {surprise}"
+                            outcome.results.append(f"STOPPED before the next step: {outcome.check}")
+                            break
                     if item.kind in ("open_app", "open_url", "spotlight", "focus_window"):
                         frontmost = front.name if front is not None else frontmost
                     if not result.ok:

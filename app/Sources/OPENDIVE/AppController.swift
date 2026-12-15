@@ -218,7 +218,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.submitVoice(text)
         }
         voice.onPause = { [weak self] text in
-            self?.link.send(["type": "speculate", "text": text])  // the harness plans ahead; nothing runs yet
+            self?.link.send(["type": "speculate", "text": text, "pause": true])  // a pause: plan ahead even in chatter
         }
         voice.onError = { [weak self] message in
             self?.state.say(message)

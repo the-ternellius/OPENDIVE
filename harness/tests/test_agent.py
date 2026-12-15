@@ -439,3 +439,47 @@ def test_labels_match_whole_words_only():
     play = FakeElement(object(), "AXButton", "Play (k)", None, (0, 0, 10, 10))
     assert _score(tab, "play", "button") == 0
     assert _score(play, "play", "button") > 39
+
+
+async def test_background_talk_stops_planning_on_every_word():
+    agent, desktop, planner, events, _ = make([['{"ignore":"chat"}'], ['{"ignore":"chat"}'],
+                                                ['{"title":"Notes"}', '{"done":"ok"}']] * 2)
+    for phrase in ["we played that game all night", "and then the boss came back"]:
+        await agent.submit(phrase, "voice")
+        await agent.running
+    calls = planner.calls
+    assert agent.chatting()
+    await agent.speculate("so anyway the next level is hard")
+    await asyncio.sleep(0.05)
+    assert planner.calls == calls  # chatter: no plan per word
+    await agent.speculate("so anyway the next level is hard", pause=True)
+    await asyncio.sleep(0.05)
+    assert planner.calls == calls + 1  # a pause still plans ahead
+    agent.speculation.cancel()
+    agent.spec_started_at = 0
+    await agent.speculate("Pip, open my notes please")
+    await asyncio.sleep(0.05)
+    assert planner.calls == calls + 2  # naming Pip always plans ahead
+
+
+async def test_an_unexpected_app_jumping_forward_stops_the_plan_and_replans():
+    from opendive.watcher import ScreenWatcher
+
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Save"}', '{"do":"press","target":"Send"}', '{"do":"type","text":"after"}', '{"done":"x"}'],
+        ['{"title":"Save"}', '{"say":"A security prompt appeared"}', '{"done":"asked"}'],
+    ])
+    original_press = desktop.press
+
+    def press_and_prompt(element):
+        desktop.front = FakeApp("SecurityAgent", pid=77)  # a system prompt takes the front
+        return original_press(element)
+
+    desktop.press = press_and_prompt
+    agent.watcher = ScreenWatcher(desktop)
+    agent.watcher.poll()
+    await agent.run("press the button and type after")
+    assert [what for _, what in desktop.log] == ["press Send"]  # "type after" never ran into the prompt
+    assert planner.calls == 2
+    follow_up = planner.seen_turns[1][-1].text
+    assert "unexpectedly" in follow_up and "SecurityAgent" in follow_up
