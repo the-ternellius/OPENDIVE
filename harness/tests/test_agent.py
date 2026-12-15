@@ -792,3 +792,27 @@ def test_a_pointer_can_be_limited_to_the_apps_window():
     assert "window_only" not in parse_item({"do": "pointer", "instruction": "Click the square"}).args
     with pytest.raises(PlanError):
         parse_item({"do": "pointer", "instruction": "Click the square", "area": "dock"})
+
+
+async def test_an_approval_holds_only_for_the_screen_the_user_saw():
+    agent, desktop, planner, events, asked = make([['{"title":"Send"}', '{"do":"press","target":"Send"}', '{"done":"ok"}'],
+                                                   ['{"done":"The draft changed; not sent"}']])  # fmt: skip
+    title = {"now": "Reply to Anna"}
+    desktop.window_title = lambda pid: title["now"]
+    ask = agent.executor.confirm
+
+    async def confirm(step_id, label, reason):
+        title["now"] = "Reply to Bob"  # another draft came forward while the user decided
+        return await ask(step_id, label, reason)
+
+    agent.executor.confirm = confirm
+    await agent.run("send it")
+    told = planner.seen_turns[1][-1].text  # the planner hears why, and nothing was pressed
+    assert "changed while the user was deciding" in told and "Reply to Bob" in told
+    assert desktop.log == []
+
+
+async def test_an_approval_on_an_unchanged_screen_goes_ahead():
+    agent, desktop, planner, events, asked = make([['{"title":"Send"}', '{"do":"press","target":"Send"}', '{"done":"ok"}']])
+    await agent.run("send it")
+    assert asked and not any(e["type"] == "step" and e.get("status") == "fail" for e in events)

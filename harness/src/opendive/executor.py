@@ -248,11 +248,18 @@ class Executor:
                     x, y = self._click_point(action.args)
                     reason = review_label(await asyncio.to_thread(label_at, x, y))
         if reason is not None:
+            seen = await asyncio.to_thread(self._screen_state)
             self.bus.emit("state", state="confirming", detail=action.label)
             approved = await self.confirm(step_id, action.label, reason)
             self.bus.emit("state", state="acting")
             if not approved:
                 return StepResult(False, "the user declined this step", declined=True)
+            # an approval is for the screen the user saw when asked (SkydiveKit's rule): if the window or its title
+            # changed while they decided (another draft, another chat), the step no longer is what they approved
+            changed = self._changed_since(seen, await asyncio.to_thread(self._screen_state, seen))
+            if changed:
+                return StepResult(False, f"the screen changed while the user was deciding ({changed}): nothing was done; "
+                                         "look again and ask again if it is still wanted")  # fmt: skip
         if action.kind in MOUSE_KINDS:  # keyboard and accessibility steps never fight the user's mouse
             await self._wait_user_idle()
         self.step_app = frontmost
@@ -708,6 +715,33 @@ class Executor:
             self._still_where_seen(a)
             return a["sx"] * self.points_per_pixel[0], a["sy"] * self.points_per_pixel[1]
         return a["x"], a["y"]
+
+    def _screen_state(self, like: dict | None = None) -> dict | None:
+        """The front app, its window title and frame (of the same app as `like` when Pip's own panel is in front)."""
+        try:
+            front = self.desktop.frontmost_app()
+            if front is None:
+                return None
+            pid, name = front.pid, front.name
+            if name in SELF_APP_NAMES and like is not None:
+                pid, name = like["pid"], like["app"]  # the user answered on Pip's card: look at the app they were in
+            frame = getattr(self.desktop, "window_frame", lambda p: None)(pid)
+            return {"app": name, "pid": pid, "title": self.desktop.window_title(pid) or "",
+                    "frame": tuple(round(v) for v in frame) if frame else None}  # fmt: skip
+        except Exception:  # noqa: BLE001 - an unreadable screen never blocks an approved step
+            return None
+
+    @staticmethod
+    def _changed_since(seen: dict | None, now: dict | None) -> str | None:
+        if seen is None or now is None:
+            return None
+        if now["app"] != seen["app"]:
+            return f"{now['app']} is in front, not {seen['app']}"
+        if now["title"] != seen["title"]:
+            return f'the window is now "{now["title"][:60]}", not "{seen["title"][:60]}"'
+        if seen["frame"] and now["frame"] and max(abs(a - b) for a, b in zip(seen["frame"], now["frame"])) > STALE_WINDOW_PT:
+            return "the window moved"
+        return None
 
     def _still_where_seen(self, a: dict) -> None:
         """A pixel click is aimed from the screenshot: if the window it was planned on has moved or changed size since,
