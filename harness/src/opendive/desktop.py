@@ -38,6 +38,7 @@ from ApplicationServices import (
     AXValueGetType,
     AXValueGetValue,
     kAXValueAXErrorType,
+    kAXValueCFRangeType,
     kAXValueCGPointType,
     kAXValueCGSizeType,
 )
@@ -368,6 +369,50 @@ def label_at(x: float, y: float) -> str | None:
     parts = [_string(_attr(element, name), 200) for name in ("AXTitle", "AXDescription", "AXValue")]
     label = " ".join(part for part in parts if part)
     return label or None
+
+
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2  # accessibility text ranges count UTF-16 units
+
+
+def _select(element: Any, start: int, length: int) -> bool:
+    from CoreFoundation import CFRangeMake
+
+    value = AXValueCreate(kAXValueCFRangeType, CFRangeMake(start, length))
+    return AXUIElementSetAttributeValue(element, "AXSelectedTextRange", value) == 0
+
+
+def focused_text() -> str | None:
+    """The text of the focused field, if it exposes one."""
+    element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    return _string(_attr(element, "AXValue"), 200000) if element is not None else None
+
+
+def replace_text(find: str, replace: str) -> bool:
+    """Select `find` in the focused field, type `replace` over it (or delete it), and put the caret back at the end.
+
+    This is how dictation edits text that is already written ("at the beginning, write Dear Anna instead").
+    """
+    element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    value = _string(_attr(element, "AXValue"), 200000) if element is not None else None
+    if not value or not find:
+        return False
+    index = value.find(find)
+    if index < 0:
+        index = value.lower().find(find.lower())
+    if index < 0:
+        return False
+    if not _select(element, _utf16_len(value[:index]), _utf16_len(value[index:index + len(find)])):
+        return False
+    time.sleep(0.03)
+    if replace:
+        type_text(replace)
+    else:
+        press_keys(["backspace"])
+    time.sleep(0.03)
+    after = _string(_attr(element, "AXValue"), 200000) or ""
+    _select(element, _utf16_len(after), 0)
+    return True
 
 
 def snapshot(pid: int) -> list[Element]:

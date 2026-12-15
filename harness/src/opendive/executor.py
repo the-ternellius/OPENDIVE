@@ -108,6 +108,7 @@ class Executor:
         self.elements: list[Any] = []
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
+        self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
         self.drawings: dict[str, dict] = {}  # what is drawn on screen now, by id
         self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
@@ -443,6 +444,12 @@ class Executor:
             self.drawings[drawing_id]["color"] = a["color"]
             self.bus.emit("annotate", id=drawing_id, **self.drawings[drawing_id])
         return f"recolored {', '.join(ids)} {a['color']}"
+
+    async def do_dictate(self, a: dict) -> str:
+        if self.dictation_starter is None:
+            raise StepFailed("dictation is not available here")
+        self.dictation_starter(a.get("translate_to"), a.get("style"))
+        return "dictation on: the user's next phrases are typed into the focused field"
 
     async def do_note(self, a: dict) -> str:
         note = {key: a[key] for key in ("title", "items", "done", "corner")}

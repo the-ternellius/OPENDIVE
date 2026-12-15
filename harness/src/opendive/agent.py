@@ -61,6 +61,44 @@ _CUT_OFF = re.compile(
 _UNFINISHED = re.compile(r"incomplete|unfinished|cut off|still (?:speaking|talking)|fragment|not finished", re.I)
 
 
+DICTATION_SYSTEM = """You turn one spoken phrase into an action on text the user is dictating into a text field.
+Reply with exactly one JSON object and nothing else:
+{"text": "..."}   the phrase as written text: fix punctuation and capitalization, drop filler words ("um", "ну",
+                  "типа"), keep the meaning and the user's own wording. {translate} If it continues the text so
+                  far, begin with a space.
+{"edit": {"find": "...", "replace": "..."}}   the user changes something already written ("at the beginning,
+                  write Dear Anna instead", "replace Friday with Monday", "delete the last sentence" = replace with
+                  ""). Copy "find" exactly, character for character, from the text so far. Write "replace" in the
+                  same language as the text around it.
+{"newline": true}   a new line or paragraph.
+{"end": true}     the user is done dictating ("stop dictating", "that's it", "хватит", "готово").
+{"command": "..."}   the user now gives the computer a command ("send it", "open Safari"): copy the command."""
+
+
+@dataclass
+class Dictation:
+    """Voice goes into a text field instead of becoming tasks (Skydive's dictation, edits by voice included)."""
+
+    translate_to: str | None
+    style: str | None
+    typed: str = ""
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def _first_json(text: str) -> dict | None:
+    start = text.find("{")
+    while start >= 0:
+        for end in range(len(text), start, -1):
+            if text[end - 1] == "}":
+                try:
+                    value = json.loads(text[start:end])
+                except json.JSONDecodeError:
+                    continue
+                return value if isinstance(value, dict) else None
+        start = text.find("{", start + 1)
+    return None
+
+
 def looks_cut_off(text: str) -> bool:
     """A voice phrase that stopped mid-sentence ("could you open the"): wait for the rest instead of guessing."""
     return bool(_CUT_OFF.search(text.strip()))
@@ -244,6 +282,8 @@ class Agent:
         self.fragment: tuple[str, float] | None = None  # a voice phrase cut off by a pause, waiting for the rest
         self.fragment_timer: asyncio.Task | None = None
         self.work_app: str | None = None  # the app Pip last acted in
+        self.dictation: Dictation | None = None
+        executor.dictation_starter = self.start_dictation
         self.voice_answer: Any | None = None  # set by the UI server: speech that answers a pending review
         self.chatter_streak = 0  # voice phrases in a row that were not for Pip
         self.last_accepted_at = 0.0
@@ -328,7 +368,7 @@ class Agent:
         so background conversation does not cost a model call per word.
         """
         text = self._with_fragment(text)
-        if self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
+        if self.dictation is not None or self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
             return
@@ -376,6 +416,9 @@ class Agent:
 
     async def submit(self, task: str, source: str = "typed") -> None:
         """Entry point for every request. Voice goes through the addressing check first."""
+        if source == "voice" and self.dictation is not None:
+            await self._dictate(task)
+            return
         if source == "voice":
             joined = self._with_fragment(task)
             self.fragment = None
@@ -553,6 +596,66 @@ class Agent:
             turns.append(follow)
             record.turns.append(follow)
         return "Stopped after too many rounds"
+
+    # -- dictation
+
+    def start_dictation(self, translate_to: str | None = None, style: str | None = None) -> None:
+        self.dictation = Dictation(translate_to, style)
+        label = "Dictating" + (f" → {translate_to}" if translate_to else "")
+        self.bus.emit("title", text=label)
+        self.bus.emit("dictation", active=True, translate_to=translate_to)
+
+    def stop_dictation(self) -> None:
+        if self.dictation is not None:
+            self.dictation = None
+            self.bus.emit("dictation", active=False)
+            self.bus.emit("state", state="done", detail="Dictation finished")
+
+    async def _dictate(self, phrase: str) -> None:
+        """One spoken phrase while dictating: typed (translated, cleaned up), an edit of earlier text, or the end."""
+        dictation = self.dictation
+        if dictation is None:
+            return
+        async with dictation.lock:  # phrases arrive faster than the model answers: keep their order
+            started = time.monotonic()
+            translate = (f"Translate it into {dictation.translate_to} if it is in another language."
+                         if dictation.translate_to else "Keep the language the user speaks.")  # fmt: skip
+            system = DICTATION_SYSTEM.replace("{translate}", translate)
+            if dictation.style:
+                system += f"\nStyle of the text: {dictation.style}."
+            prompt = f"Text so far (its end):\n{dictation.typed[-1500:]}\n\nSpoken phrase:\n{phrase}"
+            try:
+                reply = await self.planner.quick(system, prompt, None, self.settings.model_speed)
+            except Exception as error:  # noqa: BLE001
+                self.bus.emit("say", id="dictation-error", text=f"Dictation failed: {error}"[:200])
+                return
+            action = _first_json(reply) or {"text": reply.strip()}
+            if action.get("end"):
+                self.stop_dictation()
+                return
+            if action.get("command"):
+                self.stop_dictation()
+                await self.submit(str(action["command"]), "voice")
+                return
+            if isinstance(action.get("edit"), dict):
+                find, replace = str(action["edit"].get("find", "")), str(action["edit"].get("replace", ""))
+                done = await asyncio.to_thread(self.desktop.replace_text, find, replace)
+                if done:
+                    dictation.typed = dictation.typed.replace(find, replace, 1)
+                else:
+                    self.bus.emit("say", id="dictation-edit", text=f"I could not find “{find[:60]}” in the text")
+                self.bus.emit("dictated", kind="edit", find=find, replace=replace, ok=done,
+                              ms=round((time.monotonic() - started) * 1000))  # fmt: skip
+                return
+            text = "\n" if action.get("newline") else str(action.get("text", ""))
+            if not text:
+                return
+            if dictation.typed and not dictation.typed.endswith((" ", "\n")) and not text.startswith((" ", "\n")) \
+                    and text[0] not in ".,!?;:)»”":  # fmt: skip
+                text = " " + text
+            await asyncio.to_thread(self.desktop.type_text, text)
+            dictation.typed += text
+            self.bus.emit("dictated", kind="text", text=text, ms=round((time.monotonic() - started) * 1000))
 
     def _surprise(self, item: Action, frontmost: str | None, version: int) -> str | None:
         """A change the step should not have caused: another app jumping forward, a window from a third app."""

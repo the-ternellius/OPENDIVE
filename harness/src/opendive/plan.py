@@ -225,6 +225,9 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 raise PlanError(f"recolor color must be one of {COLORS}")
             return {"id": _text(raw, "id", required=False, limit=40), "text": _text(raw, "text", required=False, limit=200),
                     "color": color}  # fmt: skip
+        case "dictate":
+            return {"translate_to": _text(raw, "translate_to", required=False, limit=40),
+                    "style": _text(raw, "style", required=False, limit=80)}  # fmt: skip
         case "note":
             items = raw.get("items", [])
             if not isinstance(items, list) or not all(isinstance(i, str) for i in items) or len(items) > 30:
@@ -273,6 +276,7 @@ ACTION_KINDS = (
     "erase",
     "recolor",
     "note",
+    "dictate",
 )
 
 
@@ -388,4 +392,6 @@ def describe(action: Action) -> str:
             return f"Color “{_short(a.get('id') or a.get('text') or 'drawing')}” {a['color']}"
         case "note":
             return f"Note “{_short(a.get('title') or a['id'])}”"
+        case "dictate":
+            return "Dictation" + (f" → {a['translate_to']}" if a.get("translate_to") else "")
     return action.kind

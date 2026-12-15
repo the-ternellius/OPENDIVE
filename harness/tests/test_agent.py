@@ -547,3 +547,43 @@ async def test_a_note_is_a_list_kept_on_screen_and_ticked_off():
     notes = [e for e in events if e["type"] == "note"]
     assert notes[-1]["items"] == ["Reply to Anna", "Unzip", "Call mom"] and notes[-1]["done"] == [0]
     assert "[done] Reply to Anna" in "\n".join(agent.executor.drawings_digest())
+
+
+async def test_dictation_types_phrases_edits_by_voice_and_ends():
+    agent, desktop, planner, events, _ = make([['{"title":"Email"}', '{"do":"dictate","translate_to":"English"}',
+                                                 '{"done":"dictating"}']])
+    replies = iter(['{"text":"Hi Anna!"}', '{"text":"The demo is ready."}',
+                    '{"edit":{"find":"Hi Anna!","replace":"Dear Anna,"}}', '{"end":true}'])
+    prompts = []
+
+    async def quick(system, text, image, speed):
+        prompts.append((system, text))
+        return next(replies)
+
+    planner.quick = quick
+    replaced = []
+    desktop.replace_text = lambda find, replace: replaced.append((find, replace)) or True
+    await agent.run("I'll dictate an email to Anna in English")
+    assert agent.dictation is not None
+    for phrase in ["Привет, Анна!", "Демо готово.", "в начале напиши лучше Dear Anna", "хватит"]:
+        await agent.submit(phrase, "voice")
+    assert [what for _, what in desktop.log] == ["type Hi Anna!", "type  The demo is ready."]
+    assert replaced == [("Hi Anna!", "Dear Anna,")]
+    assert agent.dictation is None
+    assert "Translate it into English" in prompts[0][0]
+    assert "Dear Anna" not in prompts[0][1] and "Hi Anna!" in prompts[1][1]  # the model sees what is written so far
+    assert planner.calls == 1  # the phrases were not planned as tasks
+
+
+async def test_a_command_during_dictation_ends_it_and_runs():
+    agent, desktop, planner, events, _ = make([['{"title":"Note"}', '{"do":"dictate"}', '{"done":"dictating"}'],
+                                                ['{"title":"Send"}', '{"do":"key","keys":["cmd","enter"]}', '{"done":"sent"}']])
+
+    async def quick(system, text, image, speed):
+        return '{"command":"send it"}'
+
+    planner.quick = quick
+    await agent.run("take a note")
+    await agent.submit("ok send it", "voice")
+    await agent.running
+    assert agent.dictation is None and planner.calls == 2

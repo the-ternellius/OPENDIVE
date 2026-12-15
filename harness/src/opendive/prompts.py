@@ -59,6 +59,11 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    by its visible text in double quotes plus its kind and location, one target per instruction, no final period.
    For scrolling: "Scroll down until \\"Pricing\\" is visible". "end":"status" plays until the hand reports the
    task complete (up to ~3 targets); the default "release" ends at the first button release.
+   {"do":"dictate","translate_to":"English"}   dictation: put the caret where the text goes first (press the
+   field), then this line; the user's next phrases are typed there as they speak (translated if translate_to is
+   given, cleaned up), "at the beginning write X instead" edits what is written, and it ends when they say they
+   are done or give a command ("send it"). Use it for "I'll dictate", "write what I say", or a long message the
+   user starts saying. "style" (optional): e.g. "formal email".
 6. {"do":"annotate","shape":"circle","target":"Layer Mask","text":"This one","id":"mask","color":"coral"}
    draw on the user's screen, over any app. shapes: circle, box, underline, highlight, arrow, line, label (a card),
    text (big handwritten words, no card). Where: target = element label, or "x","y","w","h" in screen points,
