@@ -30,8 +30,11 @@ TAKEOVER_SIGNAL_S = 0.3
 HAND_GRACE_S = 4.0
 REPEAT_STEP_TIMEOUT_S = 5.0  # one gesture of a pointer repeat
 STALE_WINDOW_PT = 6.0  # a window that moved or resized by more than this since the screenshot makes sx/sy stale
-REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"
-REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "1") != "0"  # the reflex's own window stream (reflex_capture.py)  # repeats by the reflex (opendive/reflex.py); 0 turns it off
+REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex (opendive/reflex.py); 0 turns it off
+# The reflex's own in-process window stream (reflex_capture.py): measured slower than the capture child's frames
+# (13x13 click test: 486 hits, 115 ms avg vs 885 hits, 60 ms), its frame copies compete with the reflex for the
+# interpreter. Off unless OPENDIVE_REFLEX_STREAM=1.
+REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -237,7 +240,10 @@ class Executor:
         if action.kind in MOUSE_KINDS:  # keyboard and accessibility steps never fight the user's mouse
             await self._wait_user_idle()
         self.step_app = frontmost
-        if action.kind in CLICKING_KINDS and frontmost and not action.args.get("outside"):
+        # presses of this step stay in its app; a press that falls back to the vision hand must not keep the app of
+        # an older step (it once checked a Blender dialog against Safari, from a click test before it)
+        self.pointer_app = None if action.args.get("outside") else frontmost
+        if (action.kind in CLICKING_KINDS or action.kind == "paste") and frontmost and not action.args.get("outside"):
             front = await asyncio.to_thread(self.desktop.frontmost_app)
             if front is not None and front.name != frontmost and front.name not in SELF_APP_NAMES:
                 return StepResult(False, f"{front.name} is in front, not {frontmost}: nothing was clicked (the screen "
@@ -688,6 +694,13 @@ class Executor:
             await asyncio.to_thread(self.desktop.press_keys, ["enter"])
         self.elements = []
         return f"typed {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
+
+    async def do_paste(self, a: dict) -> str:
+        await asyncio.to_thread(self.desktop.paste_text, a["text"])
+        if a["enter"]:
+            await asyncio.to_thread(self.desktop.press_keys, ["enter"])
+        self.elements = []
+        return f"pasted {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
 
     async def do_key(self, a: dict) -> str:
         await asyncio.to_thread(self.desktop.press_keys, a["keys"])

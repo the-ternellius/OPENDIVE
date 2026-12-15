@@ -769,3 +769,16 @@ async def test_done_with_open_parts_on_the_checklist_is_sent_back_once():
     assert summary == "Made a snowman" and planner.calls == 2
     pushed = planner.seen_turns[1][-1].text
     assert "still has open parts" in pushed and "[ ] head" in pushed
+
+
+async def test_paste_puts_long_text_through_the_clipboard_and_a_press_keeps_its_own_app():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    pasted = []
+    desktop.paste_text = lambda text: pasted.append(text)
+    result = await agent.executor.run(parse_item({"do": "paste", "text": "import bpy\nprint(1)", "enter": True}), "Finder")
+    assert result.ok and pasted == ["import bpy\nprint(1)"] and "pasted 19 characters" in result.detail
+    agent.executor.pointer_app = "Safari"  # left over from an older pointer step
+    await agent.executor.run(parse_item({"do": "key", "keys": ["cmd", "n"]}), "Finder")
+    assert agent.executor.pointer_app == "Finder"

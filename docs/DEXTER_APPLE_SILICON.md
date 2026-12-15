@@ -73,7 +73,27 @@ front stop it.
 | **reflex, 60 fps capture, background window guard, verify every 60** | **546** | **96 ms** | 546 of 558 |
 | same, while another app used 250% CPU (load average 10), default 1x client clock | 488 | 113 ms | 488 of 497 |
 | the whole of Pip from a typed request (Claude pressed Start, the hand and the reflex clicked) | 488 | 111 ms | 488 of 490 |
+| reflex, vision-hand check every 20 s, sub-ms size check, 13x13 | **885** | **60 ms** (median 46) | 885 of 888 |
+| same with the reflex's own in-process window stream (slower: its frame copies compete with the reflex) | 486 | 115 ms (median 78) | 486 of 488 |
+| same, 16x16 grid (the grid the open-source numbers below use) | 699 | 77 ms (median 62) | 699 of 702 |
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
+
+Runs vary with what else the Mac is doing: the same code gave 885 hits at 60 ms and, while another app compiled and
+ran tests (load average 12), 629 hits at 87 ms.
+
+Published results of others on this test (average reaction):
+
+| Project | How it clicks | Avg. reaction | Hits / min |
+|---|---|---|---|
+| Nexting Realtime (Nexting-ai/open-skydive) | colour search only, no model | 26 ms | ~2,237 |
+| Rikinshah787/open-skydive reflex (M5) | colour blob, no model | 42 ms | 1,442 |
+| **OPENDIVE (base M3, 60 Hz)** | **a model finds the target once, the reflex repeats it by its look** | **60 ms** | **885** |
+| Cua Driver (in Nexting's runs) | — | 118 ms | 507 |
+| Skydive Fastest / Default | a model | 178 / 276 ms | 322 / 210 |
+| ChatGPT Computer Use | a model per click | 4,656 ms | 12 |
+
+So OPENDIVE is the fastest that finds its target with a model, and third overall behind two colour detectors; their
+machines and grids differ (Nexting does not say which Mac; Rikinshah uses an M5).
 
 Per reflex click: the frame reaches the harness ~5.5 ms after capture, matching and checks take ~5.5 ms, the guard
 and the click ~0.1 ms; the rest is the screen and the capture.

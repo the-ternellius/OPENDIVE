@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import Quartz
-from AppKit import NSRunningApplication, NSURL, NSWorkspace
+from AppKit import NSPasteboard, NSPasteboardTypeString, NSRunningApplication, NSURL, NSWorkspace
 from ApplicationServices import (
     AXIsProcessTrusted,
     AXUIElementCopyElementAtPosition,
@@ -700,6 +700,21 @@ def type_text(text: str, chunk: int = 20, gap_s: float = 0.0, front_pid=_front_p
         if index < len(lines) - 1:
             still_there(-1)  # never press Enter into another app
             press_keys(["enter"])
+
+
+def paste_text(text: str, restore_after_s: float = 0.6) -> None:
+    """Put text on the clipboard, press cmd+v, then put the user's clipboard back (plain text, which is what most
+    clipboards hold; anything else on it is left as the pasted text after a warning in the log)."""
+    board = NSPasteboard.generalPasteboard()
+    previous = board.stringForType_(NSPasteboardTypeString)
+    board.clearContents()
+    board.setString_forType_(text, NSPasteboardTypeString)
+    time.sleep(0.03)
+    press_keys(["cmd", "v"])
+    time.sleep(restore_after_s)  # the app reads the clipboard when it handles cmd+v
+    board.clearContents()
+    if previous is not None:
+        board.setString_forType_(previous, NSPasteboardTypeString)
 
 
 def press_code(code: int, flags: int = 0) -> None:

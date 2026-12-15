@@ -98,6 +98,23 @@ def learn(bgra: np.ndarray, x: float, y: float) -> Target | None:
     return Target(patch, scale, w, h, flat)
 
 
+def fast_len(n: int) -> int:
+    """The smallest length >= n with no prime factor above 5: FFTs of such lengths are fast; a prime length (a 499
+    pixel wide window searched every 3 pixels) took ~10x longer."""
+    best = None
+    f5 = 1
+    while f5 < 2 * n:
+        f35 = f5
+        while f35 < 2 * n:
+            f235 = f35
+            while f235 < n:
+                f235 *= 2
+            best = f235 if best is None or f235 < best else best
+            f35 *= 3
+        f5 *= 5
+    return best or n
+
+
 def _box_sums(values: np.ndarray, h: int, w: int) -> np.ndarray:
     """Sums of every h x w window (valid positions only)."""
     integral = np.zeros((values.shape[0] + 1, values.shape[1] + 1), dtype=np.float64)
@@ -118,13 +135,18 @@ def find(bgra: np.ndarray, target: Target, region: tuple[int, int, int, int] | N
     ih, iw = image.shape[:2]
     if ih < th or iw < tw:
         return None
-    shape = (ih, iw)
-    correlation = np.zeros((ih - th + 1, iw - tw + 1), dtype=np.float64)
-    for c in range(3):
-        spectrum = np.fft.rfft2(image[..., c], shape) * np.conj(np.fft.rfft2(target.patch[..., c], shape))
-        correlation += np.fft.irfft2(spectrum, shape)[: ih - th + 1, : iw - tw + 1]
-    energy = _box_sums((image.astype(np.float64) ** 2).sum(axis=2), th, tw)
-    ssd = energy - 2 * correlation + float((target.patch.astype(np.float64) ** 2).sum())
+    color = target.patch.reshape(-1, 3).mean(axis=0)
+    if target.flat and float(np.abs(target.patch - color).max()) <= COLOR_TOLERANCE:
+        # one color: the distance of each window to it is a box sum of per-pixel distances (no FFT, ~1 ms)
+        ssd = _box_sums(((image - color) ** 2).sum(axis=2, dtype=np.float64), th, tw)
+    else:
+        shape = (fast_len(ih), fast_len(iw))  # zero padding: the valid positions read below are unchanged
+        correlation = np.zeros((ih - th + 1, iw - tw + 1), dtype=np.float64)
+        for c in range(3):
+            spectrum = np.fft.rfft2(image[..., c], shape) * np.conj(np.fft.rfft2(target.patch[..., c], shape))
+            correlation += np.fft.irfft2(spectrum, shape)[: ih - th + 1, : iw - tw + 1]  # (padded: no wrap-around)
+        energy = _box_sums((image.astype(np.float64) ** 2).sum(axis=2), th, tw)
+        ssd = energy - 2 * correlation + float((target.patch.astype(np.float64) ** 2).sum())
     rmse = np.sqrt(np.maximum(ssd, 0) / (th * tw * 3))
     best = np.unravel_index(int(np.argmin(rmse)), rmse.shape)
     best_rmse = float(rmse[best])

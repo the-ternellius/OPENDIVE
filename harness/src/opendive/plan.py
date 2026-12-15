@@ -158,6 +158,11 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             if "x" not in raw or "y" not in raw:
                 raise PlanError("click needs sx/sy (screenshot pixels) or x/y (screen points)")
             return {"x": _number(raw, "x", 0, -100000, 100000), "y": _number(raw, "y", 0, -100000, 100000), **common}
+        case "paste":
+            text = raw.get("text")
+            if not isinstance(text, str) or text == "":
+                raise PlanError("paste needs non-empty 'text'")
+            return {"text": text[:200000], "enter": bool(raw.get("enter", False))}
         case "type":
             text = raw.get("text")
             if not isinstance(text, str) or text == "":
@@ -289,6 +294,7 @@ ACTION_KINDS = (
     "pointer",
     "click",
     "type",
+    "paste",
     "key",
     "menu",
     "scroll",
@@ -397,6 +403,8 @@ def describe(action: Action) -> str:
             return f"Click at {round(a['x'])}, {round(a['y'])}"
         case "type":
             return f"Type “{_short(a['text'])}”"
+        case "paste":
+            return f"Paste {len(a['text'])} characters"
         case "key":
             return "Press " + "+".join(a["keys"])
         case "menu":
