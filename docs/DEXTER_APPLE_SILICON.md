@@ -114,6 +114,11 @@ three warm-up hits, as Nexting reports it):
 |---|---|---|---|
 | from the paint (Rikinshah787's src/bench.rs) | **27.0 ms** (median 23.4) | 1,760, 1 miss | Rikinshah787 reflex: 42 ms (on an M5) |
 | from the draw command (Nexting's blue-grid method) | **31.3 ms** (median 30.5) | 1,787, 1 miss | Nexting Realtime: 26.4 ms (Mac not given); Cua Driver: 118 ms |
+| from the draw command, coarser search for one-colour targets (find 0.6-1.2 ms) | 30.7 ms (median 26.5) | 1,840, 1 miss | as above |
+
+A test window that repainted on the display link (vsync) instead of a 120 Hz timer made the from-the-paint clock worse
+(33.7 ms: painting moved to the start of each frame, further from its display) and the other no better: not kept.
+Between runs on the same quiet Mac the average moves by about ±3 ms, mostly in the screen and delivery links.
 
 The reflex itself takes 2-3 ms; the rest is the screen (from the draw command until the frame is captured), the
 capture's delivery and macOS's delivery of the click, and they grow with whatever else the Mac is doing.

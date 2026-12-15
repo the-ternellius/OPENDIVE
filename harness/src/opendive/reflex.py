@@ -91,6 +91,8 @@ def learn(bgra: np.ndarray, x: float, y: float) -> Target | None:
         return None
     scale = int(min(4, max(1, min(w, h) // 10)))
     if flat:  # keep to the inside: the frame is searched every `scale` pixels, so its grid rarely meets the edges
+        # one colour needs no detail: ~6 samples a side find it as surely, with a quarter of the work or less
+        scale = int(min(8, max(1, min(w, h) // 6)))
         left, top, right, bottom = left + scale, top + scale, right - scale, bottom - scale
     patch = rgb(bgra[top:bottom:scale, left:right:scale]).astype(np.float32)
     if patch.shape[0] < 3 or patch.shape[1] < 3:
