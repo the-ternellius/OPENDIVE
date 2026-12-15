@@ -248,18 +248,12 @@ class LinkServer:
             return
         executor = self.agent.executor
         executor.reset([])
-        times, ok, why = [], 0, None
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline and not executor.stopped.is_set():
-            started = time.monotonic()
-            result = await executor.run(Action("pointer", {"instruction": instruction, "end": "release",
-                                                           "timeout_s": min(5.0, max(0.5, deadline - started))}), app)  # fmt: skip
-            times.append(round((time.monotonic() - started) * 1000))
-            ok += result.ok
-            if not result.ok and ("is in front, not" in result.detail or "outside" in result.detail):
-                why = result.detail  # the test page is not where the clicks go any more: stop at once
-                break
-        self.bus.emit("debug_pointer_loop", ok=why is None, actions=len(times), succeeded=ok, ms=times, detail=why)
+        # the same repeating pointer step Pip plans for "keep clicking X", so this measures what Pip does
+        result = await executor.run(Action("pointer", {"instruction": instruction, "end": "release", "timeout_s": 5.0,
+                                                       "repeat_s": max(1.0, seconds), "outside": False}), app)  # fmt: skip
+        times = list(executor.repeat_ms)
+        self.bus.emit("debug_pointer_loop", ok=result.ok, actions=len(times), succeeded=len(times), ms=times,
+                      detail=result.detail)  # fmt: skip
 
     async def test_hand(self, message: dict) -> None:
         """Play one pointer instruction through the VLA and report how long it took (Settings → Hands → Test)."""

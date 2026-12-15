@@ -163,37 +163,3 @@ def test_a_small_change_away_from_the_cursor_is_a_new_screen():
     far = base.copy()
     far[[index_of(3, 4), index_of(3, 5), index_of(4, 4)]] = 1.0  # a small square that appeared elsewhere
     assert not cache.same_frame(Frame(far))
-
-
-def test_a_ticking_counter_away_from_the_aim_keeps_the_frame_but_a_jumped_target_does_not():
-    import numpy as np
-
-    fast = load_fast()
-    height, width = 36, 54
-
-    class Frame:
-        def __init__(self, patches):
-            self.patches, self.height, self.width = patches, height, width
-
-    def index_of(row, col):
-        group = (row // 2) * (width // 2) + col // 2
-        return group * 4 + (row % 2) * 2 + col % 2
-
-    base = np.zeros((height * width, 4), dtype=np.float32)
-    cache = fast.PrefixCache()
-    cache.frame_patches = base.copy()
-    cache.computed_at = fast.time.monotonic()
-    cache.computed_task = cache.task = "Click the blue square"
-    cache.cursor = cache.computed_cursor = (0.1, 0.9)  # row 32, column 5
-    cache.note_target("Click the blue square", (0.5, 0.5))  # heading for the square at row 18, column 27
-    counter = base.copy()
-    counter[[index_of(33, 40), index_of(33, 41)]] = 1.0  # "Clicks / min" ticking, far from cursor and square
-    assert cache.same_frame(Frame(counter)) and cache.same_frame(Frame(counter))
-    assert not cache.same_frame(Frame(counter))  # only MAX_FAR_REUSE steps in a row
-    cache.far_reuse = 0
-    jumped = counter.copy()
-    jumped[[index_of(18, 27), index_of(18, 28)]] = 1.0  # the square left the place the hand was heading for
-    assert not cache.same_frame(Frame(jumped))
-    cache.note_target("Click something else", (0.5, 0.5))  # an aim from another instruction protects nothing
-    cache.cursor = cache.computed_cursor = None
-    assert not cache.same_frame(Frame(counter))

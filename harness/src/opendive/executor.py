@@ -134,6 +134,7 @@ class Executor:
         self.elements: list[Any] = []
         self.step_app: str | None = None  # the app the running step was planned on
         self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
+        self.repeat_ms: list[int] = []  # how long each gesture of the last pointer repeat took, settle included
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
@@ -430,6 +431,7 @@ class Executor:
         deadline = started + a["repeat_s"]
         until = a.get("until")
         done, misses, why = 0, 0, "time is up"
+        self.repeat_ms = []
         while not self.stopped.is_set():
             if until:
                 met, _ = await asyncio.to_thread(self._condition, until)
@@ -444,9 +446,13 @@ class Executor:
                 if front is None or front.name != self.pointer_app and front.name not in SELF_APP_NAMES:
                     why = f"{front.name if front else 'nothing'} came to the front"
                     break
+            begun = time.monotonic()
             try:
                 await self._pointer(a["instruction"], min(REPEAT_STEP_TIMEOUT_S, max(1.0, left)), a["end"])
                 done, misses = done + 1, 0
+                if self.settings.pace.settle_s:  # as after any step: the next look must see what this click did
+                    await self._settle(self.settings.pace.settle_s)
+                self.repeat_ms.append(round((time.monotonic() - begun) * 1000))
             except StepFailed as failure:
                 if str(failure) == "stopped" or "is in front" in str(failure) or "interrupted" in str(failure):
                     raise

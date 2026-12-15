@@ -54,6 +54,14 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | hand alone, clock 2x, frames without the cursor (60 s) | 66 | 894 ms | 66 of 67; all 124 steps re-encoded the frame: the page's "Clicks / min" counter changes every step |
 | the whole of Pip from a typed request, before pointer "repeat_s" | 0 | — | Claude listed 28 pixel clicks from one screenshot; the square had moved |
 | the whole of Pip, pointer "repeat_s" | 51 | 852 ms | 51 of 88: its instruction said where the square was ("in the center") |
+| hand alone, frame kept through far ticks (up to 64 patches, 2 steps) | 54 | 1,089 ms | 54 of 123: a click and the square's jump (at the cursor and far away) were taken for ticks, so the next gesture pressed the old spot; rolled back |
+| same, but no reuse after a press or for mixed changes | 42 in 42 s | 968 ms | 42 of 51, no faster; rolled back |
+| pointer "repeat_s" without the settle between clicks | 57 | 1,027 ms | 57 of 91: the next look saw the screen from before the click; fixed (it settles like any step) |
+
+Not adopted yet: the prefix check compared the whole text-token bank, including the cursor rows' timestamps that
+come after the frame and change with every step's timing, so live the frame was never reused. Comparing only the
+tokens the prefix uses fixes that (checked: same output as a fresh run), but on this page every frame changes
+anyway, and the reuse it allows did not make clicks faster live.
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
 
 A click takes ~1.04 s inside the gesture: ~400 ms for the first step on a new frame (Neural Engine frame encoding plus the
