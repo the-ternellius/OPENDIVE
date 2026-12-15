@@ -145,6 +145,7 @@ async def _serve(settings: Settings, local_dexter: bool, dry_run: bool = False) 
         agent.executor.hand = DryHand()
         agent.hand = None
     link = LinkServer(settings, agent, bus, demo=settings.provider == "demo")
+    agent.voice_answer = link.voice_answer
     link_holder["link"] = link
     if local_dexter and settings.dexter_url:
         asyncio.create_task(asyncio.to_thread(_start_local_dexter))

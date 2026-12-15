@@ -336,11 +336,17 @@ final class AppController: NSObject, NSApplicationDelegate {
             state.annotations.removeAll()
         case "confirm_request":
             state.confirm = ConfirmRequest(id: event["id"] as? String ?? "", label: event["label"] as? String ?? "",
-                                           reason: event["reason"] as? String ?? "")
+                                           reason: event["reason"] as? String ?? "",
+                                           countdown: event["countdown_s"] as? Double)
             NSSound(named: "Tink")?.play()
             panel.makeKey()  // Return = Continue, Esc = Stop
         case "confirm_closed":
-            if state.confirm?.id == event["id"] as? String { state.confirm = nil }
+            if state.confirm?.id == event["id"] as? String {
+                state.confirm = nil
+                releaseKeyboard()
+            }
+        case "confirm_hold":
+            if state.confirm?.id == event["id"] as? String { state.confirm?.held = true }
         case "metrics":
             state.lastMetrics = Self.formatMetrics(event)
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in

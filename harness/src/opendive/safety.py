@@ -49,3 +49,10 @@ def review_reason(action: Action, frontmost_app: str | None) -> str | None:
             if a.get("enter") and any(name in app for name in MESSAGING_APPS):
                 return f"Enter sends the message in {frontmost_app}"
     return None
+
+
+def review_label(label: str | None) -> str | None:
+    """Review a click by the label of what is under it ("Send", "Delete"), for clicks given as coordinates."""
+    if label and (match := WORDS.search(label)) is not None:
+        return f"it would {match.group(0).lower()}"
+    return None

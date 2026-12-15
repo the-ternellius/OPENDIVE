@@ -98,38 +98,69 @@ struct ConfirmCard: View {
     var request: ConfirmRequest
     var onAnswer: (Bool) -> Void
 
+    private var counting: Bool { request.countdown != nil && !request.held }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Review before I continue")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
-            Text(request.label)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-            Text(request.reason.prefix(1).uppercased() + request.reason.dropFirst())
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.7))
-            HStack(spacing: 8) {
-                Spacer()
-                Button { onAnswer(false) } label: {
-                    Text("Stop").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
-                        .background(Capsule().fill(.white.opacity(0.14)))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                Button { onAnswer(true) } label: {
-                    HStack(spacing: 4) {
-                        Text("Continue")
-                        Image(systemName: "return")
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !counting)) { timeline in
+            let total = request.countdown ?? 0
+            let left = max(0, total - timeline.date.timeIntervalSince(request.shownAt))
+            VStack(alignment: .leading, spacing: 10) {
+                Text(heading(left: left))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Text(request.label)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(request.reason.prefix(1).uppercased() + request.reason.dropFirst())
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.7))
+                if request.countdown != nil {
+                    GeometryReader { geo in
+                        Capsule().fill(.white.opacity(0.12))
+                            .overlay(alignment: .leading) {
+                                Capsule().fill(Palette.amber)
+                                    .frame(width: geo.size.width * (request.held ? 1 : left / max(total, 0.1)))
+                            }
                     }
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(Capsule().fill(.white))
+                    .frame(height: 4)
                 }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.defaultAction)
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button { onAnswer(false) } label: {
+                        Text("Stop").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(Capsule().fill(.white.opacity(0.14)))
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    if request.countdown != nil {
+                        Button { onAnswer(true) } label: {
+                            HStack(spacing: 4) {
+                                Text("Send now")
+                                Image(systemName: "arrow.right.to.line")
+                            }
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(Capsule().fill(.white))
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.tab, modifiers: [])
+                        Button("") { onAnswer(true) }.keyboardShortcut(.defaultAction).hidden().frame(width: 0)
+                    } else {
+                        Button { onAnswer(true) } label: {
+                            HStack(spacing: 4) {
+                                Text("Continue")
+                                Image(systemName: "return")
+                            }
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .background(Capsule().fill(.white))
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.defaultAction)
+                    }
+                }
             }
         }
         .padding(14)
@@ -137,6 +168,12 @@ struct ConfirmCard: View {
         .background(RoundedRectangle(cornerRadius: 18).fill(Color.black.opacity(0.94)))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.amber.opacity(0.6), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+    }
+
+    private func heading(left: Double) -> String {
+        guard request.countdown != nil else { return "Review before I continue" }
+        if request.held { return "Paused - Tab or say “send”, Esc to stop" }
+        return "Sending in \(Int(left.rounded(.up))) s - Tab sends now, Esc stops"
     }
 }
 

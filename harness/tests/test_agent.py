@@ -483,3 +483,34 @@ async def test_an_unexpected_app_jumping_forward_stops_the_plan_and_replans():
     assert planner.calls == 2
     follow_up = planner.seen_turns[1][-1].text
     assert "unexpectedly" in follow_up and "SecurityAgent" in follow_up
+
+
+async def test_pointer_steps_fail_fast_when_dexter_is_down():
+    agent, desktop, planner, events, _ = make([['{"title":"Drag"}', '{"do":"pointer","instruction":"Drag the card"}',
+                                                 '{"done":"x"}'], ['{"title":"Drag"}', '{"done":"gave up"}']])
+
+    class DownHand:
+        def ready(self):
+            return False
+
+        def ensure_open(self):
+            raise RuntimeError("connection refused")
+
+        def phase(self):
+            return "failed: connection refused"
+
+    agent.executor.hand = DownHand()
+    started = time.monotonic()
+    await agent.run("drag the card")
+    assert time.monotonic() - started < 3  # not the half-minute wait for a server that is down
+    fail = next(e for e in events if e["type"] == "step" and e.get("status") == "fail")
+    assert "not ready" in fail["detail"] and "sx/sy" in fail["detail"]
+
+
+async def test_a_click_by_pixels_on_send_is_still_reviewed():
+    agent, desktop, planner, events, asked = make([['{"title":"Send"}', '{"do":"click","x":120,"y":110}', '{"done":"ok"}']],
+                                                  confirm_answer=False)
+    desktop.label_at = lambda x, y: "Send"
+    await agent.run("send it")
+    assert asked == ["Click at 120, 110"]  # the user was asked, and declined
+    assert desktop.log == []

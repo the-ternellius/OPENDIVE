@@ -25,6 +25,7 @@ import Quartz
 from AppKit import NSRunningApplication, NSURL, NSWorkspace
 from ApplicationServices import (
     AXIsProcessTrusted,
+    AXUIElementCopyElementAtPosition,
     AXUIElementCopyAttributeValue,
     AXUIElementCopyMultipleAttributeValues,
     AXUIElementCreateApplication,
@@ -227,7 +228,28 @@ def frontmost_app() -> AppInfo | None:
     running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
     if running is None:
         return None
+    if running.bundleIdentifier() == SELF_BUNDLE:  # our own panel took the keyboard (a review card): look past it
+        behind = _app_behind_self()
+        if behind is not None:
+            return behind
     return AppInfo(str(running.localizedName() or ""), int(pid), running.bundleIdentifier())
+
+
+SELF_BUNDLE = "dev.opendive.app"
+
+
+def _app_behind_self() -> AppInfo | None:
+    """The app of the frontmost normal window that is not OPENDIVE's."""
+    options = Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements
+    for info in Quartz.CGWindowListCopyWindowInfo(options, Quartz.kCGNullWindowID) or []:
+        if info.get("kCGWindowLayer", 1) != 0:
+            continue
+        pid = int(info.get("kCGWindowOwnerPID", 0))
+        running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if running is None or running.bundleIdentifier() == SELF_BUNDLE or running.activationPolicy() != 0:
+            continue
+        return AppInfo(str(running.localizedName() or ""), pid, running.bundleIdentifier())
+    return None
 
 
 def running_apps(limit: int = 20) -> list[str]:
@@ -318,6 +340,34 @@ def _enable_web_accessibility(pid: int) -> None:
     if bundle.startswith(CHROMIUM_BUNDLES):
         error = AXUIElementSetAttributeValue(app_element(pid), "AXManualAccessibility", True)
         log.info("web accessibility for %s: %s", bundle, "on" if error == 0 else f"error {error}")
+
+
+def is_chromium(pid: int) -> bool:
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    bundle = str(running.bundleIdentifier() or "").lower() if running is not None else ""
+    return bundle.startswith(CHROMIUM_BUNDLES)
+
+
+def prefers_real_click(element: Element) -> bool:
+    """Chromium reports AXPress on web buttons as done without running the page's click handler: click instead."""
+    if element.frame is None or element.role in FOCUS_ROLES:
+        return False
+    error, pid = AXUIElementGetPid(element.ref, None)
+    if error != 0 or not is_chromium(int(pid)):
+        return False
+    x, y = element.center
+    width, height = main_display_size()
+    return 0 <= x < width and MENU_BAR_H <= y < height  # visible on the main display
+
+
+def label_at(x: float, y: float) -> str | None:
+    """The accessibility label of whatever is under a screen point (to review a click by its target)."""
+    error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
+    if error != 0 or element is None:
+        return None
+    parts = [_string(_attr(element, name), 200) for name in ("AXTitle", "AXDescription", "AXValue")]
+    label = " ".join(part for part in parts if part)
+    return label or None
 
 
 def snapshot(pid: int) -> list[Element]:

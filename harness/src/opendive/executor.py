@@ -8,6 +8,7 @@ everything else: native macOS calls (LaunchServices, CGEvent unicode typing, AX 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import logging
 import threading
@@ -19,13 +20,14 @@ from typing import Any
 from opendive.config import Settings
 from opendive.events import EventBus
 from opendive.plan import Action
-from opendive.safety import review_reason
+from opendive.safety import review_label, review_reason
 
 log = logging.getLogger(__name__)
 
 IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
-HAND_GRACE_S = 4.0  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
+HAND_GRACE_S = 4.0
+HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
 Confirm = Callable[[str, str, str], Awaitable[bool]]  # (id, step label, reason) -> approved
@@ -136,6 +138,12 @@ class Executor:
     async def run(self, action: Action, frontmost: str | None) -> StepResult:
         step_id = f"s{next(self.ids)}"
         reason = review_reason(action, frontmost)
+        if reason is None and action.kind == "click":  # a click on "Send" by its pixels is still a send
+            label_at = getattr(self.desktop, "label_at", None)
+            if label_at is not None:
+                with contextlib.suppress(Exception):
+                    x, y = self._click_point(action.args)
+                    reason = review_label(await asyncio.to_thread(label_at, x, y))
         if reason is not None:
             self.bus.emit("state", state="confirming", detail=action.label)
             approved = await self.confirm(step_id, action.label, reason)
@@ -186,6 +194,16 @@ class Executor:
     async def _pointer(self, instruction: str, timeout_s: float, end: str) -> str:
         if self.hand is None:
             raise StepFailed("no vision hand: Dexter-1 is off (set OPENDIVE_DEXTER_URL)")
+        if hasattr(self.hand, "ready") and not self.hand.ready():
+            # fail in a second rather than wait for a server that is down: the planner then clicks by screenshot
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(asyncio.to_thread(self.hand.ensure_open), HAND_READY_WAIT_S)
+            deadline = time.monotonic() + HAND_READY_WAIT_S
+            while not self.hand.ready() and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            if not self.hand.ready():
+                raise StepFailed(f"the vision hand (Dexter-1) is not ready ({self.hand.phase()}); "
+                                 "click what you see with sx/sy instead")  # fmt: skip
         for attempt in range(2):
             self.pointer_interrupted.clear()
             stop = threading.Event()
@@ -275,7 +293,9 @@ class Executor:
         if element is not None and element.center is not None:
             x, y = element.center
             self._cursor(x, y, "click")
-            if a["count"] == 1 and await asyncio.to_thread(self.desktop.press, element):
+            real_click = getattr(self.desktop, "prefers_real_click", lambda e: False)
+            if a["count"] == 1 and not await asyncio.to_thread(real_click, element) \
+                    and await asyncio.to_thread(self.desktop.press, element):  # fmt: skip
                 self.elements = []
                 return f'pressed {element.short_role} "{element.label}" via accessibility'
             await asyncio.to_thread(self.desktop.click, x, y, "left", a["count"])
@@ -330,13 +350,15 @@ class Executor:
         self.elements = []
         return detail
 
-    async def do_click(self, a: dict) -> str:
+    def _click_point(self, a: dict) -> tuple[float, float]:
         if "sx" in a:
             if self.points_per_pixel is None:
                 raise StepFailed("no screenshot to map sx/sy from; use x/y in screen points")
-            x, y = a["sx"] * self.points_per_pixel[0], a["sy"] * self.points_per_pixel[1]
-        else:
-            x, y = a["x"], a["y"]
+            return a["sx"] * self.points_per_pixel[0], a["sy"] * self.points_per_pixel[1]
+        return a["x"], a["y"]
+
+    async def do_click(self, a: dict) -> str:
+        x, y = self._click_point(a)
         self._cursor(x, y, "click")
         await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
         self.elements = []

@@ -25,6 +25,11 @@ struct ConfirmRequest: Identifiable, Equatable {
     let id: String
     let label: String
     let reason: String
+    /// Sending goes by itself after this many seconds unless stopped (Skydive's timer); nil = wait for a yes.
+    var countdown: Double? = nil
+    var shownAt = Date()
+    /// The user started talking: the countdown paused and waits for Tab, "send" or Esc.
+    var held = false
 }
 
 struct AgentCursor: Equatable {

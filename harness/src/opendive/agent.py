@@ -244,6 +244,7 @@ class Agent:
         self.fragment: tuple[str, float] | None = None  # a voice phrase cut off by a pause, waiting for the rest
         self.fragment_timer: asyncio.Task | None = None
         self.work_app: str | None = None  # the app Pip last acted in
+        self.voice_answer: Any | None = None  # set by the UI server: speech that answers a pending review
         self.chatter_streak = 0  # voice phrases in a row that were not for Pip
         self.last_accepted_at = 0.0
         executor.player = self._play
@@ -406,6 +407,8 @@ class Agent:
             if verdict is addressing.Verdict.STOP and self.busy():
                 self.stop()
                 return
+            if self.busy() and self.voice_answer is not None and self.voice_answer(task):
+                return  # "send it" while a send waits for review
             # idle: "pause it" / "stop the music" is a request about the screen, so the planner decides
             if verdict is addressing.Verdict.FOR_ME:
                 task = addressing.strip_name(task)

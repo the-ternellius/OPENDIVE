@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 from typing import Any
 
 import websockets
@@ -29,6 +30,28 @@ from opendive.planner import make_planner
 log = logging.getLogger(__name__)
 
 CONFIRM_TIMEOUT_S = 120.0
+SEND_COUNTDOWN_S = 5.0  # sending waits this long for an objection, then goes (Skydive's timer); Tab sends now
+_SENDING = re.compile(r"\b(send|sends|submit|submits|post|publish|tweet|reply|share|invite)\b", re.IGNORECASE)
+_APPROVE = re.compile(
+    r"^(?:(?:hey )?pip[,!]?\s*)?(?:send(?: it)?(?: now)?|go(?: ahead)?|yes|yeah|yep|ok(?:ay)?|do it|sure|"
+    r"отправ\w*|да|давай|го|ок|ага)[.!]*$",
+    re.IGNORECASE,
+)
+
+
+_NEVER_BY_ITSELF = re.compile(
+    r"\b(pay|payment|buy|purchase|order|checkout|transfer|withdraw|donate|delete|remove|erase|trash|wipe|format|"
+    r"uninstall|sign|agree|accept|book|reserve|subscribe)\b|оплат|купи|покуп|заказ|перевод|перевес|удал|стере|подпис",
+    re.IGNORECASE,
+)
+
+
+def countdown_for(reason: str, label: str = "") -> float | None:
+    """Sending gets a countdown that goes on its own; money, deleting or signing always waits for an explicit yes."""
+    text = f"{label} {reason}"
+    if _NEVER_BY_ITSELF.search(text) or not _SENDING.search(text):
+        return None
+    return SEND_COUNTDOWN_S
 STATUS_EVERY_S = 1.0
 
 
@@ -43,6 +66,7 @@ class LinkServer:
         self.prewarm_on_configure = True
         self.clients: set[ServerConnection] = set()
         self.pending: dict[str, asyncio.Future[bool]] = {}
+        self.held: set[str] = set()  # countdowns paused because the user started talking
         self.last_status: dict[str, Any] | None = None
 
     # -- confirmation round-trip (the executor awaits this)
@@ -53,14 +77,41 @@ class LinkServer:
             return False
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.pending[step_id] = future
-        self.bus.emit("confirm_request", id=step_id, label=label, reason=reason)
+        countdown = countdown_for(reason, label)
+        self.bus.emit("confirm_request", id=step_id, label=label, reason=reason, countdown_s=countdown)
         try:
+            if countdown is not None:
+                try:
+                    return await asyncio.wait_for(asyncio.shield(future), countdown)
+                except TimeoutError:
+                    if step_id not in self.held:
+                        return True  # nobody objected in time: send
             return await asyncio.wait_for(future, CONFIRM_TIMEOUT_S)
         except TimeoutError:
             return False
         finally:
             self.pending.pop(step_id, None)
+            self.held.discard(step_id)
             self.bus.emit("confirm_closed", id=step_id)
+
+    def voice_answer(self, text: str) -> bool:
+        """Speech while a step waits for review: "send" / "да" approves at once (True: the phrase is used up).
+
+        Anything else pauses a running countdown, so a correction or the room's chatter never lets a message go
+        out by itself; the phrase is then handled as a request after the step (False).
+        """
+        if not self.pending:
+            return False
+        if _APPROVE.match(" ".join(text.lower().split())):
+            for future in self.pending.values():
+                if not future.done():
+                    future.set_result(True)
+            return True
+        for step_id in self.pending:
+            if step_id not in self.held:
+                self.held.add(step_id)
+                self.bus.emit("confirm_hold", id=step_id)
+        return False
 
     # -- status
 
