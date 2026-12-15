@@ -616,3 +616,28 @@ async def test_a_background_wait_runs_its_follow_up_while_other_work_goes_on(mon
     assert planner.calls == 3 and agent.watches == []
     assert [what for _, what in desktop.log] == ["type hello", "key cmd+o"]
     assert "Waiting in the background" in planner.seen_turns[1][-1].text
+
+
+async def test_drawings_go_when_the_user_switches_to_another_app_but_notes_stay():
+    from opendive.watcher import ScreenWatcher
+
+    agent, desktop, planner, events, _ = make([['{"title":"Mark"}', '{"do":"annotate","shape":"circle","x":1,"y":1,"id":"c"}',
+                                                 '{"do":"note","id":"todo","items":["a"]}', '{"done":"ok"}']])
+    agent.watcher = ScreenWatcher(desktop)
+    agent.watcher.listeners.append(agent._on_screen_change)
+    agent.watcher.poll()
+    await agent.submit("circle it and keep a note", "typed")
+    await agent.running
+    desktop.front = FakeApp("Claude", pid=5)  # the user goes to another app
+    await asyncio.to_thread(agent.watcher.poll)
+    await asyncio.sleep(0.05)
+    assert agent.executor.drawings == {} and "todo" in agent.executor.notes
+    clear = [e for e in events if e["type"] == "clear_annotations"]
+    assert clear and clear[-1].get("keep_notes") is True
+
+
+async def test_clearing_all_drawings_also_removes_notes():
+    agent, desktop, planner, events, _ = make([['{"title":"Note"}', '{"do":"note","id":"todo","items":["a"]}',
+                                                 '{"do":"clear_annotations"}', '{"done":"ok"}']])
+    await agent.run("note then clear")
+    assert agent.executor.notes == {}

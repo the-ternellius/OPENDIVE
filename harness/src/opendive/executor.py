@@ -111,6 +111,9 @@ class Executor:
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
         self.watch_starter: Any = None  # set by the agent: a background wait that runs a follow-up task
         self.drawings: dict[str, dict] = {}  # what is drawn on screen now, by id
+        self.drawings_app: str | None = None  # the app the drawings were made over
+        self.current_task = 0  # counted by the agent, one per request
+        self.drawings_task = -1  # the request that made the drawings
         self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
@@ -417,6 +420,9 @@ class Executor:
         drawing = {"shape": a["shape"], "rect": [round(v, 1) for v in rect], "text": a.get("text"),
                    "color": a.get("color", "coral"), "to": a.get("to")}  # fmt: skip
         self.drawings[annotation_id] = drawing  # same id = a new version of that drawing (edit in place)
+        front = await asyncio.to_thread(self.desktop.frontmost_app)
+        self.drawings_app = front.name if front is not None else None
+        self.drawings_task = self.current_task
         self.focus = (rect[0] + rect[2] / 2, rect[1] + rect[3])
         self.bus.emit("annotate", id=annotation_id, **drawing)
         return f"drew {a['shape']} {annotation_id}"
@@ -466,8 +472,17 @@ class Executor:
 
     async def do_clear_annotations(self, a: dict) -> str:
         self.drawings.clear()
+        self.notes.clear()
+        self.drawings_app = None
         self.bus.emit("clear_annotations")
-        return "cleared"
+        return "cleared drawings and notes"
+
+    def clear_drawings_only(self) -> None:
+        """Drawings sit on the screen in fixed places: once the user leaves that app they point at the wrong things."""
+        if self.drawings:
+            self.drawings.clear()
+            self.bus.emit("clear_annotations", keep_notes=True)
+        self.drawings_app = None
 
     def drawings_digest(self) -> list[str]:
         """What Pip has drawn and keeps on screen, so the planner can edit, recolor or erase one piece of it."""

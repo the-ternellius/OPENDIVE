@@ -236,7 +236,12 @@ final class AppController: NSObject, NSApplicationDelegate {
         link.onConnection = { [weak self] up in
             guard let self else { return }
             self.state.connected = up
-            if up { self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed]) }
+            if up {
+                // a (re)started harness remembers no drawings: show none, so nothing is left over from a past run
+                self.state.annotations.removeAll()
+                self.state.notes.removeAll()
+                self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed])
+            }
             self.rebuildMenu()
         }
         link.onEvent = { [weak self] event in self?.handle(event) }
@@ -358,6 +363,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 }
             }
         case "clear_annotations":
+            if event["keep_notes"] as? Bool != true { state.notes.removeAll() }
             state.annotations.removeAll()
         case "confirm_request":
             state.confirm = ConfirmRequest(id: event["id"] as? String ?? "", label: event["label"] as? String ?? "",

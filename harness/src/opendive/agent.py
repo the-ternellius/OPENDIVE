@@ -297,6 +297,9 @@ class Agent:
     def __init__(self, settings: Settings, planner: Planner, executor: Executor, desktop: Any, hand: Any | None,
                  bus: EventBus, long_term: LongTermMemory | None = None, watcher: Any | None = None) -> None:  # fmt: skip
         self.watcher = watcher  # live log of screen changes (watcher.ScreenWatcher)
+        self.loop: asyncio.AbstractEventLoop | None = None
+        if watcher is not None:
+            watcher.listeners.append(self._on_screen_change)
         self.settings = settings
         self.planner = planner
         self.executor = executor
@@ -359,6 +362,18 @@ class Agent:
         self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
                                                    work_app=self.work_app, recent=self._recent(),
                                                    drawings=self.executor.drawings_digest(), waiting=self._waiting())
+
+    def _on_screen_change(self, change: Any) -> None:
+        """(watcher thread) Another app came forward: drawings made over the old one would point at the wrong
+        things now, so they go (notes stay: they are not tied to a place)."""
+        executor = self.executor
+        if change.kind != "front" or not executor.drawings or change.app == executor.drawings_app:
+            return
+        if self.busy() and executor.drawings_task == executor.current_task:
+            return  # the plan in progress drew them and is moving between apps on purpose
+        loop = self.loop
+        if loop is not None:
+            loop.call_soon_threadsafe(executor.clear_drawings_only)
 
     def _recent(self) -> list[str] | None:
         return self.watcher.recent() if self.watcher is not None else None
@@ -455,6 +470,7 @@ class Agent:
 
     async def submit(self, task: str, source: str = "typed") -> None:
         """Entry point for every request. Voice goes through the addressing check first."""
+        self.loop = asyncio.get_running_loop()
         if source == "voice" and self.dictation is not None:
             await self._dictate(task)
             return
@@ -522,6 +538,7 @@ class Agent:
     async def run(self, task: str, source: str = "typed", spec: Speculation | None = None) -> str:
         metrics = Metrics()
         self.stop_requested = False
+        self.executor.current_task += 1
         accepted_before = self.last_accepted_at
         self.executor.focus = None
         self.bus.emit("task", text=task, source=source)

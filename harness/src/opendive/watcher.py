@@ -50,6 +50,7 @@ class ScreenWatcher:
         self._poll_lock = threading.Lock()  # the background thread and the agent (right after a step) both poll
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.listeners: list[Any] = []  # called with each Change (from the watcher's thread)
 
     def start(self) -> ScreenWatcher:
         self._thread = threading.Thread(target=self._run, name="screen-watcher", daemon=True)
@@ -108,6 +109,11 @@ class ScreenWatcher:
                 self.changes[-1] = change
             else:
                 self.changes.append(change)
+        for listener in list(self.listeners):
+            try:
+                listener(change)
+            except Exception:  # noqa: BLE001
+                log.debug("watch listener failed", exc_info=True)
 
     def since(self, version: int) -> list[Change]:
         """Changes logged after `version` (the value of .version at some earlier moment)."""
