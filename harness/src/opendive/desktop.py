@@ -300,7 +300,28 @@ def collect(root: Any, *, budget_s: float = SNAPSHOT_BUDGET_S, max_nodes: int = 
     return found
 
 
+CHROMIUM_BUNDLES = ("com.google.chrome", "company.thebrowser.", "com.brave.", "com.microsoft.edgemac",
+                    "com.vivaldi.", "com.operasoftware.", "org.chromium.")  # fmt: skip
+_web_accessibility_on: set[int] = set()
+
+
+def _enable_web_accessibility(pid: int) -> None:
+    """Chromium browsers expose a page's elements only to assistive apps that ask (AXManualAccessibility).
+
+    Without it a web page is one opaque area, so buttons and links on it cannot be found or pressed by name.
+    """
+    if pid in _web_accessibility_on:
+        return
+    _web_accessibility_on.add(pid)
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    bundle = str(running.bundleIdentifier() or "").lower() if running is not None else ""
+    if bundle.startswith(CHROMIUM_BUNDLES):
+        error = AXUIElementSetAttributeValue(app_element(pid), "AXManualAccessibility", True)
+        log.info("web accessibility for %s: %s", bundle, "on" if error == 0 else f"error {error}")
+
+
 def snapshot(pid: int) -> list[Element]:
+    _enable_web_accessibility(pid)
     window = focused_window(pid)
     return collect(window) if window is not None else []
 

@@ -79,7 +79,8 @@ def _work_window(desktop: Any, work_app: str, front: Any) -> list[str]:
     return lines + (described or ["(no accessibility elements)"])
 
 
-def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None) -> ScreenContext:
+def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,
+          recent: list[str] | None = None) -> ScreenContext:
     started = time.monotonic()
     app = desktop.frontmost_app()
     elements = desktop.snapshot(app.pid) if app is not None else []
@@ -101,6 +102,9 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         for window in windows[:25]:
             where = "" if window.on_screen else " (hidden: other Space or minimized)"
             lines.append(f'{window.app} - "{window.title}"{where}')
+    if recent:
+        lines.append("## Recent screen changes (oldest first)")
+        lines.extend(recent)
     lines.append(f"Mouse at: {round(mouse[0])},{round(mouse[1])}")
     image = None
     if with_image:
@@ -124,5 +128,6 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     return ScreenContext("\n".join(lines), image, elements, app.name if app else None, points_per_pixel=scale)
 
 
-async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None) -> ScreenContext:
-    return await asyncio.to_thread(build, desktop, hand, with_image=with_image, work_app=work_app)
+async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,
+                      recent: list[str] | None = None) -> ScreenContext:
+    return await asyncio.to_thread(build, desktop, hand, with_image=with_image, work_app=work_app, recent=recent)

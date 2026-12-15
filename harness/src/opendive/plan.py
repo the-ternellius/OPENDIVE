@@ -199,6 +199,13 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             return args
         case "clear_annotations":
             return {}
+        case "wait_for":
+            args = {key: _text(raw, key, required=False, limit=200) for key in ("title", "element", "gone", "app")}
+            if not any(args.values()):
+                raise PlanError("wait_for needs a title, an element, a gone element or an app")
+            args["role"] = _text(raw, "role", required=False, limit=40)
+            args["timeout_s"] = _number(raw, "timeout_s", 3.0, 0.2, 15.0)
+            return args
     raise PlanError(f"unknown action {kind!r}")
 
 
@@ -220,6 +227,7 @@ ACTION_KINDS = (
     "hold",
     "annotate",
     "clear_annotations",
+    "wait_for",
 )
 
 
@@ -315,11 +323,14 @@ def describe(action: Action) -> str:
         case "spotlight":
             return f"Spotlight “{_short(a['query'])}”"
         case "focus_window":
-            return f"Switch to “{_short(a['title'])}”"
+            return f"Switch to “{_short(a.get('title') or a.get('app') or 'window')}”"
         case "hold":
             return "Hold " + "+".join(a["keys"]) + f" {a['seconds']:g}s"
         case "arrange_window":
-            return f"Move “{_short(a.get('title') or 'window')}” {a['position']}"
+            return f"Move “{_short(a.get('title') or a.get('app') or 'window')}” {a['position']}"
+        case "wait_for":
+            what = a.get("element") or a.get("title") or a.get("app") or f"{a.get('gone')} to go"
+            return f"Wait for “{_short(what)}”"
         case "play":
             return f"Play: {_short(a['goal'])}"
         case "annotate":

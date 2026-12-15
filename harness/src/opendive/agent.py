@@ -218,7 +218,8 @@ class Speculation:
 
 class Agent:
     def __init__(self, settings: Settings, planner: Planner, executor: Executor, desktop: Any, hand: Any | None,
-                 bus: EventBus, long_term: LongTermMemory | None = None) -> None:  # fmt: skip
+                 bus: EventBus, long_term: LongTermMemory | None = None, watcher: Any | None = None) -> None:  # fmt: skip
+        self.watcher = watcher  # live log of screen changes (watcher.ScreenWatcher)
         self.settings = settings
         self.planner = planner
         self.executor = executor
@@ -271,7 +272,10 @@ class Agent:
 
     async def _prefetch(self) -> None:
         self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
-                                                   work_app=self.work_app)
+                                                   work_app=self.work_app, recent=self._recent())
+
+    def _recent(self) -> list[str] | None:
+        return self.watcher.recent() if self.watcher is not None else None
 
     async def _context(self, metrics: Metrics, *, fresh: bool = False) -> screen.ScreenContext:
         cached = self.prefetched
@@ -283,7 +287,7 @@ class Agent:
                 return cached
         started = time.monotonic()
         built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
-                                         work_app=self.work_app)
+                                         work_app=self.work_app, recent=self._recent())
         metrics.context_ms.append(round((time.monotonic() - started) * 1000))
         return built
 

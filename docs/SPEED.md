@@ -16,4 +16,8 @@ The honest truth about Dexter: according to its authors, one VLA step takes 700 
 
 8. **Acting before the last word.** Every partial transcript is planned (a few plans a second at most), and safe first steps (open an app or a page, bring a window forward) start before you finish talking. The on-device tinyasr recognizer ends a phrase about 0.3 s after the last word instead of waiting for a fixed silence.
 
+9. **A live log of the screen instead of a video.** A background watcher (four looks a second, a few ms each) records which app came forward, which windows opened or closed and what page or document a window now shows. The planner gets the log with every request, so it knows what happened between requests, including what the user did.
+10. **Waiting for what the plan expects, not asking the model again.** `wait_for` returns within ~60 ms of a title, button or link appearing, so a multi-step plan runs in one model round instead of a "check" round per screen.
+11. **Web pages as elements.** Chromium browsers (Dia, Chrome, Arc, Brave, Edge) expose a page's links and buttons only to assistive apps that ask; OPENDIVE asks (`AXManualAccessibility`). "Open the setup guide" on GitHub went from 5.6 s and two model rounds (a screenshot click) to 0.36 s (the link pressed by name in 7 ms).
+
 Measured numbers for OPENDIVE and for Skydive are in [SKYDIVE_TIMING.md](SKYDIVE_TIMING.md).

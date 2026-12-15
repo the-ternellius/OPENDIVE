@@ -56,7 +56,9 @@ def build(settings: Settings, *, dry_run: bool = False, link_confirm=None):
 
     confirm = link_confirm or (approve_dry if dry_run else ask_terminal)
     executor = Executor(settings, desktop, hand, bus, lambda *a: confirm(*a), user_mouse)
-    agent = Agent(settings, planner, executor, desktop, hand, bus)
+    from opendive.watcher import ScreenWatcher
+
+    agent = Agent(settings, planner, executor, desktop, hand, bus, watcher=ScreenWatcher(desktop).start())
     return agent, bus
 
 

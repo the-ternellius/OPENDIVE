@@ -291,6 +291,40 @@ class Executor:
             return f"not in the accessibility tree; {detail}"
         raise StepFailed(f'no element labelled "{a["target"]}" and no vision hand')
 
+    async def do_wait_for(self, a: dict) -> str:
+        """Wait for something the plan expects (a title, an element, an app in front) instead of a check round."""
+        started = time.monotonic()
+        deadline = started + a["timeout_s"]
+        detail = "waiting"
+        while not self.stopped.is_set():
+            met, detail = await asyncio.to_thread(self._condition, a)
+            if met:
+                self.elements = []
+                return f"{detail} after {round((time.monotonic() - started) * 1000)} ms"
+            if time.monotonic() >= deadline:
+                raise StepFailed(f"still not there after {a['timeout_s']:g} s: {detail}")
+            await asyncio.sleep(0.06)
+        raise StepFailed("stopped")
+
+    def _condition(self, a: dict) -> tuple[bool, str]:
+        def norm(text: str | None) -> str:
+            return " ".join((text or "").lower().split())
+
+        front = self.desktop.frontmost_app()
+        if a.get("app") and (front is None or norm(a["app"]) not in norm(front.name)):
+            return False, f"{front.name if front else 'nothing'} is in front"
+        if a.get("title"):
+            title = self.desktop.window_title(front.pid) if front is not None else ""
+            if norm(a["title"]) not in norm(title):
+                return False, f'the window is "{title}"'
+        if a.get("element") or a.get("gone"):
+            elements = self.desktop.snapshot(front.pid) if front is not None else []
+            if a.get("element") and self.desktop.find(a["element"], a.get("role"), elements) is None:
+                return False, f'no "{a["element"]}" yet'
+            if a.get("gone") and self.desktop.find(a["gone"], a.get("role"), elements) is not None:
+                return False, f'"{a["gone"]}" is still there'
+        return True, "there"
+
     async def do_pointer(self, a: dict) -> str:
         detail = await self._pointer(a["instruction"], a["timeout_s"], a["end"])
         self.elements = []
