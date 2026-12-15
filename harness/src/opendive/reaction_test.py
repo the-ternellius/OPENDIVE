@@ -124,7 +124,10 @@ class Board(NSView):
 
     def finish_(self, timer):
         self.running = False
-        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(5.0, NSApp, "terminate:", None, False)
+        # the application object as it is now: the module's NSApp was bound before it existed (None), so test windows
+        # stayed open, each repainting 120 times a second, and slowed the window server for every run after them
+        NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            5.0, NSApplication.sharedApplication(), "terminate:", None, False)
         self.setNeedsDisplay_(True)
         self.show()
         counted = self.reactions[self.skip:]  # after the warm-up hits, as Nexting averages
