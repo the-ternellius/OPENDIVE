@@ -149,6 +149,27 @@ does, and OPENDIVE averages 16.6. One refresh (8.3 ms) cannot be reached here. A
 75 Hz display is less than one of its refreshes (13.3 ms), so their Mac or macOS delivers frames sooner than this one.
 Only running both agents on the same Mac compares them.
 
+Nexting's 26.43 ms, link by link, from their own per-click data (docs/blue-grid/nexting-60s.csv in
+Nexting-ai/open-skydive):
+- Their presentation times lie on a 13.33 ms grid, so their run was on a 75 Hz display. This Mac's is 120 Hz.
+- Median times per link:
+
+  | Link | Nexting Realtime (75 Hz) | OPENDIVE (120 Hz) |
+  |---|---|---|
+  | draw command to the agent having the frame | 21.1 ms | 19.8 ms |
+  | deciding | 0.8 ms | 0.7 ms |
+  | sending the click to the window receiving it | 1.9 ms | 4.4 ms |
+  | reaction | median 24.4, mean 26.4 | median 25.0, mean 26.8-28.3 over runs |
+
+- The click's 4.4 ms here is the window server. A posted click got its event timestamp 3.1 ms after OPENDIVE sent it,
+  then took 1.1 ms in the window. The timestamps cluster 4.4-5.4 ms after a refresh, whenever the click was sent.
+  OPENDIVE clicks right after seeing a frame, which is when the window server, at 55-65% CPU from the other open apps,
+  is composing the next one.
+- Posting the click straight to the test window's process (CGEventPostToPid, even with the window number set)
+  never reached its handler.
+- No event tap delays it: the session's taps are listen-only, and SmoothScroll's active taps sit at the HID level
+  and do not take clicks.
+
 On both published timings OPENDIVE now sits at its Mac's floor: 2 frames at 120 Hz on AshtonVaughan's, 3 frames
 (~73% of reactions) on Nexting's, whose window repaints on a timer before the square can show. The remaining
 differences between projects are the Mac and its display rate. A ranking needs each agent run on the same Mac.
