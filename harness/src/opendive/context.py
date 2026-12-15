@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import time
 from dataclasses import dataclass, field
@@ -57,7 +58,28 @@ def _image_size(jpeg: bytes) -> tuple[int, int] | None:
         return None
 
 
-def build(desktop: Any, hand: Any | None, *, with_image: bool) -> ScreenContext:
+MAX_WORK_ELEMENTS = 40
+
+
+def _work_window(desktop: Any, work_app: str, front: Any) -> list[str]:
+    """The window Pip last worked in, when another app (a chat, a terminal) is now in front."""
+    if front is not None and front.name == work_app:
+        return []
+    pid = getattr(desktop, "running_pid", lambda name: None)(work_app)
+    if pid is None:
+        return []
+    title = desktop.window_title(pid)
+    described = describe_elements(desktop.snapshot(pid))[:MAX_WORK_ELEMENTS]
+    first = ({"do": "focus_window", "app": work_app, "title": title[:60]} if title
+             else {"do": "open_app", "app": work_app})  # fmt: skip
+    lines = [f"## Where you last worked: {work_app}" + (f' - window "{title}"' if title else "") + " (behind the "
+             "frontmost app)",
+             f"If the request continues that work, begin with {json.dumps(first, ensure_ascii=False)} and act there "
+             "in the same plan. Its elements (valid once it is in front):"]  # fmt: skip
+    return lines + (described or ["(no accessibility elements)"])
+
+
+def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None) -> ScreenContext:
     started = time.monotonic()
     app = desktop.frontmost_app()
     elements = desktop.snapshot(app.pid) if app is not None else []
@@ -92,10 +114,15 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool) -> ScreenContext:
     described = describe_elements(elements)
     lines.append(f"## Elements of the focused window ({len(described)} shown)")
     lines.extend(described or ["(no accessibility elements - use the screenshot and the vision hand)"])
+    if work_app:
+        try:
+            lines.extend(_work_window(desktop, work_app, app))
+        except Exception:  # noqa: BLE001 - the work window is a hint, never a blocker
+            log.debug("work window %r not readable", work_app)
     log.debug("context built in %.0f ms", (time.monotonic() - started) * 1000)
     scale = locals().get("scale")
     return ScreenContext("\n".join(lines), image, elements, app.name if app else None, points_per_pixel=scale)
 
 
-async def build_async(desktop: Any, hand: Any | None, *, with_image: bool) -> ScreenContext:
-    return await asyncio.to_thread(build, desktop, hand, with_image=with_image)
+async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None) -> ScreenContext:
+    return await asyncio.to_thread(build, desktop, hand, with_image=with_image, work_app=work_app)

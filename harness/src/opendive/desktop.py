@@ -626,15 +626,45 @@ def focus_window(title: str, app: str | None = None) -> str:
 
 
 def _activate(pid: int) -> None:
-    """Bring an app forward in a way macOS honours from a background process (open -a goes through LaunchServices)."""
+    """Bring an app forward from a background process.
+
+    macOS (cooperative activation) can refuse to switch apps while the user works in another one, and `open -a`
+    alone then leaves the target behind. So: the Accessibility "frontmost" attribute first (instant; window
+    switchers use it), then LaunchServices.
+    """
     running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
     if running is None:
+        return
+    if running.isHidden():
+        running.unhide()
+    try:
+        AXUIElementSetAttributeValue(app_element(pid), "AXFrontmost", True)
+    except Exception:  # noqa: BLE001 - fall back to LaunchServices
+        log.debug("AXFrontmost failed for pid %s", pid)
+    if _wait_front(lambda front: front.pid == pid, 0.3):
         return
     bundle = running.bundleURL()
     if bundle is not None:
         subprocess.run(["open", "-a", str(bundle.path())], capture_output=True, timeout=10, check=False)
     else:
         running.activateWithOptions_(0)
+
+
+def running_pid(name: str) -> int | None:
+    """Pid of a running regular app by its name (exact match first, then a containing one)."""
+    wanted = normalize(name)
+    if not wanted:
+        return None
+    loose = None
+    for running in NSWorkspace.sharedWorkspace().runningApplications():
+        if running.activationPolicy() != 0:
+            continue
+        label = normalize(str(running.localizedName() or ""))
+        if label == wanted:
+            return int(running.processIdentifier())
+        if loose is None and label and (wanted in label or label in wanted):
+            loose = int(running.processIdentifier())
+    return loose
 
 
 def displays() -> list[tuple[float, float, float, float]]:
@@ -747,19 +777,24 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
         if app is None:
             raise DesktopError(f"Spotlight did not open {name!r}")
         return app
-    result = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=10, check=False)
-    if result.returncode != 0:
-        log.info("open -a %r failed (%s); trying Spotlight", name, result.stderr.strip())
-        app = spotlight(name, app_wait_s=timeout_s)
-        if app is None:
-            raise DesktopError(f"cannot open {name!r}")
-        return app
-
     def matches(app: AppInfo) -> bool:
         return wanted in normalize(app.name) or normalize(app.name) in wanted
 
-    if not _wait_front(matches, timeout_s):
-        raise DesktopError(f"{name} did not come to the front within {timeout_s:g} s")
+    pid = running_pid(name)
+    if pid is not None:  # already running: raise it (works even while the user is in another app)
+        _activate(pid)
+        if not _wait_front(lambda app: app.pid == pid or matches(app), timeout_s):
+            raise DesktopError(f"{name} is running but did not come to the front within {timeout_s:g} s")
+    else:
+        result = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=10, check=False)
+        if result.returncode != 0:
+            log.info("open -a %r failed (%s); trying Spotlight", name, result.stderr.strip())
+            app = spotlight(name, app_wait_s=timeout_s)
+            if app is None:
+                raise DesktopError(f"cannot open {name!r}")
+            return app
+        if not _wait_front(matches, timeout_s):
+            raise DesktopError(f"{name} did not come to the front within {timeout_s:g} s")
     app = frontmost_app()
     assert app is not None
     window = focused_window(app.pid)
@@ -803,8 +838,11 @@ def open_url(url: str, timeout_s: float = 4.0) -> str:
     if result.returncode != 0:
         raise DesktopError(f"cannot open {url}: {result.stderr.strip()}")
     app_name = normalize(Path(app_path).stem) if app_path else None
-    if app_name:
-        _wait_front(lambda app: normalize(app.name) == app_name, min(2.0, timeout_s))
+    if app_name and not _wait_front(lambda app: normalize(app.name) == app_name, 0.5):
+        pid = running_pid(Path(app_path).stem)
+        if pid is not None:  # the page opened behind the app the user is in: raise the browser ourselves
+            _activate(pid)
+        _wait_front(lambda app: normalize(app.name) == app_name, min(1.5, timeout_s))
     browser = frontmost_app()
     if browser is None:
         return "opened"

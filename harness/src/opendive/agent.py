@@ -44,6 +44,23 @@ log = logging.getLogger(__name__)
 
 PREFETCH_MAX_AGE_S = 1.5
 MAX_PENDING = 3
+FRAGMENT_JOIN_S = 6.0  # a phrase cut off by a pause joins the next one said within this time
+FRAGMENT_WAIT_S = 1.6  # ... and goes alone to the planner if nothing follows
+EARLY_KINDS = frozenset({"open_app", "open_url", "focus_window"})  # safe to start before the user finishes
+SPECULATE_MIN_WORDS = 3
+SPECULATE_MIN_GAP_S = 0.35  # partial transcripts arrive every ~100 ms: plan on the latest a few times a second
+SELF_APPS = frozenset({"OPENDIVE"})
+_CUT_OFF = re.compile(
+    r"(?:[,:]|\b(?:the|a|an|to|and|or|on|in|at|of|for|with|my|your|open|click|find|show|search|go|can|could|would|"
+    r"и|в|во|на|с|со|к|по|для|про|из|открой|нажми|найди|покажи|включи|запусти|можешь|сможешь))\s*$",
+    re.IGNORECASE,
+)
+_UNFINISHED = re.compile(r"incomplete|unfinished|cut off|still (?:speaking|talking)|fragment|not finished", re.I)
+
+
+def looks_cut_off(text: str) -> bool:
+    """A voice phrase that stopped mid-sentence ("could you open the"): wait for the rest instead of guessing."""
+    return bool(_CUT_OFF.search(text.strip()))
 _PARTIAL_SAY = re.compile(r'^\s*\{\s*"say"\s*:\s*"((?:[^"\\]|\\.)*)')
 
 
@@ -55,6 +72,7 @@ class Metrics:
     actions: int = 0
     failures: int = 0
     rounds: int = 0
+    early: int = 0  # steps that ran before the user finished talking
     via: str = "planner"
     context_ms: list[int] = field(default_factory=list)
 
@@ -95,9 +113,14 @@ def _key(text: str) -> str:
 
 
 class Speculation:
-    """A plan started from a partial transcript. It only buffers model output; nothing runs until adopted."""
+    """A plan started from a partial transcript, while the user is still talking.
+
+    Model output is buffered for replay. Safe first steps (open an app or a page, bring a window forward) start at
+    once, like a person reaching for the app while still listening; everything else waits for the final words.
+    """
 
     def __init__(self, agent: Agent, text: str, turns: list[Turn], ctx: screen.ScreenContext) -> None:
+        self.agent = agent
         self.text = text
         self.key = _key(text)
         self.turns = turns
@@ -108,13 +131,58 @@ class Speculation:
         self.finished = False
         self.error: Exception | None = None
         self.new = asyncio.Event()
+        self.adopted = False
+        self.cancelled = False
+        self.early: list[tuple[str, asyncio.Task]] = []  # action lines started before the final transcript
+        self._early_closed = False
+        self._title: str | None = None
+        self._splitter = LineSplitter()
         self.task = asyncio.create_task(self._pull(agent.planner, agent.settings.model_speed))
+
+    def _early_feed(self, chunk: str) -> None:
+        if self._early_closed or self.adopted or self.cancelled:
+            return
+        for line in self._splitter.feed(chunk):
+            try:
+                item = parse_line(line)
+            except PlanError:
+                self._early_closed = True
+                return
+            if item is None or isinstance(item, Say):
+                continue
+            if isinstance(item, Title):
+                self._title = item.text
+                continue
+            if (isinstance(item, Action) and self._title is not None and item.kind in EARLY_KINDS
+                    and not item.sensitive and not self.agent.busy()):  # fmt: skip
+                previous = self.early[-1][1] if self.early else None
+                self.early.append((line, asyncio.create_task(self._run_early(item, previous))))
+                continue
+            self._early_closed = True  # ignore, done, check or a step that must wait for the final words
+            return
+
+    async def _run_early(self, item: Action, previous: asyncio.Task | None) -> Any:
+        try:
+            if previous is not None:
+                await previous
+            if self.cancelled or self.agent.busy():
+                return None
+            if previous is None:
+                self.agent.executor.reset([])
+                if self._title:
+                    self.agent.bus.emit("title", text=self._title)
+            self.agent.bus.emit("early_step", label=item.label)
+            return await self.agent.executor.run(item, None)
+        except Exception:  # noqa: BLE001 - an early step is an optimisation; the adopted plan runs it again
+            log.exception("early step failed: %s", item.label)
+            return None
 
     async def _pull(self, planner: Planner, speed) -> None:
         try:
             async for chunk in planner.stream(self.turns, speed, self.result):
                 self.chunks.append(chunk)
                 self.new.set()
+                self._early_feed(chunk)
         except Exception as error:  # noqa: BLE001 - surfaced on replay
             self.error = error
         finally:
@@ -142,6 +210,8 @@ class Speculation:
         return _key(final_text) == self.key and time.monotonic() - self.started < 20
 
     def cancel(self) -> None:
+        if not self.adopted:
+            self.cancelled = True  # queued early steps do not start; one already running finishes
         if not self.task.done():
             self.task.cancel()
 
@@ -164,6 +234,12 @@ class Agent:
         self.last_reply_at: float | None = None
         self.say_ids = 0
         self.speculation: Speculation | None = None
+        self.spec_started_at = 0.0
+        self.spec_latest: str | None = None
+        self.spec_timer: asyncio.Task | None = None
+        self.fragment: tuple[str, float] | None = None  # a voice phrase cut off by a pause, waiting for the rest
+        self.fragment_timer: asyncio.Task | None = None
+        self.work_app: str | None = None  # the app Pip last acted in
         executor.player = self._play
 
     async def _play(self, goal: str, seconds: float, keys: list[str], stopped) -> str:
@@ -194,7 +270,8 @@ class Agent:
         await asyncio.gather(*jobs, return_exceptions=True)
 
     async def _prefetch(self) -> None:
-        self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision)
+        self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
+                                                   work_app=self.work_app)
 
     async def _context(self, metrics: Metrics, *, fresh: bool = False) -> screen.ScreenContext:
         cached = self.prefetched
@@ -205,7 +282,8 @@ class Agent:
                 metrics.context_ms.append(0)
                 return cached
         started = time.monotonic()
-        built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision)
+        built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
+                                         work_app=self.work_app)
         metrics.context_ms.append(round((time.monotonic() - started) * 1000))
         return built
 
@@ -221,10 +299,31 @@ class Agent:
     def busy(self) -> bool:
         return self.running is not None and not self.running.done()
 
+    def _with_fragment(self, text: str) -> str:
+        if self.fragment is not None and time.monotonic() - self.fragment[1] < FRAGMENT_JOIN_S:
+            return f"{self.fragment[0]} {text}".strip()
+        return text
+
     async def speculate(self, text: str) -> None:
-        """Start planning from a partial voice transcript (the user paused or is finishing the sentence)."""
-        if self.busy() or len(_key(text).split()) < 3:
+        """Plan ahead from a partial voice transcript; called on every partial, a few plans a second at most."""
+        text = self._with_fragment(text)
+        if self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
             return
+        wait = SPECULATE_MIN_GAP_S - (time.monotonic() - self.spec_started_at)
+        if wait > 0:
+            self.spec_latest = text
+            if self.spec_timer is None or self.spec_timer.done():
+                self.spec_timer = asyncio.create_task(self._speculate_later(wait))
+            return
+        await self._start_speculation(text)
+
+    async def _speculate_later(self, wait: float) -> None:
+        await asyncio.sleep(wait)
+        text, self.spec_latest = self.spec_latest, None
+        if text and not self.busy():
+            await self._start_speculation(text)
+
+    async def _start_speculation(self, text: str) -> None:
         if addressing.judge(text) in (addressing.Verdict.NOT_FOR_ME, addressing.Verdict.STOP):
             return
         if self.speculation is not None:
@@ -234,6 +333,7 @@ class Agent:
         if reflexes.match(addressing.strip_name(text)) is not None:
             self.speculation = None  # reflexes are instant anyway
             return
+        self.spec_started_at = time.monotonic()
         ctx = await self._context(Metrics())
         task = addressing.strip_name(text)
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
@@ -253,6 +353,27 @@ class Agent:
 
     async def submit(self, task: str, source: str = "typed") -> None:
         """Entry point for every request. Voice goes through the addressing check first."""
+        if source == "voice":
+            joined = self._with_fragment(task)
+            self.fragment = None
+            if self.fragment_timer is not None:
+                self.fragment_timer.cancel()
+            task = joined
+            if looks_cut_off(task) and not self.busy() and addressing.judge(task) not in (
+                    addressing.Verdict.NOT_FOR_ME, addressing.Verdict.STOP):  # fmt: skip
+                self.fragment = (task, time.monotonic())
+                self.bus.emit("heard", text=task, verdict="waiting")
+                self.fragment_timer = asyncio.create_task(self._flush_fragment(task))
+                return
+        await self._submit_now(task, source)
+
+    async def _flush_fragment(self, text: str) -> None:
+        await asyncio.sleep(FRAGMENT_WAIT_S)
+        if self.fragment is not None and self.fragment[0] == text:
+            self.fragment = None
+            await self._submit_now(text, "voice")
+
+    async def _submit_now(self, task: str, source: str) -> None:
         spec = self._take_speculation(task) if source == "voice" else None
         if spec is None and self.speculation is not None:
             self.speculation.cancel()
@@ -277,6 +398,7 @@ class Agent:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self.running
         if spec is not None and not self.busy():
+            spec.adopted = True
             self.bus.emit("speculation_used", text=task, head_start_ms=round((time.monotonic() - spec.started) * 1000))
         elif spec is not None:
             spec.cancel()
@@ -302,6 +424,8 @@ class Agent:
             summary = await self._run(task, source, metrics, record, spec)
             if summary.startswith("ignored:"):
                 state = "ignored"
+                if source == "voice" and _UNFINISHED.search(summary):
+                    self.fragment = (task, time.monotonic())
         except asyncio.CancelledError:
             state, summary = "stopped", "Stopped"
         except PlannerError as error:
@@ -322,6 +446,7 @@ class Agent:
                 actions=metrics.actions,
                 failures=metrics.failures,
                 rounds=metrics.rounds,
+                early_steps=metrics.early,
                 context_ms=metrics.context_ms,
                 planner=self.planner.name if metrics.via == "planner" else "reflex (no model call)",
                 model_speed=self.settings.model_speed.value,
@@ -449,6 +574,8 @@ class Agent:
                 if spec is not None:
                     spec.cancel()
 
+        early = list(spec.early) if spec is not None else []
+        early_index = 0
         producer = asyncio.create_task(produce())
         try:
             while True:
@@ -499,12 +626,25 @@ class Agent:
                     if metrics.first_action is None:
                         metrics.first_action = time.monotonic()
                         self.bus.emit("state", state="acting")
-                    result = await self.executor.run(item, frontmost)
+                    result = None
+                    if early_index < len(early) and line == early[early_index][0]:
+                        result = await early[early_index][1]  # already started while the user was talking
+                        early_index += 1
+                        if result is not None:
+                            metrics.early += 1
+                    else:
+                        for _, pending in early[early_index:]:
+                            await pending
+                        early_index = len(early)
+                    if result is None:
+                        result = await self.executor.run(item, frontmost)
                     outcome.actions += 1
                     metrics.actions += 1
                     outcome.results.append(f"{item.label}: {'ok' if result.ok else 'FAILED'} - {result.detail}")
+                    front = await asyncio.to_thread(self.desktop.frontmost_app)
+                    if front is not None and front.name not in SELF_APPS:
+                        self.work_app = front.name
                     if item.kind in ("open_app", "open_url", "spotlight", "focus_window"):
-                        front = await asyncio.to_thread(self.desktop.frontmost_app)
                         frontmost = front.name if front is not None else frontmost
                     if not result.ok:
                         metrics.failures += 1

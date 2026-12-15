@@ -210,6 +210,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             if self.state.transcript.isEmpty { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
             self.state.transcript = text
+            // plan ahead on every partial (the harness keeps it to a few plans a second); safe first steps start
+            if text.split(separator: " ").count >= 3 { self.link.send(["type": "speculate", "text": text]) }
             if !self.state.busy { self.state.phase = .listening }
         }
         voice.onFinal = { [weak self] text in

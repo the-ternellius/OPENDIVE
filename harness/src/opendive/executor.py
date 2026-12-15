@@ -43,6 +43,9 @@ class StepFailed(RuntimeError):
     pass
 
 
+MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
+
+
 class UserMouse:
     """Notices the user's own mouse (events from other processes) so OPENDIVE can step aside, like Skydive."""
 
@@ -139,7 +142,8 @@ class Executor:
             self.bus.emit("state", state="acting")
             if not approved:
                 return StepResult(False, "the user declined this step", declined=True)
-        await self._wait_user_idle()
+        if action.kind in MOUSE_KINDS:  # keyboard and accessibility steps never fight the user's mouse
+            await self._wait_user_idle()
         if self.stopped.is_set():
             return StepResult(False, "stopped", stopped=True)
         self.bus.emit("step", id=step_id, label=action.label, kind=action.kind, status="start")
@@ -153,6 +157,8 @@ class Executor:
             log.exception("step %s failed", action.kind)
             result = StepResult(False, f"{type(error).__name__}: {error}", stopped=self.stopped.is_set())
         ms = round((time.monotonic() - started) * 1000)
+        log.info("step %s %s in %d ms: %s - %s", action.kind, "ok" if result.ok else "FAILED", ms, action.label[:80],
+                 result.detail[:160])  # fmt: skip
         self.bus.emit("step", id=step_id, label=action.label, status="ok" if result.ok else "fail", ms=ms,
                       detail=result.detail)  # fmt: skip
         if result.ok and self.settings.pace.settle_s:

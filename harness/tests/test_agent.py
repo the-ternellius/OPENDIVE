@@ -309,18 +309,33 @@ def test_game_decisions_are_sanitised():
     assert parse_decision("I think we should go left", ["left"]) == {"wait": True}
 
 
-async def test_speculation_from_a_partial_transcript_is_adopted_on_the_matching_final():
+async def test_safe_first_step_starts_while_the_user_is_still_talking():
     agent, desktop, planner, events, _ = make(
-        [['{"title":"Note"}', '{"do":"open_app","app":"Notes"}', '{"done":"ok"}']]
+        [['{"title":"Note"}', '{"do":"open_app","app":"Notes"}', '{"do":"type","text":"pizza"}', '{"done":"ok"}']]
     )
     await agent.speculate("write a note about pizza")
-    await asyncio.sleep(0.12)  # the model has started writing while the user finishes the sentence
-    assert desktop.log == []  # nothing runs before the final transcript
+    await asyncio.sleep(0.15)  # the model has written the first step while the user finishes the sentence
+    assert [what for _, what in desktop.log] == ["open Notes"]  # opening an app is safe to start early
     await agent.submit("Write a note about pizza.", "voice")
     await agent.running
     assert planner.calls == 1
-    assert [what for _, what in desktop.log] == ["open Notes"]
+    assert [what for _, what in desktop.log] == ["open Notes", "type pizza"]  # not opened twice; typing waited
     assert any(e["type"] == "speculation_used" for e in events)
+    assert [e for e in events if e["type"] == "metrics"][-1]["early_steps"] == 1
+
+
+async def test_steps_that_change_content_never_start_early():
+    agent, desktop, planner, events, _ = make([['{"title":"Type"}', '{"do":"type","text":"hello"}', '{"done":"ok"}']])
+    await agent.speculate("type hello in the note")
+    await asyncio.sleep(0.15)
+    assert desktop.log == []
+
+
+async def test_nothing_starts_early_when_the_planner_ignores_the_words():
+    agent, desktop, planner, events, _ = make([['{"ignore":"talking to chat"}']])
+    await agent.speculate("chat what do you think")
+    await asyncio.sleep(0.15)
+    assert desktop.log == []
 
 
 async def test_speculation_is_dropped_when_the_final_differs():
@@ -334,4 +349,76 @@ async def test_speculation_is_dropped_when_the_final_differs():
     await asyncio.sleep(0.05)
     await agent.submit("write a note about pizza", "voice")
     await agent.running
-    assert [what for _, what in desktop.log] == ["open Notes"]
+    assert planner.calls == 2
+    assert [what for _, what in desktop.log][-1:] == ["open Notes"]  # the final words decide; nothing repeats
+
+
+async def test_a_phrase_cut_off_by_a_pause_joins_the_next_one():
+    agent, desktop, planner, events, _ = make([['{"title":"Video"}', '{"say":"Opening it"}', '{"done":"ok"}']])
+    await agent.submit("Nice, could you please open the", "voice")
+    assert agent.running is None and planner.calls == 0  # waits for the rest instead of guessing
+    assert any(e["type"] == "heard" and e["verdict"] == "waiting" for e in events)
+    await agent.submit("first video", "voice")
+    await agent.running
+    assert planner.calls == 1
+    request = planner.seen_turns[0][-1].text
+    assert "Nice, could you please open the first video" in request
+
+
+async def test_a_cut_off_phrase_goes_alone_when_nothing_follows(monkeypatch):
+    import opendive.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "FRAGMENT_WAIT_S", 0.05)
+    agent, desktop, planner, events, _ = make([['{"title":"Open"}', '{"say":"Which app?"}', '{"done":"asked"}']])
+    await agent.submit("could you open the", "voice")
+    await asyncio.sleep(0.15)
+    await agent.running
+    assert planner.calls == 1
+
+
+async def test_partial_transcripts_are_planned_a_few_times_a_second_not_on_every_word():
+    agent, desktop, planner, events, _ = make([['{"title":"A"}', '{"done":"a"}'], ['{"title":"B"}', '{"done":"b"}']])
+    for text in ["open the video", "open the video about", "open the video about whales"]:
+        await agent.speculate(text)
+    await asyncio.sleep(0.05)
+    assert planner.calls == 1  # the first one started; the rest wait for the gap
+    await asyncio.sleep(0.5)
+    assert planner.calls == 2
+    assert agent.speculation.text == "open the video about whales"  # the latest words win
+
+
+async def test_pip_remembers_the_app_it_worked_in():
+    agent, desktop, planner, events, _ = make([['{"title":"Notes"}', '{"do":"open_app","app":"Notes"}', '{"done":"ok"}']])
+    await agent.run("open notes and wait")
+    assert agent.work_app == "Notes"
+
+
+def test_context_shows_the_last_work_window_when_another_app_is_in_front():
+    from opendive import context as screen
+
+    desktop = FakeDesktop()
+    desktop.front = FakeApp("Claude", pid=7)
+    desktop.running_pid = lambda name: 42 if name == "Dia" else None
+    ctx = screen.build(desktop, None, with_image=False, work_app="Dia")
+    assert "Where you last worked: Dia" in ctx.text
+    assert '"do": "focus_window", "app": "Dia"' in ctx.text
+    same = screen.build(desktop, None, with_image=False, work_app="Claude")
+    assert "Where you last worked" not in same.text
+
+
+async def test_keyboard_and_app_steps_do_not_wait_for_the_users_mouse():
+    agent, desktop, planner, events, _ = make([['{"title":"Calc"}', '{"do":"open_app","app":"Calculator"}',
+                                                 '{"do":"type","text":"12*12"}', '{"done":"ok"}']])
+
+    class BusyMouse:  # the user keeps moving the mouse the whole time
+        listeners = []
+
+        def taking_over(self):
+            return True
+
+        def idle_for(self):
+            return 0.0
+
+    agent.executor.user_mouse = BusyMouse()
+    await asyncio.wait_for(agent.run("open calculator and type"), 2)
+    assert [what for _, what in desktop.log] == ["open Calculator", "type 12*12"]
