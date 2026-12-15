@@ -34,6 +34,33 @@ def _without_pip(screen):
     return capture.SCK.SCContentFilter.alloc().initWithDisplay_excludingApplications_exceptingWindows_(screen, apps, [])
 
 
+# Frames for the reflex through shared memory (opendive/frame_share.py), written only while it asks for them.
+_share: dict = {}
+
+
+def _offer(slot, pixels, captured_at) -> None:
+    try:
+        writer = _share.get("writer")
+        if writer is None:
+            from opendive import frame_share
+
+            writer = _share["writer"] = frame_share.Writer(frame_share.name_for(os.getppid()), *pixels.shape[:2])
+        writer.offer(pixels, captured_at)
+    except Exception:  # noqa: BLE001 - sharing is an extra; the client's own frames never depend on it
+        _share["writer"] = _share.get("writer")
+
+
+if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
+    from vla_client import screen as _screen
+
+    _stock_put = _screen.FrameSlot.put
+
+    def _put(self, pixels, captured_at):
+        _stock_put(self, pixels, captured_at)
+        _offer(self, pixels, captured_at)
+
+    _screen.FrameSlot.put = _put
+
 if os.environ.get("OPENDIVE_OVERLAY_IN_FRAME", "0") != "1":
     capture.match_display = _match
     capture.whole_display_filter = _without_pip

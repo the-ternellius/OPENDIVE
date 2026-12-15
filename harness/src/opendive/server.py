@@ -224,6 +224,35 @@ class LinkServer:
         stats = await asyncio.to_thread(loop.run, seconds, None, threading.Event())
         self.bus.emit("debug_realtime", summary=stats.summary(time.monotonic() - started))
 
+    async def debug_frame_share(self, seconds: float) -> None:
+        """Read frames from the capture child through shared memory for a few seconds, as the reflex does, and report
+        how many came and how old each was when read (nothing is clicked)."""
+        import os
+
+        from opendive import frame_share
+
+        def run() -> dict:
+            width, height = self.agent.desktop.main_display_size()
+            reader = frame_share.Reader(frame_share.name_for(os.getpid()), (0.0, 0.0, width, height))
+            ages, frames, end = [], 0, time.monotonic() + seconds
+            try:
+                while time.monotonic() < end:
+                    frame = reader.next(0.2)
+                    if frame is not None and frame.number != getattr(run, "last", None):
+                        run.last = frame.number
+                        frames += 1
+                        ages.append((time.monotonic() - frame.at) * 1000)
+            finally:
+                reader.close()
+            ages.sort()
+            return {"ok": frames > 0, "frames": frames, "fps": round(frames / seconds, 1),
+                    "age_ms_median": round(ages[len(ages) // 2], 2) if ages else None}
+
+        try:
+            self.bus.emit("debug_frame_share", **(await asyncio.to_thread(run)))
+        except Exception as error:  # noqa: BLE001
+            self.bus.emit("debug_frame_share", ok=False, detail=f"{type(error).__name__}: {error}")
+
     async def debug_reflex_stream(self, seconds: float) -> None:
         """Stream the front app's window as the reflex would, for a few seconds, and report the frame rate and how
         soon each frame reached this process (nothing is clicked)."""
@@ -453,6 +482,8 @@ class LinkServer:
                 asyncio.create_task(self.debug_realtime(message))
             case "debug_pointer_loop":
                 asyncio.create_task(self.debug_pointer_loop(message))
+            case "debug_frame_share":
+                asyncio.create_task(self.debug_frame_share(float(message.get("seconds", 3))))
             case "debug_reflex_stream":
                 asyncio.create_task(self.debug_reflex_stream(float(message.get("seconds", 3))))
             case "clear_annotations":

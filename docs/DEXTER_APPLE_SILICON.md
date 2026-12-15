@@ -73,7 +73,9 @@ front stop it.
 | **reflex, 60 fps capture, background window guard, verify every 60** | **546** | **96 ms** | 546 of 558 |
 | same, while another app used 250% CPU (load average 10), default 1x client clock | 488 | 113 ms | 488 of 497 |
 | the whole of Pip from a typed request (Claude pressed Start, the hand and the reflex clicked) | 488 | 111 ms | 488 of 490 |
-| reflex, vision-hand check every 20 s, sub-ms size check, 13x13 | **885** | **60 ms** (median 46) | 885 of 888 |
+| reflex, vision-hand check every 20 s, sub-ms size check, 13x13 | 885 | 60 ms (median 46) | 885 of 888 |
+| **reflex, frames through shared memory (0.7 ms to the reflex), check every 30 s, 13x13** | **954** | **54 ms** (median 48) | 954 of 957 |
+| same, 16x16 | 856 | 62 ms (median 54) | 856 of 859 |
 | same with the reflex's own in-process window stream (slower: its frame copies compete with the reflex) | 486 | 115 ms (median 78) | 486 of 488 |
 | same, 16x16 grid (the grid the open-source numbers below use) | 699 | 77 ms (median 62) | 699 of 702 |
 | Skydive Default / Fastest (OpenAI's video) | 210 / 322 | 276 / 178 ms | — |
@@ -87,13 +89,15 @@ Published results of others on this test (average reaction):
 |---|---|---|---|
 | Nexting Realtime (Nexting-ai/open-skydive) | colour search only, no model | 26 ms | ~2,237 |
 | Rikinshah787/open-skydive reflex (M5) | colour blob, no model | 42 ms | 1,442 |
-| **OPENDIVE (base M3, 60 Hz)** | **a model finds the target once, the reflex repeats it by its look** | **60 ms** | **885** |
+| **OPENDIVE (base M3, 60 Hz)** | **a model finds the target once, the reflex repeats it by its look** | **54 ms** | **954** |
 | Cua Driver (in Nexting's runs) | — | 118 ms | 507 |
 | Skydive Fastest / Default | a model | 178 / 276 ms | 322 / 210 |
 | ChatGPT Computer Use | a model per click | 4,656 ms | 12 |
 
 So OPENDIVE is the fastest that finds its target with a model, and third overall behind two colour detectors; their
-machines and grids differ (Nexting does not say which Mac; Rikinshah uses an M5).
+machines and grids differ (Nexting does not say which Mac; Rikinshah uses an M5). On a 60 Hz screen, waiting for the
+next refresh and the capture's own frame of delay take about 25 ms of every reaction before any code runs; a 120 Hz
+screen halves that.
 
 Per reflex click: the frame reaches the harness ~5.5 ms after capture, matching and checks take ~5.5 ms, the guard
 and the click ~0.1 ms; the rest is the screen and the capture.

@@ -35,6 +35,7 @@ REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex 
 # (13x13 click test: 486 hits, 115 ms avg vs 885 hits, 60 ms), its frame copies compete with the reflex for the
 # interpreter. Off unless OPENDIVE_REFLEX_STREAM=1.
 REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
+REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"  # frames through shared memory (frame_share.py)
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -185,7 +186,8 @@ class Executor:
         self.step_app: str | None = None  # the app the running step was planned on
         self.pointer_app: str | None = None  # where the vision hand may press (None: anywhere)
         self.repeat_ms: list[int] = []
-        self._reflex_stream = None  # opendive.reflex_capture.RegionStream while a pointer repeat runs  # how long each gesture of the last pointer repeat took, settle included
+        self._reflex_stream = None  # opendive.reflex_capture.RegionStream while a pointer repeat runs
+        self._frame_reader = None  # opendive.frame_share.Reader while a pointer repeat runs  # how long each gesture of the last pointer repeat took, settle included
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
@@ -541,6 +543,9 @@ class Executor:
         stream, self._reflex_stream = self._reflex_stream, None
         if stream is not None:
             stream.stop()
+        reader, self._frame_reader = self._frame_reader, None
+        if reader is not None:
+            reader.close()
 
     def _reflex_recorder(self, a: dict):
         """A frame recorder for the next gesture when the reflex may take over the repeats: Fast or Balanced pace,
@@ -628,6 +633,18 @@ class Executor:
             self.desktop.click(cx, cy, "left", 1)
 
         frames = self.hand.frame_pixels
+        if REFLEX_SHM and self._frame_reader is None:  # frames from the capture child through shared memory
+            with contextlib.suppress(Exception):
+                from opendive import frame_share
+
+                width, height = await asyncio.to_thread(self.desktop.main_display_size)
+                self._frame_reader = frame_share.Reader(frame_share.name_for(os.getpid()), (0.0, 0.0, width, height))
+                first = await asyncio.to_thread(self._frame_reader.next, 0.3)  # the child starts writing on request
+                if first is None or first.pixels.shape[:2] != final.pixels.shape[:2]:
+                    self._frame_reader.close()
+                    self._frame_reader = None
+        if self._frame_reader is not None:
+            frames = self._frame_reader.next
         if REFLEX_STREAM and region is not None:  # frames of just the app's window, by event, in this process
             if self._reflex_stream is None or self._reflex_stream.region != _rounded(region):
                 await asyncio.to_thread(self._stop_reflex_stream)
