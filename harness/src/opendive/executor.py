@@ -12,6 +12,7 @@ import contextlib
 import itertools
 import logging
 import threading
+import json
 import os
 import time
 from collections.abc import Awaitable, Callable
@@ -35,7 +36,11 @@ REFLEX = os.environ.get("OPENDIVE_REFLEX", "1") != "0"  # repeats by the reflex 
 # (13x13 click test: 486 hits, 115 ms avg vs 885 hits, 60 ms), its frame copies compete with the reflex for the
 # interpreter. Off unless OPENDIVE_REFLEX_STREAM=1.
 REFLEX_STREAM = os.environ.get("OPENDIVE_REFLEX_STREAM", "0") == "1"
-REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"  # frames through shared memory (frame_share.py)
+REFLEX_SHM = os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0"
+# How the reflex clicks. Measured on the native reaction test (time from the click to the window receiving it):
+# move + down + up through the HID stream 9.8 ms, down + up through HID 7.4, through the session stream 6.7;
+# straight to the app (pid) was ignored by the window. full | hid | session | pid
+REFLEX_CLICK = os.environ.get("OPENDIVE_REFLEX_CLICK", "session")  # frames through shared memory (frame_share.py)
 HAND_READY_WAIT_S = 1.0  # how long a pointer step waits for a Dexter session that is not up  # beyond a pointer action's own timeout, before OPENDIVE gives up on the VLA
 LOOKUP_WAIT_S = {"deliberate": 2.0, "balanced": 1.2, "fast": 0.8}
 
@@ -624,6 +629,8 @@ class Executor:
 
         watch = _WindowWatch()
         known = {w["id"] for w in watch.windows}
+        front_now = await asyncio.to_thread(self.desktop.frontmost_app)
+        app_pid = getattr(front_now, "pid", None) if front_now is not None and front_now.name == app else None
 
         def click(cx: float, cy: float) -> None:
             # as the vision hand's guard: only into the planned app. The point must be in the app's window (the search
@@ -637,8 +644,11 @@ class Executor:
                     break
                 if window["layer"] == 0 or window["id"] not in known:
                     raise reflex.Refused(f"the click would land in {window['owner']}, outside {app}")
-            self._cursor(cx, cy, "click")
-            self.desktop.click(cx, cy, "left", 1)
+            if REFLEX_CLICK != "full" and hasattr(self.desktop, "quick_click"):
+                self.desktop.quick_click(cx, cy, REFLEX_CLICK, app_pid)
+            else:
+                self.desktop.click(cx, cy, "left", 1)
+            self._cursor(cx, cy, "click")  # after the click: the overlay's ripple must not cost the click any time
 
         frames = self.hand.frame_pixels
         if REFLEX_SHM and self._frame_reader is None:  # frames from the capture child through shared memory
@@ -669,7 +679,14 @@ class Executor:
             clicks, reason = await asyncio.to_thread(reflex.run, frames, click, target, final, deadline, check, region)
         finally:
             watch.stop()
-        stats = {k: (sorted(v)[len(v) // 2] if v else None) for k, v in reflex.STATS.items()}
+        stats = {k: (sorted(v)[len(v) // 2] if v else None) for k, v in reflex.STATS.items() if k != "clicks"}
+        if os.environ.get("OPENDIVE_REFLEX_DEBUG") == "1":  # every click's times, to line up with a test's own log
+            with contextlib.suppress(Exception):
+                from pathlib import Path
+
+                log_file = Path.home() / "Library/Logs/OPENDIVE/reflex-clicks.jsonl"
+                with log_file.open("a") as out:
+                    out.write(json.dumps(reflex.STATS.get("clicks", [])) + "\n")
         log.info("reflex timings (median ms): %s", stats)
         log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s)", len(clicks), reason, target.width,
                  target.height, "flat" if target.flat else "box", before.pixels.shape, press)  # fmt: skip

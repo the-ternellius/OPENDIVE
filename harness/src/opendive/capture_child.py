@@ -39,6 +39,7 @@ _share: dict = {}
 
 
 def _offer(slot, pixels, captured_at) -> None:
+    captured_at = _share.get("pts") or captured_at  # when ScreenCaptureKit captured it, not when it reached us
     try:
         writer = _share.get("writer")
         if writer is None:
@@ -60,6 +61,19 @@ if os.environ.get("OPENDIVE_FRAME_SHARE", "1") != "0":
         _offer(self, pixels, captured_at)
 
     _screen.FrameSlot.put = _put
+
+    _stock_read = capture.read_complete_frame
+
+    def _read(sample_buffer):
+        try:  # the frame's own presentation time, on the host clock that time.monotonic() also reads
+            import CoreMedia
+
+            _share["pts"] = CoreMedia.CMTimeGetSeconds(CoreMedia.CMSampleBufferGetPresentationTimeStamp(sample_buffer))
+        except Exception:  # noqa: BLE001
+            _share["pts"] = None
+        return _stock_read(sample_buffer)
+
+    capture.read_complete_frame = _read
 
 if os.environ.get("OPENDIVE_OVERLAY_IN_FRAME", "0") != "1":
     capture.match_display = _match

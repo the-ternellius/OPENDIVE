@@ -560,6 +560,24 @@ def glide(x: float, y: float, seconds: float) -> None:
             time.sleep(wait)
 
 
+def quick_click(x: float, y: float, how: str = "hid", pid: int | None = None) -> None:
+    """One left click for the reflex, as fast as macOS delivers it. how: "hid" (the system's input stream, like
+    click), "session" (the login session's stream, one stage later), "pid" (straight to the app's own queue; the
+    pointer is moved separately so the user still sees it)."""
+    if how == "pid" and pid:
+        move(x, y)
+        for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
+            Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
+            Quartz.CGEventPostToPid(pid, event)
+        return
+    tap = Quartz.kCGSessionEventTap if how == "session" else Quartz.kCGHIDEventTap
+    for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):  # a press carries its place: no separate move
+        event = Quartz.CGEventCreateMouseEvent(None, kind, (x, y), Quartz.kCGMouseButtonLeft)
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, 1)
+        Quartz.CGEventPost(tap, event)
+
+
 def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
     if button == "right":
         down, up, which = Quartz.kCGEventRightMouseDown, Quartz.kCGEventRightMouseUp, Quartz.kCGMouseButtonRight

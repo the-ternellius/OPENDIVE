@@ -230,7 +230,7 @@ STATS: dict = {}  # timings of the last run (ms): frame age on arrival, matching
 ANSWER_WAIT_S = 0.25  # after a click, wait this long at most for the screen to change where it clicked
 LOST_S = 0.6  # no sure match for this long after the last click: the target is gone, look again with the model
 VERIFY_EVERY = 1000  # after this many reflex clicks ...
-VERIFY_S = 30.0  # ... or this long, the model looks again (and teaches the reflex anew)
+VERIFY_S = 60.0  # ... or this long, the model looks again (and teaches the reflex anew; it also does when unsure)
 
 
 class Recorder:
@@ -286,7 +286,7 @@ def run(frames, click, target: Target, start: Frame, until: float, check, region
     now = clock or time.monotonic
     gaps: list[float] = []
     STATS.clear()
-    STATS.update(age=[], work=[], guard=[], find=[])
+    STATS.update(age=[], work=[], guard=[], find=[], clicks=[])
     last_number, before, clicked = start.number, start.pixels, None  # clicked: (x px, y px, when)
     last_click = began = now()
     while now() < until:
@@ -325,6 +325,7 @@ def run(frames, click, target: Target, start: Frame, until: float, check, region
         STATS["age"].append(round((got - frame.at) * 1000, 1))  # how old the frame was when it reached us
         STATS["work"].append(round((found - got) * 1000, 1))  # matching and checks
         STATS["find"].append(round((searched - got) * 1000, 1))
+        STATS["clicks"].append((frame.at, got, t))  # captured, reached the reflex, clicked (time.monotonic)
         STATS["guard"].append(round((t - found) * 1000, 1))  # the app check and the click itself
         gaps.append(round((t - last_click) * 1000, 1))
         # a copy, made after the click so it costs the click nothing: shared frames are written over later

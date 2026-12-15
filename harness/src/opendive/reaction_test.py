@@ -1,0 +1,149 @@
+"""A native reaction test, measured the way other open-source agents publish theirs.
+
+Nexting-ai's and Rikinshah787's open-skydive numbers come from native test windows: a 16 x 16 grid where one square
+lights up at a time, timed from the draw command to the click the window receives. A web page adds the browser's own
+rendering (Safari draws pages at about 60 fps) to every reaction, so this window lets OPENDIVE be compared on the same
+terms. The web replica of OpenAI's test (docs/bench/click-test.html) stays the comparison with Skydive.
+
+    python -m opendive.reaction_test --seconds 60 --grid 16 [--start-after 3]
+
+The window title shows the live result ("Reaction test · 120 hits · avg 31 ms · median 29 ms"); the full result,
+with every reaction, goes to ~/Library/Logs/OPENDIVE/reaction-test.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+
+import objc
+from AppKit import (
+    NSApp,
+    NSApplication,
+    NSApplicationActivationPolicyRegular,
+    NSBackingStoreBuffered,
+    NSColor,
+    NSMakeRect,
+    NSRectFill,
+    NSTimer,
+    NSView,
+    NSWindow,
+    NSWindowStyleMaskClosable,
+    NSWindowStyleMaskTitled,
+)
+
+RESULT = Path.home() / "Library" / "Logs" / "OPENDIVE" / "reaction-test.json"
+SIDE = 640  # points
+
+
+class Board(NSView):
+    def initWithFrame_(self, frame):
+        self = objc.super(Board, self).initWithFrame_(frame)
+        if self is None:
+            return None
+        self.grid, self.cell, self.drawn_at, self.reactions = 16, -1, 0.0, []
+        self.hits = self.misses = 0
+        self.times = []  # (drawn_at, handled) per hit, time.monotonic
+        self.running, self.ends_at = False, 0.0
+        return self
+
+    def isFlipped(self):
+        return True
+
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def drawRect_(self, rect):
+        NSColor.colorWithCalibratedRed_green_blue_alpha_(0.04, 0.07, 0.13, 1).set()
+        NSRectFill(self.bounds())
+        step = SIDE / self.grid
+        NSColor.colorWithCalibratedRed_green_blue_alpha_(0.23, 0.27, 0.38, 1).set()
+        for k in range(self.grid + 1):
+            NSRectFill(NSMakeRect(k * step, 0, 1, SIDE))
+            NSRectFill(NSMakeRect(0, k * step, SIDE, 1))
+        if self.running and self.cell >= 0:
+            NSColor.colorWithCalibratedRed_green_blue_alpha_(0.18, 0.55, 1.0, 1).set()
+            col, row = self.cell % self.grid, self.cell // self.grid
+            NSRectFill(NSMakeRect(col * step + 1, row * step + 1, step - 1, step - 1))
+
+    def light(self):
+        cell = self.cell
+        while cell == self.cell:
+            cell = random.randrange(self.grid * self.grid)
+        self.cell = cell
+        self.setNeedsDisplay_(True)
+        self.drawn_at = time.monotonic()  # the draw command: the clock starts here, as in the published tests
+
+    def mouseDown_(self, event):
+        now = time.monotonic()
+        if not self.running:
+            return
+        point = self.convertPoint_fromView_(event.locationInWindow(), None)
+        step = SIDE / self.grid
+        cell = int(point.y // step) * self.grid + int(point.x // step)
+        if cell == self.cell:
+            self.hits += 1
+            self.reactions.append((now - self.drawn_at) * 1000)
+            self.times.append((self.drawn_at, now))
+            self.light()
+        else:
+            self.misses += 1
+        self.show()
+
+    def show(self):
+        done = " · done" if not self.running and self.hits else ""
+        title = f"Reaction test{done} · {self.hits} hits"
+        if self.reactions:
+            ordered = sorted(self.reactions)
+            title += f" · avg {sum(ordered) / len(ordered):.0f} ms · median {ordered[len(ordered) // 2]:.0f} ms"
+        title += f" · misses {self.misses}"
+        self.window().setTitle_(title)
+
+    def start_(self, timer):
+        self.running = True
+        self.light()
+        self.show()
+
+    def finish_(self, timer):
+        self.running = False
+        self.setNeedsDisplay_(True)
+        self.show()
+        ordered = sorted(self.reactions)
+        RESULT.parent.mkdir(parents=True, exist_ok=True)
+        RESULT.write_text(json.dumps({
+            "grid": self.grid, "hits": self.hits, "misses": self.misses,
+            "avg_ms": round(sum(ordered) / len(ordered), 2) if ordered else None,
+            "median_ms": round(ordered[len(ordered) // 2], 2) if ordered else None,
+            "p90_ms": round(ordered[int(len(ordered) * 0.9)], 2) if ordered else None,
+            "reactions_ms": [round(r, 2) for r in self.reactions],
+            "times": self.times,
+        }, indent=1))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--seconds", type=float, default=60)
+    parser.add_argument("--grid", type=int, default=16)
+    parser.add_argument("--start-after", type=float, default=3)
+    args = parser.parse_args()
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(NSApplicationActivationPolicyRegular)
+    window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        NSMakeRect(300, 200, SIDE, SIDE), NSWindowStyleMaskTitled | NSWindowStyleMaskClosable, NSBackingStoreBuffered, False)
+    board = Board.alloc().initWithFrame_(NSMakeRect(0, 0, SIDE, SIDE))
+    board.grid = args.grid
+    window.setContentView_(board)
+    window.setTitle_("Reaction test")
+    window.center()
+    window.makeKeyAndOrderFront_(None)
+    app.activateIgnoringOtherApps_(True)
+    NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(args.start_after, board, "start:", None, False)
+    NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(args.start_after + args.seconds, board, "finish:", None, False)
+    NSApp.run()
+
+
+if __name__ == "__main__":
+    main()
