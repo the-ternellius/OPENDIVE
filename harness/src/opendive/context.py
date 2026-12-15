@@ -80,7 +80,8 @@ def _work_window(desktop: Any, work_app: str, front: Any) -> list[str]:
 
 
 def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,
-          recent: list[str] | None = None, drawings: list[str] | None = None) -> ScreenContext:
+          recent: list[str] | None = None, drawings: list[str] | None = None,
+          waiting: list[str] | None = None) -> ScreenContext:
     started = time.monotonic()
     app = desktop.frontmost_app()
     elements = desktop.snapshot(app.pid) if app is not None else []
@@ -105,6 +106,9 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     if recent:
         lines.append("## Recent screen changes (oldest first)")
         lines.extend(recent)
+    if waiting:
+        lines.append("## Waiting in the background (each runs its follow-up by itself when it happens)")
+        lines.extend(waiting)
     if drawings:
         lines.append("## Your drawings and notes on screen (edit by id: annotate with the same id, recolor, erase)")
         lines.extend(drawings)
@@ -132,6 +136,7 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
 
 
 async def build_async(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | None = None,
-                      recent: list[str] | None = None, drawings: list[str] | None = None) -> ScreenContext:
+                      recent: list[str] | None = None, drawings: list[str] | None = None,
+                      waiting: list[str] | None = None) -> ScreenContext:
     return await asyncio.to_thread(build, desktop, hand, with_image=with_image, work_app=work_app, recent=recent,
-                                   drawings=drawings)
+                                   drawings=drawings, waiting=waiting)

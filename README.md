@@ -37,7 +37,10 @@ Say what you want in your own words. OPENDIVE plans it with a streaming LLM, run
 - **Fast paths first.** Accessibility presses, real key-code typing, menus and LaunchServices take milliseconds; the VLA handles only gestures.
 - **Shows its work.** A coral agent cursor, word-by-word captions where it worked, and circles, boxes and arrows over any app.
 - **Remembers and finds its way.** Session and long-term memory, instant window switching across desktops and displays, games with timed key holds.
-- **Stops before risky steps.** Sending, deleting, paying and publishing wait for your Return.
+- **Dictation with translation.** "I'll dictate an email in English": speak Russian, Pip types English 0.7–0.9 s later, and "at the beginning, write Dear Anna instead" edits what is written.
+- **Draws and keeps notes on your screen.** Circles, highlights, arrows and handwritten words you can recolor or erase one by one, and a to-do list in a corner that Pip ticks off.
+- **Two jobs at once.** "Download it and unzip it when it's done": Pip waits in the background and does other requests meanwhile.
+- **Stops before risky steps.** Sending shows a 5-second countdown (Tab or "send" sends now, Esc stops); deleting and paying wait for your Return.
 
 ## Speed
 
@@ -75,11 +78,9 @@ Switch in Settings (⌘,) at any time; session memory carries over. API keys sta
 
 ## Roadmap
 
-- Continuous dictation: type as you speak, translate on the fly, fix earlier words by voice
-- Act from your first words, not only after the sentence ends
-- Editable drawings and an on-screen to-do list
-- Two tasks at once, with background waits
-- Faster multilingual on-device speech recognition
+- Lighter on the API when the mic hears a lot of talk around you
+- Faster Dexter-1 gestures on base M-series chips (now 1.3–2x faster than stock, see [docs/DEXTER_APPLE_SILICON.md](docs/DEXTER_APPLE_SILICON.md))
+- More languages for the fast on-device recognizer out of the box
 
 ## Docs
 

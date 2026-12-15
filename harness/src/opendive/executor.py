@@ -109,6 +109,7 @@ class Executor:
         self.ids = itertools.count(1)
         self.annotation_ids = itertools.count(1)
         self.dictation_starter: Any = None  # set by the agent: switches voice into dictation mode
+        self.watch_starter: Any = None  # set by the agent: a background wait that runs a follow-up task
         self.drawings: dict[str, dict] = {}  # what is drawn on screen now, by id
         self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
@@ -444,6 +445,12 @@ class Executor:
             self.drawings[drawing_id]["color"] = a["color"]
             self.bus.emit("annotate", id=drawing_id, **self.drawings[drawing_id])
         return f"recolored {', '.join(ids)} {a['color']}"
+
+    async def do_when(self, a: dict) -> str:
+        if self.watch_starter is None:
+            raise StepFailed("background waits are not available here")
+        self.watch_starter(a)
+        return f"waiting in the background, then: {a['then']}"
 
     async def do_dictate(self, a: dict) -> str:
         if self.dictation_starter is None:

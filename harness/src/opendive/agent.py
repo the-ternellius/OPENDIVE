@@ -75,6 +75,42 @@ Reply with exactly one JSON object and nothing else:
 {"command": "..."}   the user now gives the computer a command ("send it", "open Safari"): copy the command."""
 
 
+WATCH_POLL_S = 1.0
+PARTIAL_DOWNLOADS = (".crdownload", ".download", ".part", ".partial", ".tmp")
+
+
+@dataclass
+class Watch:
+    """Something slow Pip waits for in the background (a download, an export), and what to do when it happens."""
+
+    condition: dict
+    then: str
+    started: float
+    deadline: float
+
+    def describe(self, now: float) -> str:
+        what = next(f"{key} {value!r}" for key, value in self.condition.items() if value)
+        return f"until {what} ({round(now - self.started)} s so far), then: {self.then}"
+
+
+def file_ready(pattern: str) -> bool:
+    """A file matching the pattern exists, is not a partial download, and its size has stopped changing."""
+    import glob
+    import os
+
+    for path in glob.glob(os.path.expanduser(pattern)):
+        if path.endswith(PARTIAL_DOWNLOADS) or any(os.path.exists(path + s) for s in PARTIAL_DOWNLOADS):
+            continue
+        try:
+            size = os.path.getsize(path)
+            time.sleep(0.3)
+            if os.path.getsize(path) == size:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 @dataclass
 class Dictation:
     """Voice goes into a text field instead of becoming tasks (Skydive's dictation, edits by voice included)."""
@@ -284,6 +320,9 @@ class Agent:
         self.work_app: str | None = None  # the app Pip last acted in
         self.dictation: Dictation | None = None
         executor.dictation_starter = self.start_dictation
+        self.watches: list[Watch] = []
+        self.watch_loop: asyncio.Task | None = None
+        executor.watch_starter = self.add_watch
         self.voice_answer: Any | None = None  # set by the UI server: speech that answers a pending review
         self.chatter_streak = 0  # voice phrases in a row that were not for Pip
         self.last_accepted_at = 0.0
@@ -319,7 +358,7 @@ class Agent:
     async def _prefetch(self) -> None:
         self.prefetched = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
                                                    work_app=self.work_app, recent=self._recent(),
-                                                   drawings=self.executor.drawings_digest())
+                                                   drawings=self.executor.drawings_digest(), waiting=self._waiting())
 
     def _recent(self) -> list[str] | None:
         return self.watcher.recent() if self.watcher is not None else None
@@ -335,7 +374,7 @@ class Agent:
         started = time.monotonic()
         built = await screen.build_async(self.desktop, self.hand, with_image=self.settings.vision,
                                          work_app=self.work_app, recent=self._recent(),
-                                                   drawings=self.executor.drawings_digest())
+                                                   drawings=self.executor.drawings_digest(), waiting=self._waiting())
         metrics.context_ms.append(round((time.monotonic() - started) * 1000))
         return built
 
@@ -596,6 +635,51 @@ class Agent:
             turns.append(follow)
             record.turns.append(follow)
         return "Stopped after too many rounds"
+
+    # -- background waits ("download it, and unzip it when it is done" while doing other things)
+
+    def add_watch(self, a: dict) -> None:
+        condition = {key: a.get(key) for key in ("file", "title", "element", "gone", "app") if a.get(key)}
+        now = time.monotonic()
+        self.watches.append(Watch(condition, a["then"], now, now + a["timeout_s"]))
+        self.bus.emit("watch", text=self.watches[-1].describe(now))
+        if self.watch_loop is None or self.watch_loop.done():
+            self.watch_loop = asyncio.create_task(self._watch_loop())
+
+    def _waiting(self) -> list[str]:
+        now = time.monotonic()
+        return [w.describe(now) for w in self.watches]
+
+    def _watch_met(self, condition: dict) -> bool:
+        if condition.get("file"):
+            return file_ready(condition["file"])
+        met, _ = self.executor._condition(condition)
+        return met
+
+    async def _watch_loop(self) -> None:
+        while self.watches:
+            await asyncio.sleep(WATCH_POLL_S)
+            for watch in list(self.watches):
+                if time.monotonic() > watch.deadline:
+                    self.watches.remove(watch)
+                    self.bus.emit("say", id=f"watch-{id(watch)}", text=f"Stopped waiting: {watch.then}"[:200])
+                    continue
+                try:
+                    met = await asyncio.to_thread(self._watch_met, watch.condition)
+                except Exception:  # noqa: BLE001 - a failed look is retried next second
+                    log.debug("watch check failed", exc_info=True)
+                    continue
+                if met:
+                    self.watches.remove(watch)
+                    self.bus.emit("watch_done", text=watch.then)
+                    self._run_follow_up(watch.then)
+
+    def _run_follow_up(self, text: str) -> None:
+        """Run a background wait's follow-up now, or right after the task in progress."""
+        if self.busy():
+            self.pending.append(text)
+        else:
+            self.running = asyncio.create_task(self._run_then_pending(text, "typed"))
 
     # -- dictation
 

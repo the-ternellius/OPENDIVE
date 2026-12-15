@@ -587,3 +587,32 @@ async def test_a_command_during_dictation_ends_it_and_runs():
     await agent.submit("ok send it", "voice")
     await agent.running
     assert agent.dictation is None and planner.calls == 2
+
+
+async def test_a_background_wait_runs_its_follow_up_while_other_work_goes_on(monkeypatch, tmp_path):
+    import opendive.agent as agent_module
+
+    monkeypatch.setattr(agent_module, "WATCH_POLL_S", 0.05)
+    target = tmp_path / "archive.zip"
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Download"}', f'{{"do":"when","file":"{tmp_path}/*.zip","then":"unzip archive.zip"}}',
+         '{"done":"downloading"}'],
+        ['{"title":"Reply"}', '{"do":"type","text":"hello"}', '{"done":"replied"}'],
+        ['{"title":"Unzip"}', '{"do":"key","keys":["cmd","o"]}', '{"done":"unzipped"}'],
+    ])
+    await agent.run("download the archive and unzip it when it is done")
+    assert len(agent.watches) == 1
+    await agent.run("reply to the email: hello")  # other work while the download runs
+    (tmp_path / "archive.zip.crdownload").write_text("x")
+    await asyncio.sleep(0.2)
+    assert planner.calls == 2  # a partial download is not done yet
+    (tmp_path / "archive.zip.crdownload").unlink()
+    target.write_text("zip")
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        if planner.calls == 3:
+            break
+    await agent.running
+    assert planner.calls == 3 and agent.watches == []
+    assert [what for _, what in desktop.log] == ["type hello", "key cmd+o"]
+    assert "Waiting in the background" in planner.seen_turns[1][-1].text

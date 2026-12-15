@@ -27,3 +27,13 @@ Everything Pip can do, and how it mirrors the anatomy of ChatGPT's Skydive mode.
 - **Speeds like Skydive's:** Model speed is `Default` / `Fastest`, Action speed is `Deliberate` / `Balanced` / `Fast`. Pick them in Pip's menu in the menu bar.
 
 Voice commands are understood in English and Russian by the built-in reflexes and the addressing check; the planner understands any language its brain does.
+
+## Added since the first release
+
+- **Acts before you finish.** Every partial phrase is planned (a few plans a second), and safe first steps (opening an app or a page) start before your last word. The fast on-device recognizer ends a phrase about 0.3 s after you stop.
+- **Send countdown.** A send waits 5 seconds on the review card and then goes; Tab or saying "send" / "да" sends now, Esc stops, and anything else you say pauses it. Money, deleting and signing always wait for an explicit yes.
+- **Dictation.** `{"do":"dictate","translate_to":"English"}`: your next phrases are typed at the caret, cleaned up and translated, 0.7–0.9 s after you say them; "at the beginning, write Dear Anna instead" edits the text through accessibility; "that's it" ends it, a command ("send it") ends it and runs.
+- **Editable drawings and notes.** Drawings have ids, so one circle can be recolored or one word erased; new shapes (underline, highlight, big text, lines and arrows between points for diagrams) and colors; a to-do card in a corner that Pip updates and ticks off.
+- **Two jobs at once.** `{"do":"when","file":"~/Downloads/*.zip","then":"unzip it"}`: Pip waits in the background (partial downloads do not count) and runs the follow-up by itself, while you give other requests.
+- **Surprises mid-task.** If another app jumps forward or a system prompt opens a window, Pip stops pressing on blindly and replans from the new screen.
+- **A live log of the screen.** The planner sees what changed between requests (apps, windows, page titles), including what you did yourself.

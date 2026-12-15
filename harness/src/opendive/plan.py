@@ -225,6 +225,12 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 raise PlanError(f"recolor color must be one of {COLORS}")
             return {"id": _text(raw, "id", required=False, limit=40), "text": _text(raw, "text", required=False, limit=200),
                     "color": color}  # fmt: skip
+        case "when":
+            condition = {key: _text(raw, key, required=False, limit=300) for key in ("file", "title", "element", "gone", "app")}
+            if not any(condition.values()):
+                raise PlanError("when needs a condition: file, title, element, gone or app")
+            return {**condition, "then": _text(raw, "then", limit=400),
+                    "timeout_s": _number(raw, "timeout_s", 900.0, 5.0, 7200.0)}  # fmt: skip
         case "dictate":
             return {"translate_to": _text(raw, "translate_to", required=False, limit=40),
                     "style": _text(raw, "style", required=False, limit=80)}  # fmt: skip
@@ -277,6 +283,7 @@ ACTION_KINDS = (
     "recolor",
     "note",
     "dictate",
+    "when",
 )
 
 
@@ -394,4 +401,7 @@ def describe(action: Action) -> str:
             return f"Note “{_short(a.get('title') or a['id'])}”"
         case "dictate":
             return "Dictation" + (f" → {a['translate_to']}" if a.get("translate_to") else "")
+        case "when":
+            what = a.get("file") or a.get("title") or a.get("element") or a.get("app") or f"{a.get('gone')} gone"
+            return f"When “{_short(what, 30)}”: {_short(a['then'], 40)}"
     return action.kind
