@@ -136,6 +136,19 @@ measured the same through the session's event stream and the system's input stre
 straight to the app it never reached the test window's handler. Only the test window instead of the whole display
 made a change reach this process 1.5 ms sooner (13.4 vs 14.9 ms from flush to frame), part of it the smaller copy.
 
+Where that floor comes from, measured on 3,033 flush-timed reactions with every click's frame timestamp:
+- The frame that shows a square never comes at the refresh right after the flush. Across 3,033 squares the flush to
+  frame time was at least 8.32 ms (median 9.95), and squares flushed 7-8 ms before a refresh waited for the
+  next one too. macOS composes the new window contents at one refresh and shows them at the next, and
+  ScreenCaptureKit's frame comes with the second.
+- After that frame's timestamp: 1.1 ms to OPENDIVE's capture callback, 0.7 ms in OPENDIVE, 4.2 ms for the window server
+  to hand the click to the window (5.9 ms in all).
+
+So on this Mac (M3, built-in 120 Hz display, macOS 26) a flush-timed reaction takes at least ~14 ms whatever an agent
+does, and OPENDIVE averages 16.6. One refresh (8.3 ms) cannot be reached here. AshtonVaughan's 12.87 ms on an M6 with a
+75 Hz display is less than one of its refreshes (13.3 ms), so their Mac or macOS delivers frames sooner than this one.
+Only running both agents on the same Mac compares them.
+
 On both published timings OPENDIVE now sits at its Mac's floor: 2 frames at 120 Hz on AshtonVaughan's, 3 frames
 (~73% of reactions) on Nexting's, whose window repaints on a timer before the square can show. The remaining
 differences between projects are the Mac and its display rate. A ranking needs each agent run on the same Mac.
