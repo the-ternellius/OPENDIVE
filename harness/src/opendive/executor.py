@@ -643,6 +643,7 @@ class Executor:
             x, y = await asyncio.to_thread(self.desktop.mouse_position)
             before = recorder.look_before(final, x, y)
         px, py = before.to_pixels(x, y)
+        learned_at = time.monotonic()
         target = await asyncio.to_thread(reflex.learn, before.pixels, px, py)
         if os.environ.get("OPENDIVE_REFLEX_DEBUG") == "1":  # what it learned from: the frame around the press
             with contextlib.suppress(Exception):
@@ -761,8 +762,14 @@ class Executor:
                 with log_file.open("a") as out:
                     out.write(json.dumps(reflex.STATS.get("clicks", [])) + "\n")
         log.info("reflex timings (median ms)%s: %s", " in the capture child" if in_child else "", stats)
-        log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s)", len(clicks), reason, target.width,
-                 target.height, "flat" if target.flat else "box", before.pixels.shape, press)  # fmt: skip
+        restarts = 0
+        with contextlib.suppress(Exception):
+            restarts = len(self.hand.session.capture_restarts())
+        log.info("reflex: %d clicks, %s (target %dx%d px, %s, frame %s, press %s; learned from a frame %.0f ms before "
+                 "the press, the newest was %.0f ms old; %d capture restarts)", len(clicks), reason, target.width,
+                 target.height, "flat" if target.flat else "box", before.pixels.shape, press,
+                 ((press[0] if press else time.monotonic()) - before.at) * 1000, (learned_at - final.at) * 1000,
+                 restarts)  # fmt: skip
         return clicks, reason
 
     def _child_clicks_are_ours(self) -> bool:

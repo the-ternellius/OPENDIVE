@@ -75,6 +75,24 @@ def _capture_without_cursor() -> None:
     mac.CHILD_MODULE = "opendive.capture_child"
 
 
+def _install_view_log() -> None:
+    """Log each view the Dexter server fits (the screen part the model sees, and what it captures for it): a model
+    that pressed again and again beside its target once saw a view that did not match the screen."""
+    import vla_client.session as session
+
+    stock = session.ThinSession.fit_view
+    if getattr(stock, "opendive_logged", False):
+        return
+
+    def fit_view(self, link, wanted):
+        capture = stock(self, link, wanted)
+        log.info("the server's view: wanted %s, captured %s", wanted, capture)
+        return capture
+
+    fit_view.opendive_logged = True
+    session.ThinSession.fit_view = fit_view
+
+
 def _install_clock() -> None:
     import vla_client.session as session
 
@@ -217,6 +235,7 @@ class PressGuard:
 class VlaHand:
     def __init__(self, url: str, key: str | None = None) -> None:
         _install_clock()
+        _install_view_log()
         _capture_without_cursor()
         self.url = url
         self.address = ServerAddress(url, key)
@@ -327,9 +346,12 @@ class VlaHand:
         relay.start()
         if guard is not None:
             guard.arm(halt, app)
+        view = _window_of(app) if window_only and app else None
+        if view != getattr(self, "_last_view", None):  # which part of the screen the model sees, when it changes
+            self._last_view = view
+            log.info("the hand's view: %s", f"{app}'s window {view}" if view is not None else "the whole screen")
         try:
-            result = self.session.play_pointer(instruction, _window_of(app) if window_only and app else None,
-                                               timeout_s, halt, rule)  # fmt: skip
+            result = self.session.play_pointer(instruction, view, timeout_s, halt, rule)
         except Refused as error:
             raise VlaUnavailable(str(error)) from error
         finally:
