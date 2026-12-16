@@ -1439,3 +1439,12 @@ async def test_done_after_text_that_no_field_reports_waits_for_one_look():
     await agent.submit("run print(1) in the console", "typed")
     await agent.running
     assert planner.calls == 2  # done was held for one look at the screen
+
+
+def test_a_long_label_is_named_by_its_part_before_the_first_comma():
+    from opendive.desktop import Element, _score
+
+    long_label = Element(None, "AXButton", "see more, visually reveals content which is already detected", None,
+                         (0, 0, 10, 10), True)
+    other = Element(None, "AXButton", "see more comments", None, (0, 0, 10, 10), True)
+    assert _score(long_label, "see more", None) > _score(other, "see more", None)

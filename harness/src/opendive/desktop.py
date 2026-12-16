@@ -495,7 +495,9 @@ def _score(element: Element, target: str, role: str | None) -> int:
     label = normalize(element.label)
     if not label:
         return 0
-    if label == target:
+    if label == target or (", " in label and label.split(", ", 1)[0] == target):
+        # a control is named by its label up to the first comma: web pages append descriptions ("see more,
+        # visually reveals content which is already detected by screen readers") that must not make it a worse match
         score = 100
     elif label.startswith(target) or (target.startswith(label) and len(label) > 3):
         score = 70
