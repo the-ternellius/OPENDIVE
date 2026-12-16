@@ -1368,10 +1368,15 @@ class Executor:
     async def do_paste(self, a: dict) -> str:
         await self._refuse_password_field()
         await asyncio.to_thread(self.desktop.paste_text, a["text"])
+        read = getattr(self.desktop, "focused_text", None)
+        unseen = ""
+        with contextlib.suppress(Exception):
+            if read is not None and await asyncio.to_thread(read) is None:
+                unseen = " (no text field in focus reports it: look whether it took effect)"
         if a["enter"]:
             await asyncio.to_thread(self.desktop.press_keys, ["enter"])
         self.elements = []
-        return f"pasted {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
+        return f"pasted {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "") + unseen
 
     async def do_key(self, a: dict) -> str:
         keys = {k.lower().replace("control", "ctrl").replace("option", "alt") for k in a["keys"]}
