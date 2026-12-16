@@ -192,11 +192,20 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             direction = raw.get("direction", "down")
             if direction not in SCROLL_DIRECTIONS:
                 raise PlanError(f"scroll direction must be one of {SCROLL_DIRECTIONS}")
-            return {
+            out = {
                 "direction": direction,
                 "amount": int(_number(raw, "amount", 5, 1, MAX_SCROLL)),
                 "until": _text(raw, "until", required=False, limit=300),
             }
+            # where: what to scroll (a label in it), or a point in it; none = the window's main scrolling part
+            target = _text(raw, "target", required=False, limit=200)
+            if target and target.strip():
+                out["target"] = target.strip()
+            elif "sx" in raw and "sy" in raw:
+                out.update(sx=_number(raw, "sx", 0, 0, 100000), sy=_number(raw, "sy", 0, 0, 100000))
+            elif "x" in raw and "y" in raw:
+                out.update(x=_number(raw, "x", 0, -100000, 100000), y=_number(raw, "y", 0, -100000, 100000))
+            return out
         case "wait":
             return {"seconds": _number(raw, "seconds", 0.5, 0.0, MAX_WAIT_S)}
         case "spotlight":  # an empty query only opens Spotlight (the words follow once the user says them)

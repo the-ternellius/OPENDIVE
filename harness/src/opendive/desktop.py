@@ -611,12 +611,42 @@ def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
             _post(event)
 
 
-def scroll(direction: str, amount: int) -> None:
-    dy = {"up": 3, "down": -3}.get(direction, 0)
-    dx = {"left": 3, "right": -3}.get(direction, 0)
+def scroll(direction: str, amount: int, inverted: bool = False) -> None:
+    """Wheel lines at the pointer. `inverted`: the other way round, for an app that reads them so (the executor checks
+    which way the content really moved)."""
+    sign = -1 if inverted else 1
+    dy = {"up": 3, "down": -3}.get(direction, 0) * sign
+    dx = {"left": 3, "right": -3}.get(direction, 0) * sign
     for _ in range(amount):
         _post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx))
         time.sleep(0.004)
+
+
+SCROLL_ROLES = ("AXScrollArea", "AXWebArea")
+
+
+def scroll_areas(pid: int, limit: int = 500, depth: int = 12) -> list[tuple[float, float, float, float]]:
+    """The scrolling parts of the app's focused window (scroll areas and web pages), as (left, top, right, bottom)
+    points, in tree order. A web page's own elements are not searched."""
+    app = AXUIElementCreateApplication(pid)
+    window = _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
+    if window is None:
+        return []
+    found: list[tuple[float, float, float, float]] = []
+    queue, seen = [(window, 0)], 0
+    while queue and seen < limit:
+        node, level = queue.pop(0)
+        seen += 1
+        role = _attr(node, "AXRole")
+        if role in SCROLL_ROLES:
+            origin, size = _point(_attr(node, "AXPosition")), _size(_attr(node, "AXSize"))
+            if origin and size and size[0] >= 60 and size[1] >= 60:
+                found.append((origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]))
+            if role == "AXWebArea":
+                continue
+        if level < depth:
+            queue.extend((child, level + 1) for child in (_attr(node, "AXChildren") or []))
+    return found
 
 
 def press_keys(keys: list[str]) -> None:

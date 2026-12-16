@@ -1173,3 +1173,73 @@ def test_previews_reach_only_the_newest_request():
     messages = planner.messages(turns)
     images = lambda m: [c for c in m["content"] if c.get("type") == "image"]  # noqa: E731
     assert len(images(messages[0])) == 1 and len(images(messages[2])) == 2
+
+
+def _scroll_world(app_inverts: bool):
+    import numpy as np
+
+    from opendive.reflex import Frame
+
+    rng = np.random.default_rng(7)
+    rows = np.repeat(rng.integers(0, 255, size=(400, 1, 1), dtype=np.uint8), 10, axis=0)  # 4000 px of rows
+    content = np.repeat(np.repeat(rows, 300, axis=1), 4, axis=2).copy()
+    content[:, :40, 1] = np.repeat(rng.integers(0, 255, size=(400, 1), dtype=np.uint8), 10, axis=0)  # avatars
+    state = {"top": 1500, "posted": [], "moved_to": None}
+
+    class Hand:
+        def frame_pixels(self):
+            return Frame(content[state["top"]: state["top"] + 600].copy(), time.monotonic(), 1, (0.0, 0.0, 300.0, 600.0))
+
+    def scroll(direction, amount, inverted=False):
+        state["posted"].append((direction, amount, inverted))
+        sign = 1 if direction == "down" else -1
+        if app_inverts != inverted:
+            sign = -sign
+        state["top"] = int(min(3400, max(0, state["top"] + sign * amount * 30)))
+
+    return Hand(), scroll, state
+
+
+def test_scroll_shift_tells_which_way_the_content_moved():
+    import numpy as np
+
+    from opendive.executor import scroll_shift
+
+    rng = np.random.default_rng(1)
+    page = rng.integers(0, 255, size=(1200, 200, 4), dtype=np.uint8)
+    assert scroll_shift(page[400:1000], page[400:1000], True) == 0
+    assert scroll_shift(page[400:1000], page[480:1080], True) == -80  # scrolled down: content went up 80 px
+    assert scroll_shift(page[400:1000], page[340:940], True) == 60
+    assert scroll_shift(page[400:1000], rng.integers(0, 255, size=(600, 200, 4), dtype=np.uint8), True) is None
+
+
+async def test_a_scroll_that_went_the_wrong_way_is_corrected_and_remembered():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    hand, scroll, state = _scroll_world(app_inverts=True)
+    agent.executor.hand = hand
+    desktop.scroll, desktop.move = scroll, lambda x, y: state.update(moved_to=(x, y))
+    desktop.scroll_areas = lambda pid: [(0.0, 0.0, 300.0, 600.0), (0.0, 0.0, 80.0, 600.0)]
+    start = state["top"]
+    result = await agent.executor.run(parse_item({"do": "scroll", "direction": "down", "amount": 5}), "Finder")
+    assert result.ok and "other way round: corrected" in result.detail
+    assert state["top"] == start + 150  # further down, as asked
+    assert state["moved_to"] == (150.0, 300.0)  # the window's main scrolling part, not wherever the pointer was
+    result = await agent.executor.run(parse_item({"do": "scroll", "direction": "down", "amount": 2}), "Finder")
+    assert result.detail == "scrolled down (60 px)" and state["posted"][-1] == ("down", 2, True)  # remembered
+
+
+async def test_a_scroll_at_a_point_scrolls_the_part_under_it():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    hand, scroll, state = _scroll_world(app_inverts=False)
+    agent.executor.hand = hand
+    desktop.scroll, desktop.move = scroll, lambda x, y: state.update(moved_to=(x, y))
+    desktop.scroll_areas = lambda pid: [(0.0, 0.0, 300.0, 600.0)]
+    result = await agent.executor.run(parse_item({"do": "scroll", "direction": "up", "x": 60, "y": 200}), "Finder")
+    assert result.ok and result.detail.startswith("scrolled up") and state["moved_to"] == (60, 200)
+    state["top"] = 0
+    result = await agent.executor.run(parse_item({"do": "scroll", "direction": "up", "x": 60, "y": 200}), "Finder")
+    assert result.detail.startswith("nothing moved")

@@ -91,6 +91,47 @@ def _looks_same(a, b, level: int = 10, share: float = 0.002) -> bool:
     return int(np.count_nonzero(np.abs(a - b) > level)) <= share * a.size
 
 
+def scroll_shift(before, after, vertical: bool, step: int = 4) -> int | None:
+    """How far the content moved between two crops of the same place, in pixels (+: down or right on screen); 0 when
+    nothing moved; None when it cannot tell (the content changed rather than moved, or moved more than 60% of the
+    crop). Candidate shifts come from an FFT cross-correlation of column strips (every shift, to the pixel, in a few
+    ms); the best few are then checked pixel by pixel, so a list of look-alike rows still lines up only one way."""
+    import numpy as np
+
+    if before.shape != after.shape:
+        return None
+    a = np.asarray(before[..., 1], dtype=np.float32)
+    b = np.asarray(after[..., 1], dtype=np.float32)
+    if not vertical:
+        a, b = a.T, b.T
+    rows, cols = a.shape
+    if rows < 32 or cols < 16:
+        return None
+    still = float(np.mean(np.abs(a[:, ::step] - b[:, ::step])))
+    if still < 0.5:
+        return 0
+    strips = min(64, cols // 2)
+    width = cols // strips
+    sa = a[:, : strips * width].reshape(rows, strips, width).mean(axis=2)
+    sb = b[:, : strips * width].reshape(rows, strips, width).mean(axis=2)
+    sa, sb = sa - sa.mean(axis=0), sb - sb.mean(axis=0)
+    size = 1 << (2 * rows - 1).bit_length()
+    corr = np.fft.irfft(np.sum(np.conj(np.fft.rfft(sa, size, axis=0)) * np.fft.rfft(sb, size, axis=0), axis=1), size)
+    limit = (rows * 6) // 10
+    shifts = np.arange(-limit, limit + 1)
+    score = corr[shifts % size] / (rows - np.abs(shifts))  # per overlapping row: no pull toward small shifts
+    candidates = shifts[np.argsort(score)[-4:]]
+
+    def error(shift: int) -> float:
+        x, y = (a[: rows - shift], b[shift:]) if shift >= 0 else (a[-shift:], b[: rows + shift])
+        return float(np.mean(np.abs(x[:, ::step] - y[:, ::step])))
+
+    best = min((int(s) for s in candidates), key=error)
+    if best == 0 or error(best) > 0.5 * still or error(best) > 10:
+        return None
+    return best
+
+
 def _fingerprint(jpeg: bytes) -> bytes:
     import io
 
@@ -287,6 +328,7 @@ class Executor:
         self.pointer_interrupted = threading.Event()
         self.spotlight_live = False  # Spotlight was opened while the user was still talking
         self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
+        self.scroll_inverted: dict[str, bool] = {}  # apps that read wheel lines the other way round (measured)
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
         if user_mouse is not None:
             user_mouse.listeners.append(self._user_moved)
@@ -1185,9 +1227,86 @@ class Executor:
             if self.hand is not None:
                 return await self._pointer(f'Scroll {a["direction"]} until "{a["until"]}" is visible', 15.0, "status")
             log.info("no vision hand; plain scroll instead of scroll-until")
-        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"])
+        # wheel lines go to whatever is under the pointer: put it on the part to scroll first. Without that a scroll
+        # meant for a chat list went to the pane the pointer happened to be over.
+        point, area = await self._scroll_place(a)
+        if point is not None:
+            await asyncio.to_thread(self.desktop.move, *point)
+        front = await asyncio.to_thread(self.desktop.frontmost_app)
+        app = front.name if front is not None else ""
+        before = await asyncio.to_thread(self._crop, area, point)
+        inverted = self.scroll_inverted.get(app, False)
+        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"], inverted)
         self.elements = []
-        return "scrolled"
+        if before is None:
+            return "scrolled"
+        await self._settle(0.4)
+        after = await asyncio.to_thread(self._crop, area, point)
+        vertical = a["direction"] in ("up", "down")
+        moved = scroll_shift(before, after, vertical) if after is not None else None
+        if moved is None:
+            return "scrolled"
+        if moved == 0:
+            return ("nothing moved: already at the end in that direction, or nothing scrolls there (give target or "
+                    "x/y on the part to scroll)")  # fmt: skip
+        wanted = -1 if a["direction"] in ("down", "right") else 1  # scrolling down moves the content up
+        if (moved > 0) == (wanted > 0):
+            return f"scrolled {a['direction']} ({abs(moved)} px)"
+        # the app reads the wheel the other way round (natural scrolling applied to synthetic lines, as in Telegram):
+        # undo and go the way asked, and remember it for this app
+        self.scroll_inverted[app] = not inverted
+        log.info("%s scrolls the other way round: corrected and remembered", app or "this app")
+        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"] * 2, not inverted)
+        return f"scrolled {a['direction']} (this app reads the wheel the other way round: corrected)"
+
+    async def _scroll_place(self, a: dict) -> tuple[tuple[float, float] | None, tuple | None]:
+        """The point to scroll at and the scrolling part it is in (left, top, right, bottom points), from target, x/y
+        or sx/sy; with none of them, the largest scrolling part of the front window. (None, None) when unknown: the
+        wheel then goes where the pointer is."""
+        point = None
+        if a.get("target"):
+            element = await self._find(a["target"], None)
+            if element is not None and element.frame is not None:
+                fx, fy, fw, fh = element.frame
+                point = (fx + fw / 2, fy + fh / 2)
+            else:
+                raise StepFailed(f'nothing labelled "{a["target"]}" to scroll at; give x/y on the part to scroll')
+        elif "sx" in a or "x" in a:
+            point = self._click_point(a)
+        front = await asyncio.to_thread(self.desktop.frontmost_app)
+        areas_of = getattr(self.desktop, "scroll_areas", None)
+        areas = []
+        if front is not None and areas_of is not None and front.name not in SELF_APP_NAMES:
+            with contextlib.suppress(Exception):
+                areas = await asyncio.to_thread(areas_of, front.pid)
+        if point is not None:
+            inside = [r for r in areas if r[0] <= point[0] <= r[2] and r[1] <= point[1] <= r[3]]
+            area = min(inside, key=lambda r: (r[2] - r[0]) * (r[3] - r[1])) if inside else None  # the innermost
+            return point, area
+        if not areas:
+            return None, None
+        area = max(areas, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+        return ((area[0] + area[2]) / 2, (area[1] + area[3]) / 2), area
+
+    def _crop(self, area: tuple | None, point: tuple[float, float] | None):
+        """The live frame's pixels over `area` (or a box around `point`, or around the pointer), or None."""
+        frames = getattr(self.hand, "frame_pixels", None) if self.hand is not None else None
+        try:
+            frame = frames() if frames is not None else None
+        except Exception:  # noqa: BLE001
+            return None
+        if frame is None:
+            return None
+        if area is None:
+            x, y = point if point is not None else self.desktop.mouse_position()
+            area = (x - 250, y - 300, x + 250, y + 300)
+        (x0, y0), (x1, y1) = frame.to_pixels(area[0], area[1]), frame.to_pixels(area[2], area[3])
+        height, width = frame.pixels.shape[:2]
+        x0, y0 = max(0, int(x0)), max(0, int(y0))
+        x1, y1 = min(width, int(x1)), min(height, int(y1))
+        if x1 - x0 < 40 or y1 - y0 < 40:
+            return None
+        return frame.pixels[y0:y1, x0:x1].copy()
 
     async def do_wait(self, a: dict) -> str:
         deadline = time.monotonic() + a["seconds"]

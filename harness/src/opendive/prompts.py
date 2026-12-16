@@ -61,7 +61,9 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    refused once (look again) if something else is plainly there.
    {"do":"paste","text":"...","enter":false}   put a long text (a script, a whole document) into the focused field at
    once through the clipboard (the user's clipboard is put back after); prefer it to type for more than a few lines.
-   {"do":"scroll","direction":"down","amount":5}              raw wheel scroll at the mouse position
+   {"do":"scroll","direction":"down","amount":5}              wheel scroll of the window's main scrolling part;
+   to scroll another part (a sidebar, a chat list, a panel) add "target" (a label in it) or x/y (or sx/sy) on it.
+   amount: 2 for "a bit" or "slowly", 5 by default, 10+ for "a lot". The result says if nothing moved (the end).
    {"do":"scroll","direction":"down","until":"Pricing"}       scroll until a text is visible (vision hand)
    {"do":"wait_for","element":"Compose","role":"button"}     wait until something you expect is there, then go on
    without a new round: "element" (a label appears: in the accessibility tree or as a line of text on screen),
