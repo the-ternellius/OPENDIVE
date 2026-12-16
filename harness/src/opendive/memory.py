@@ -10,6 +10,7 @@ Long-term memory - short facts kept across sessions in ~/.opendive/memory.md: wr
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
@@ -137,16 +138,34 @@ MAX_LINES_PER_RECIPE = 6
 
 
 def _without_typed_text(line: str) -> str:
-    """A plan line to keep as a hint, without what the user had typed (a message body is theirs, not how the app
-    works): {"do":"type","text":"…"}."""
+    """A plan line to keep as a hint, without the content of that request (a message body, a search, a query is the
+    user's, not how the app works): {"do":"type","text":"…"}, a Spotlight query, a search in a URL."""
     try:
         item = json.loads(line)
     except ValueError:
         return line
-    if isinstance(item, dict) and item.get("do") in ("type", "paste") and item.get("text"):
-        item["text"] = "…"
-        return json.dumps(item, ensure_ascii=False)
-    return line
+    if not isinstance(item, dict):
+        return line
+    changed = False
+    if item.get("do") in ("type", "paste") and item.get("text"):
+        item["text"], changed = "…", True
+    if item.get("do") == "spotlight" and item.get("query"):
+        item["query"], changed = "…", True
+    if item.get("do") == "open_url" and isinstance(item.get("url"), str) and ("?" in item["url"] or "#" in item["url"]):
+        item["url"], changed = re.split(r"[?#]", item["url"], maxsplit=1)[0] + "?…", True
+    return json.dumps(item, ensure_ascii=False) if changed else line
+
+
+def _title(plan: str) -> str | None:
+    """The {"title": …} a plan starts with, if any."""
+    for line in plan.splitlines():
+        line = line.strip()
+        if line.startswith('{"title"'):
+            with contextlib.suppress(ValueError):
+                title = json.loads(line).get("title")
+                if isinstance(title, str) and title.strip():
+                    return " ".join(title.split())[:60]
+    return None
 
 
 def _actions(plan: str) -> list[str]:
@@ -222,11 +241,17 @@ class AppMemory:
         if not plans or not _actions(plans[-1]):
             return False
         data = self.load()
+        for entry in data.values():  # recipes kept before titles held the user's own words: they go
+            for recipe in entry.get("recipes", []) if isinstance(entry, dict) else []:
+                recipe.pop("request", None)
         app = data.setdefault(record.apps[0], {"recipes": [], "lessons": []})
-        request = " ".join(record.request.split())[:160]
+        # what kind of task it was (the plan's own title, "Create reminder"), never the user's words: a recipe
+        # shown with "create a reminder to record the video" made later notes and reminders get that text
+        title = next((t for t in (_title(plan) for plan in plans) if t), "an earlier request")
         steps = [_without_typed_text(line) for line in _actions(plans[-1])[:MAX_LINES_PER_RECIPE]]
-        app["recipes"] = [r for r in app["recipes"] if r["request"].casefold() != request.casefold()]
-        app["recipes"].append({"request": request, "steps": steps, "at": round(record.started)})
+        app["recipes"] = [r for r in app["recipes"]
+                          if (r.get("title") or "").casefold() != title.casefold() or r.get("steps") != steps]
+        app["recipes"].append({"title": title, "steps": steps, "at": round(record.started)})
         for index, lines in enumerate(results):
             failed = [line for line in lines if ": FAILED - " in line]
             if failed and index + 1 < len(plans):
@@ -250,8 +275,8 @@ class AppMemory:
             lines = [f"## Memory for {name} (earlier runs; a hint, not a fact: use a step only if the screen shows "
                      "what it needs, and check the result)"]  # fmt: skip
             for recipe in entry.get("recipes", [])[-SHOW_PER_APP:]:
-                steps = " · ".join(step + _check(step, screen) for step in recipe["steps"])
-                lines.append(f'- worked for "{recipe["request"]}": {steps}')
+                steps = " · ".join(_without_typed_text(step) + _check(step, screen) for step in recipe["steps"])
+                lines.append(f'- worked for "{recipe.get("title") or "an earlier request"}": {steps}')
             for lesson in entry.get("lessons", [])[-SHOW_PER_APP:]:
                 instead = " · ".join(step + _check(step, screen) for step in lesson["instead"])
                 lines.append(f"- lesson: {lesson['failed']}; then this worked: {instead}")

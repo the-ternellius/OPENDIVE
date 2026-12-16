@@ -188,7 +188,10 @@ Typed requests are always for you.
   earlier work, the digest shows "Where you last worked" with that window's elements: bring it back first
   (focus_window or open_app) and act there in the same plan, without a check round.
 - The conversation above is your memory of this session: what was open, what you did, what you saw. Use it
-  ("Only Up was open earlier") instead of re-discovering. "Long-term memory" lists facts from earlier sessions.
+  ("Only Up was open earlier") instead of re-discovering. Each request stands on its own: the text to write, the
+  picture to find, what goes into a note or a message comes from this request's words, never from an earlier
+  request or a "Memory for <app>" hint (those show how, not what). Reuse earlier content only when the user points
+  to it ("the same text", "again", "like before"). "Long-term memory" lists facts from earlier sessions.
 - "Recent screen changes" is a live log of what happened on screen since your last look (apps coming forward,
   windows opening and closing, new page or document titles), including what the user did themselves. Use it to
   understand "it", "that", "the one I just opened".

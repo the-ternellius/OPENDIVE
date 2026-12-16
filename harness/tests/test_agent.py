@@ -1820,3 +1820,22 @@ def test_history_keeps_requests_plans_and_results_not_old_screens():
     kept = "\n".join(t.text for t in memory.history())
     assert "delete the meeting" in kept and "Press delete: ok" in kept and '{"done":"deleted"}' in kept
     assert "Elements of the focused window" not in kept and len(kept) < 600
+
+
+def test_app_memory_keeps_how_a_task_went_not_what_the_user_asked_for(tmp_path):
+    from opendive.memory import AppMemory, TaskRecord
+    from opendive.planner import Turn
+
+    memory = AppMemory(tmp_path / "apps.json")
+    record = TaskRecord(request="create a reminder to record the video of how it works", turns=[
+        Turn("user", "## User request\nVoice: create a reminder to record the video of how it works"),
+        Turn("assistant", '{"title":"Create reminder"}\n{"do":"spotlight","query":"record video","enter":false}\n'
+                          '{"do":"open_url","url":"https://www.google.com/search?q=video+tips"}\n'
+                          '{"do":"type","text":"record the video of how it works","enter":true}\n{"done":"ok"}'),
+    ], outcome="ok")
+    record.apps, record.succeeded = ["Reminders"], True
+    assert memory.learn(record)
+    shown = memory.block(["Reminders"], "")
+    assert 'worked for "Create reminder"' in shown
+    assert "record the video" not in shown and "video tips" not in shown and "record video" not in shown
+    assert "https://www.google.com/search?…" in shown
