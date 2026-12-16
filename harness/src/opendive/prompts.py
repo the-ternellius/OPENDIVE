@@ -87,9 +87,14 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    world with the defaults; ask before signing in or paying), and for a game in a browser click into the game so it
    takes the mouse. Then say they can take over any time by touching the mouse or keyboard, then the game step (60 s
    unless they name a time), then say in a line what happened from its result.
+   {"do":"drag","spath":[[120,300],[420,460]]}   press, move through the points, release, in about 0.25 s:
+   draw a box or a line, move an object or a card, select an area, use a slider. spath is in screenshot pixels
+   (path for screen points); add more points for a curve or a freehand stroke, "keys":["shift"] to hold a key.
+   Instant and exact: prefer it to the vision hand whenever you can see where the drag starts and ends.
 5. {"do":"pointer","instruction":"Drag the card \\"Candle\\" to the \\"Done\\" column","end":"release","timeout_s":12}
    the vision hand (a VLA model) moves the real mouse from the live screen video, step by step. It is slower than
-   a click: use it only for continuous gestures (drag and drop, sliders, drawing, maps) or when a click missed.
+   a click or a drag: use it for gestures you cannot place from the screenshot (a target that moves, one you cannot
+   see exactly) or when a click or drag missed.
    Instruction rules: start with the verb (Click, Double-click, Right-click, Hold, Drag, Scroll), name the target
    by its visible text in double quotes plus its kind and location, one target per instruction, no final period.
    For scrolling: "Scroll down until \\"Pricing\\" is visible". "end":"status" plays until the hand reports the

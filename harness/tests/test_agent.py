@@ -1292,3 +1292,25 @@ async def test_live_words_are_replaced_by_difference_never_by_select_all():
     log = [what for _, what in desktop.log]
     assert "key cmd+a" not in log
     assert log == ["type tele", "type gram", "key backspace", "type ph"]
+
+
+async def test_a_drag_goes_through_its_points_in_screen_points():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    dragged = []
+    desktop.drag = lambda points, seconds, keys: dragged.append((points, seconds, keys))
+    agent.executor.points_per_pixel = (0.5, 0.5)
+    step = parse_item({"do": "drag", "spath": [[100, 200], [300, 400]], "keys": ["shift"]})
+    assert step.label == "Drag from 100, 200 to 300, 400 px"
+    result = await agent.executor.run(step, "Finder")
+    assert result.ok and dragged == [([(50.0, 100.0), (150.0, 200.0)], 0.25, ["shift"])]
+
+
+def test_drawing_on_an_empty_canvas_needs_no_confirmation():
+    from opendive.plan import Action
+    from opendive.safety import review_reason
+
+    draw = Action("pointer", {"instruction": "Drag from the empty canvas at the upper left to draw a box"})
+    assert review_reason(draw, "Safari") is None
+    assert review_reason(Action("press", {"target": "Empty Trash"}), "Finder") is not None

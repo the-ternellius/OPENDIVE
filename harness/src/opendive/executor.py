@@ -154,9 +154,9 @@ CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place
 # steps that act on whatever app is in front: each is checked against the app the plan was made for first. Keys and
 # text once went to Safari during a Blender task (Cmd+N opened a Safari window): a keystroke lands in the front app,
 # not in the one the planner looked at.
-FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press", "game"}
+FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press", "game", "drag"}
 SELF_APP_NAMES = frozenset({"OPENDIVE"})
-MOUSE_KINDS = frozenset({"pointer", "click", "scroll", "game"})  # steps that move or use the mouse
+MOUSE_KINDS = frozenset({"pointer", "click", "scroll", "game", "drag"})  # steps that move or use the mouse
 
 
 class _OwnPids:
@@ -633,6 +633,21 @@ class Executor:
         if report.steps == 0:
             raise StepFailed(f"the game hand did not play: {report.reason}" + (f" ({report.error})" if report.error else ""))
         return report.summary()
+
+    async def do_drag(self, a: dict) -> str:
+        if "spath" in a:
+            if self.points_per_pixel is None:
+                raise StepFailed("no screenshot to map spath from; use path in screen points")
+            self._still_where_seen(a)
+            sx, sy = self.points_per_pixel
+            points = [(x * sx, y * sy) for x, y in a["spath"]]
+        else:
+            points = [(x, y) for x, y in a["path"]]
+        self._cursor(*points[0], "click")
+        await asyncio.to_thread(self.desktop.drag, points, a["seconds"], a["keys"])
+        self.elements = []
+        (x0, y0), (x1, y1) = points[0], points[-1]
+        return f"dragged from {round(x0)},{round(y0)} to {round(x1)},{round(y1)} points through {len(points)} points"
 
     async def do_hold(self, a: dict) -> str:
         await asyncio.to_thread(self.desktop.hold_keys, a["keys"], a["seconds"], self.stopped)

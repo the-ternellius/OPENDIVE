@@ -188,6 +188,19 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             return {"keys": [k.lower() for k in _str_list(raw, "keys")]}
         case "menu":
             return {"path": _str_list(raw, "path")}
+        case "drag":  # press, move through the points, release: draw a shape, move an object, select an area
+            pixels = "spath" in raw
+            path = raw.get("spath" if pixels else "path")
+            if not isinstance(path, list) or not 2 <= len(path) <= 200:
+                raise PlanError("drag needs spath (screenshot pixels) or path (points): 2 to 200 [x, y] pairs")
+            try:
+                points = [[float(p[0]), float(p[1])] for p in path]
+            except (TypeError, ValueError, IndexError) as error:
+                raise PlanError("drag points must be [x, y] pairs of numbers") from error
+            keys = [k.lower() for k in raw.get("keys", []) if isinstance(k, str) and k.lower() in ("shift", "alt",
+                                                                                                    "option", "cmd")]
+            return {"spath" if pixels else "path": points, "seconds": _number(raw, "seconds", 0.25, 0.05, 5.0),
+                    "keys": keys}  # fmt: skip
         case "scroll":
             direction = raw.get("direction", "down")
             if direction not in SCROLL_DIRECTIONS:
@@ -320,6 +333,7 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
 
 
 ACTION_KINDS = (
+    "drag",
     "open_app",
     "open_url",
     "quit_app",
@@ -445,6 +459,11 @@ def describe(action: Action) -> str:
             return "Press " + "+".join(a["keys"])
         case "menu":
             return " › ".join(a["path"])
+        case "drag":
+            points = a.get("spath") or a.get("path") or []
+            unit = " px" if "spath" in a else ""
+            return (f"Drag from {round(points[0][0])}, {round(points[0][1])} to {round(points[-1][0])}, "
+                    f"{round(points[-1][1])}{unit}")
         case "scroll":
             return f"Scroll {a['direction']}" + (f" to “{_short(a['until'])}”" if a.get("until") else "")
         case "wait":

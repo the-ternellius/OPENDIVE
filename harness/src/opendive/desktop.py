@@ -642,6 +642,45 @@ def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
             _post(event)
 
 
+def drag(points: list[tuple[float, float]], seconds: float = 0.25, keys: list[str] | None = None) -> None:
+    """Press the left button at the first point, move through the others in `seconds`, release at the last: a shape
+    drawn, an object moved, an area selected. `keys` (shift, alt, cmd) are held throughout, as real keys."""
+    if len(points) < 2:
+        raise DesktopError("a drag needs at least two points")
+    held = 0
+    masks = [MODIFIERS[k] for k in (keys or []) if k in MODIFIERS]
+    left = Quartz.kCGMouseButtonLeft
+    try:
+        for mask in masks:
+            held |= mask
+            _post_modifier(next(c for m, c in MODIFIER_KEYCODES.items() if m == mask), held)
+        move(*points[0])
+        time.sleep(0.02)
+        down = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDown, points[0], left)
+        Quartz.CGEventSetFlags(down, held)
+        _post(down)
+        lengths = [((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(points, points[1:])]
+        total = sum(lengths) or 1.0
+        steps_total = max(len(points), int(max(seconds, 0.05) / 0.008))
+        last = points[0]
+        for (a, b), length in zip(zip(points, points[1:]), lengths):
+            steps = max(1, round(steps_total * length / total))
+            for i in range(1, steps + 1):
+                t = i / steps
+                last = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+                event = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseDragged, last, left)
+                Quartz.CGEventSetFlags(event, held)
+                _post(event)
+                time.sleep(seconds / steps_total)
+        up = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventLeftMouseUp, last, left)
+        Quartz.CGEventSetFlags(up, held)
+        _post(up)
+    finally:
+        for mask in reversed(masks):
+            held &= ~mask
+            _post_modifier(next(c for m, c in MODIFIER_KEYCODES.items() if m == mask), held)
+
+
 def scroll(direction: str, amount: int, inverted: bool = False, at: tuple[float, float] | None = None) -> None:
     """Wheel lines at `at` (or at the pointer). `inverted`: the other way round, for an app that reads them so (the
     executor checks which way the content really moved)."""

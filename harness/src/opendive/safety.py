@@ -11,7 +11,8 @@ import re
 from opendive.plan import Action
 
 WORDS = re.compile(
-    r"\b(send|submit|post|publish|tweet|reply all|delete|remove|erase|trash|empty|wipe|format|uninstall|"
+    r"\b(send|submit|post|publish|tweet|reply all|delete|remove|erase|trash|empty (?:the )?(?:trash|bin|basket)|"
+    r"wipe|format|uninstall|"
     r"pay|buy|purchase|order|checkout|check out|subscribe|transfer|withdraw|donate|sign|agree|accept|confirm|"
     r"place order|book|reserve|share|invite|"
     r"отправ\w*|опубликов\w*|удал\w*|стере\w*|очист\w*|оплат\w*|купи\w*|покуп\w*|заказ\w*|перевес\w*|перевод\w*|"
