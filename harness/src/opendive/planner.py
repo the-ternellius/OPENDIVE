@@ -115,6 +115,28 @@ def _b64(jpeg: bytes) -> str:
     return base64.b64encode(jpeg).decode()
 
 
+# Flow over pauses: the everyday planner answers without thinking first, so its first step comes in well under a
+# second even for a long plan (a 13-step Blender plan waited 10 s for adaptive thinking before its first line). The
+# stronger model a failed step escalates to keeps thinking: that is the occasional pause to think, when it is needed.
+# OPENDIVE_THINK=1 lets the everyday planner think too.
+THINK_OFF = os.environ.get("OPENDIVE_THINK", "0") != "1"
+
+
+def thinking_off(model: str) -> dict | None:
+    """The request field that turns thinking off for `model`, or None where it cannot be turned off (there the model
+    thinks adaptively, as little as its effort setting asks)."""
+    name = model.lower()
+    if "haiku" in name and "4-5" not in name:
+        return {"type": "disabled"}
+    if "sonnet-5-5" in name:
+        return {"type": "between_tools"}
+    if any(word in name for word in ("opus-5-5", "fable", "mythos")):
+        return None
+    if "opus-5" in name or "opus-4-8" in name or "opus-4-7" in name:
+        return {"type": "disabled"}
+    return None
+
+
 class AnthropicPlanner:
     def __init__(self, settings: Settings) -> None:
         import anthropic
@@ -127,6 +149,7 @@ class AnthropicPlanner:
         if settings.base_url:
             kwargs["base_url"] = settings.base_url
         self.client = anthropic.AsyncAnthropic(**kwargs)
+        self.think_off = THINK_OFF  # flow: plan without a thinking pause (the escalation model still thinks)
         self.use_fallbacks = True
         self.fast_ok = True
         self.name = f"anthropic:{settings.model}"
@@ -190,11 +213,17 @@ class AnthropicPlanner:
         if self.use_fallbacks and supports_fallbacks(model):
             params["betas"] = [FALLBACK_BETA]
             params["fallbacks"] = "default"
+        off = thinking_off(model) if self.think_off else None
+        if off is not None:
+            params["thinking"] = off
         return params
 
     def relax(self, error: Exception) -> bool:
         """Drop an optional feature the endpoint refused; True if a retry makes sense."""
         text = str(error).lower()
+        if self.think_off and "thinking" in text:
+            self.think_off = False
+            return True
         if self.use_fallbacks and "fallback" in text:
             self.use_fallbacks = False
             return True

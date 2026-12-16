@@ -1314,3 +1314,41 @@ def test_drawing_on_an_empty_canvas_needs_no_confirmation():
     draw = Action("pointer", {"instruction": "Drag from the empty canvas at the upper left to draw a box"})
     assert review_reason(draw, "Safari") is None
     assert review_reason(Action("press", {"target": "Empty Trash"}), "Finder") is not None
+
+
+def test_the_everyday_planner_answers_without_a_thinking_pause():
+    from opendive.planner import thinking_off
+
+    assert thinking_off("claude-haiku-5-5") == {"type": "disabled"}
+    assert thinking_off("claude-sonnet-5-5") == {"type": "between_tools"}
+    assert thinking_off("claude-opus-5-5") is None  # the escalation model keeps thinking: the rare pause to think
+    assert thinking_off("claude-haiku-4-5") is None
+
+
+async def test_wait_for_gives_up_early_once_the_screen_is_still(monkeypatch):
+    import numpy as np
+
+    from opendive import executor as executor_module
+    from opendive.plan import parse_item
+    from opendive.reflex import Frame
+
+    monkeypatch.setattr(executor_module, "WAIT_STILL_S", 0.3)
+    agent, desktop, *_ = make([])
+
+    class StillHand:
+        def frame_pixels(self):
+            return Frame(np.full((80, 120, 4), 200, np.uint8), time.monotonic(), 1, (0.0, 0.0, 120.0, 80.0))
+
+    agent.executor.hand = StillHand()
+    started = time.monotonic()
+    result = await agent.executor.run(parse_item({"do": "wait_for", "element": "Play", "timeout_s": 10}), "Finder")
+    assert not result.ok and "has not changed" in result.detail and time.monotonic() - started < 2
+
+
+def test_typing_into_something_that_is_not_plainly_a_field_raises_no_false_alarm():
+    agent, desktop, *_ = make([])
+    desktop.focused_text = lambda: ""
+    desktop.focused_takes_text = lambda: None  # web content
+    assert agent.executor._where_typed("Start") == ""
+    desktop.focused_takes_text = lambda: True
+    assert "does NOT show it" in agent.executor._where_typed("Start")

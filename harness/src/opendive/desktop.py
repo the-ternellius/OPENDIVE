@@ -870,19 +870,37 @@ def type_text(text: str, chunk: int = 20, gap_s: float = 0.0, front_pid=_front_p
             press_keys(["enter"])
 
 
+_PASTE_LOCK = threading.Lock()
+_PASTE = {"saved": None, "pending": False, "generation": 0}
+
+
 def paste_text(text: str, restore_after_s: float = 0.6) -> None:
-    """Put text on the clipboard, press cmd+v, then put the user's clipboard back (plain text, which is what most
-    clipboards hold; anything else on it is left as the pasted text after a warning in the log)."""
+    """Put text on the clipboard, press cmd+v, and put the user's clipboard back (plain text, which is what most
+    clipboards hold) `restore_after_s` later, in the background: the app reads the clipboard when it handles cmd+v,
+    but the next step need not wait for that (a 10-line Blender script spent 6 s here). Pastes in a row keep the
+    user's own clipboard from before the first and put it back once, after the last."""
     board = NSPasteboard.generalPasteboard()
-    previous = board.stringForType_(NSPasteboardTypeString)
-    board.clearContents()
-    board.setString_forType_(text, NSPasteboardTypeString)
-    time.sleep(0.03)
+    with _PASTE_LOCK:
+        if not _PASTE["pending"]:
+            _PASTE["saved"], _PASTE["pending"] = board.stringForType_(NSPasteboardTypeString), True
+        _PASTE["generation"] += 1
+        generation = _PASTE["generation"]
+        board.clearContents()
+        board.setString_forType_(text, NSPasteboardTypeString)
+    time.sleep(0.02)
     press_keys(["cmd", "v"])
-    time.sleep(restore_after_s)  # the app reads the clipboard when it handles cmd+v
-    board.clearContents()
-    if previous is not None:
-        board.setString_forType_(previous, NSPasteboardTypeString)
+
+    def restore() -> None:
+        time.sleep(restore_after_s)
+        with _PASTE_LOCK:
+            if _PASTE["generation"] != generation:
+                return  # a later paste puts it back after itself
+            board.clearContents()
+            if _PASTE["saved"] is not None:
+                board.setString_forType_(_PASTE["saved"], NSPasteboardTypeString)
+            _PASTE["saved"], _PASTE["pending"] = None, False
+
+    threading.Thread(target=restore, name="clipboard-restore", daemon=True).start()
 
 
 def press_code(code: int, flags: int = 0) -> None:

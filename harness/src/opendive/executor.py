@@ -73,6 +73,7 @@ SETTLE_FALLBACK_S = 0.08  # without a live stream: a short fixed pause
 SETTLE_MIN_S = 0.04  # always give the app this long to start reacting
 SETTLE_STILL_S = 0.05  # raw frames: no new frame for this long (6 refreshes at 120 Hz) is a still screen
 SETTLE_RAW = os.environ.get("OPENDIVE_SETTLE_RAW", "1") != "0"
+WAIT_STILL_S = 3.0  # wait_for gives up early once the screen has been still this long without what it waits for
 
 
 def _look(pixels) -> "np.ndarray":
@@ -632,6 +633,20 @@ class Executor:
             raise StepFailed("stopped")
         if report.steps == 0:
             raise StepFailed(f"the game hand did not play: {report.reason}" + (f" ({report.error})" if report.error else ""))
+        if report.reason.startswith("time is up"):
+            # the game still holds the pointer (pointer lock): free it, so the user is not left without a cursor.
+            # Esc pauses a game and releases its pointer; a browser asks for it twice. Not when the user took over.
+            browser, freed = False, True
+            with contextlib.suppress(Exception):
+                front = await asyncio.to_thread(self.desktop.frontmost_app)
+                browser = front is not None and game_hand.page_area(front.pid) is not None
+            try:
+                for _ in range(2 if browser else 1):
+                    await asyncio.to_thread(self.desktop.press_keys, ["escape"])
+                    await asyncio.sleep(0.15)
+            except Exception:  # noqa: BLE001 - freeing the pointer is a courtesy, never a failure of the game
+                freed = False
+            return report.summary() + ("; then Esc to pause the game and give the pointer back" if freed else "")
         return report.summary()
 
     async def do_drag(self, a: dict) -> str:
@@ -776,13 +791,22 @@ class Executor:
         started = time.monotonic()
         deadline = started + a["timeout_s"]
         detail = "waiting"
+        look, still_since = None, started
         while not self.stopped.is_set():
             met, detail = await asyncio.to_thread(self._condition, a)
             if met:
                 self.elements = []
                 return f"{detail} after {round((time.monotonic() - started) * 1000)} ms"
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
                 raise StepFailed(f"still not there after {a['timeout_s']:g} s: {detail}")
+            # a screen that has stopped changing will not bring it: say so now rather than at the deadline (a wait
+            # for a "Play" button that a finished page never showed held the user up for 15 s)
+            seen = await asyncio.to_thread(self._screen_look)
+            if seen is None or look is None or not _looks_same(look, seen):
+                look, still_since = seen, now
+            elif now - still_since >= WAIT_STILL_S:
+                raise StepFailed(f"not there, and the screen has not changed for {WAIT_STILL_S:g} s: {detail}")
             await asyncio.sleep(0.06)
         raise StepFailed("stopped")
 
@@ -1286,8 +1310,23 @@ class Executor:
         if value is None:
             return "; no text field in focus reports its text (a canvas, a web page or a game may still have it)"
         tail = text.strip()[-40:]
-        if not tail or tail in value or " ".join(tail.split()) in " ".join(value.split()):
+
+        def shows(current: str | None) -> bool:
+            return bool(current) and (tail in current or " ".join(tail.split()) in " ".join(current.split()))
+
+        if not tail or shows(value):
             return "; the focused field shows it"
+        time.sleep(0.08)  # fields report their value a moment late (Safari's address bar, a web text editor)
+        with contextlib.suppress(Exception):
+            if shows(read()):
+                return "; the focused field shows it"
+        takes = getattr(self.desktop, "focused_takes_text", None)
+        try:
+            is_field = takes() if takes is not None else True
+        except Exception:  # noqa: BLE001
+            is_field = None
+        if is_field is not True:  # not plainly a text field: no claim either way (a false alarm costs a whole round)
+            return ""
         return "; the focused field does NOT show it: the caret was likely elsewhere - look before going on"
 
     async def do_paste(self, a: dict) -> str:
