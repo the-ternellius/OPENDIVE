@@ -137,7 +137,31 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     screens = _displays(desktop)
     previews = _start_previews(desktop, screens) if with_image and len(screens) > 1 else None
     app = desktop.frontmost_app()
-    elements = desktop.snapshot(app.pid) if app is not None else []
+    # the parts of a look ask different processes (the app's accessibility tree, the window server, the frame
+    # encoder): read them side by side, not one after another - each look sits between two bursts of actions
+    import concurrent.futures
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=6)
+    pid = app.pid if app is not None else None
+
+    def later(fn, *args, default=None):
+        def run():
+            try:
+                return fn(*args)
+            except Exception:  # noqa: BLE001 - a part that cannot be read is left out
+                return default
+        return pool.submit(run)
+
+    f_elements = later(desktop.snapshot, pid, default=[]) if pid is not None else None
+    f_title = later(desktop.window_title, pid) if pid is not None else None
+    f_menus = later(desktop.menu_titles, pid, default=[]) if pid is not None else None
+    f_running = later(desktop.running_apps, default=[])
+    f_windows = later(getattr(desktop, "list_windows", lambda: []), default=[])
+    window_frame = getattr(desktop, "window_frame", None)
+    f_frame = later(window_frame, pid) if with_image and pid is not None and window_frame is not None else None
+    f_image = later(hand.frame_jpeg) if with_image and hand is not None else None
+    pool.shutdown(wait=False)
+    elements = f_elements.result() if f_elements is not None else []
     width, height = desktop.main_display_size()
     mouse = desktop.mouse_position()
     lines = ["## Screen", f"Display: {round(width)}x{round(height)} points, origin top-left"]
@@ -150,15 +174,15 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         lines.append("Pixel clicks (sx/sy) and the vision hand act on the main display. On another display act by "
                      "element, keys or x/y points, or move the window to the main one (arrange_window display 0).")
     if app is not None:
-        title = desktop.window_title(app.pid)
+        title = f_title.result()
         lines.append(f"Frontmost app: {app.name}" + (f' - window "{title}"' if title else " - no window"))
-        menus = desktop.menu_titles(app.pid)
+        menus = f_menus.result() or []
         if menus:
             lines.append("Menu bar: " + ", ".join(menus))
-    others = [name for name in desktop.running_apps() if app is None or name != app.name]
+    others = [name for name in (f_running.result() or []) if app is None or name != app.name]
     if others:
         lines.append("Other running apps: " + ", ".join(others))
-    windows = getattr(desktop, "list_windows", lambda: [])()
+    windows = f_windows.result() or []
     if windows:
         lines.append("## Open windows (front to back)")
         for window in windows[:25]:
@@ -174,12 +198,11 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
         lines.extend(drawings)
     image = None
     if with_image:
-        image = hand.frame_jpeg() if hand is not None else None
+        image = f_image.result() if f_image is not None else None
         if image is None:
             image = desktop.screenshot_jpeg()
         size = _image_size(image) if image else None
-        with contextlib.suppress(Exception):  # pixel clicks are refused if this window moves before they run
-            frame = desktop.window_frame(app.pid) if app is not None else None
+        frame = f_frame.result() if f_frame is not None else None  # pixel clicks are refused if it moves
         if size:
             scale = (width / size[0], height / size[1])
             lines.append(f"Screenshot attached: {size[0]}x{size[1]} px (click with sx/sy in these pixels)")

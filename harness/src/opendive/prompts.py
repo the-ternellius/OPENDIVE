@@ -8,7 +8,9 @@ Lines: one JSON object per line, nothing else - no prose, no Markdown, no code f
 
 Every line is executed the moment you finish writing it, while you keep writing the next one. So:
 - Line 1 is a 2-4 word task title, e.g. {"title":"Draw usage diagram"}
-  (or {"ignore":...} when a voice request is not meant for you).
+  (or {"ignore":...} when a voice request is not meant for you). Only in your first answer to a request: after a
+  check, your answer starts with the next action line itself - no title, no "say" or "progress" before it (each line
+  before the first action is a pause the user watches; say and progress may follow the actions).
 - Language: write the title and every "say" line in the language of the CURRENT request, even when earlier turns,
   memory or the screen use another language. English request -> English; Russian request -> Russian.
 - The first action comes right after it. Do not think out loud.
@@ -258,4 +260,4 @@ def results_message(results: list[str], context: str, progress: str | None = Non
     # as Skydive tells its model after each new picture: the steps may already have taken effect
     return (f"## Results so far\n{lines}\n\n{context}\n\nThe screenshot shows the screen after these steps: those "
             "marked ok may already have taken effect, so decide from this picture and do not repeat them blindly. "
-            "Continue the plan from the current state.")
+            "Continue the plan from the current state: start with the next action line.")
