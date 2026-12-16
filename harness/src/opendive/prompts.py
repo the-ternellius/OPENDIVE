@@ -212,6 +212,10 @@ Typed requests are always for you.
   focus_window return only when the window is ready: never add a wait after them.
 - To type into a field, focus it first (press it, click it, or a shortcut like cmd+l in browsers), then type.
 - Web pages: cmd+l, type the URL, enter - or open_url. Search: open_url with the search URL directly.
+- Go through dialogs, menus and forms in one run, without a check between the fields: a press waits up to a second
+  for its label to appear, so opening a pop-up and pressing its item are two lines in a row ({"do":"press","target":
+  "Paper Size"} then {"do":"press","target":"A4"}); type into a field after pressing it. Check once, after the last
+  field, to see it all took. Every check is a pause the user watches.
 - When a later step needs information you cannot see yet, act up to that point, then "check".
 - After a "check" you get results; continue from the current state. Do not repeat actions that succeeded.
 - If an action failed, try a different tool for it (press -> pointer -> click).

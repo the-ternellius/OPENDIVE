@@ -1448,3 +1448,14 @@ def test_a_long_label_is_named_by_its_part_before_the_first_comma():
                          (0, 0, 10, 10), True)
     other = Element(None, "AXButton", "see more comments", None, (0, 0, 10, 10), True)
     assert _score(long_label, "see more", None) > _score(other, "see more", None)
+
+
+async def test_a_pixel_click_that_would_land_in_another_app_is_held_back():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    desktop.app_at = lambda x, y: "Claude"
+    result = await agent.executor.run(parse_item({"do": "click", "x": 418, "y": 147}), "Finder")
+    assert not result.ok and "is on Claude, not Finder" in result.detail and desktop.log == []
+    desktop.app_at = lambda x, y: "Finder"
+    assert (await agent.executor.run(parse_item({"do": "click", "x": 418, "y": 147}), "Finder")).ok

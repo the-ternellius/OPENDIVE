@@ -668,6 +668,7 @@ class Executor:
             points = [(x * sx, y * sy) for x, y in a["spath"]]
         else:
             points = [(x, y) for x, y in a["path"]]
+        await asyncio.to_thread(self._in_planned_app, *points[0])
         self._cursor(*points[0], "click")
         await asyncio.to_thread(self.desktop.drag, points, a["seconds"], a["keys"])
         self.elements = []
@@ -1226,6 +1227,8 @@ class Executor:
         note = ""
         if y < MENU_BAR_PT and not a.get("outside"):
             await asyncio.to_thread(self._not_a_status_icon, x, y)
+        elif not a.get("outside"):
+            await asyncio.to_thread(self._in_planned_app, x, y)
         if a.get("target"):
             x, y, note = await asyncio.to_thread(self._checked_point, a["target"], x, y)
         at_600 = self.settings.pace.glide_600_s
@@ -1239,6 +1242,22 @@ class Executor:
         await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
         self.elements = []
         return f"clicked at {round(x)},{round(y)} points{note}"
+
+    def _in_planned_app(self, x: float, y: float) -> None:
+        """A pixel click must land in the app it was planned for: one aimed at TextEdit's print sheet hit the Claude
+        window beside it, closed the dialog and brought Claude forward (the reflex and the vision hand had this
+        guard; plain clicks did not)."""
+        app_at = getattr(self.desktop, "app_at", None)
+        if app_at is None:
+            return
+        try:
+            owner = app_at(x, y)
+            front = self.desktop.frontmost_app()
+        except Exception:  # noqa: BLE001 - a failed check never blocks the click
+            return
+        if owner and front is not None and owner != front.name and owner not in SELF_APP_NAMES:
+            raise StepFailed(f"the point {round(x)},{round(y)} is on {owner}, not {front.name}: nothing was clicked; "
+                             "look again")  # fmt: skip
 
     def _not_a_status_icon(self, x: float, y: float) -> None:
         """A click in the menu bar on an icon that is not the front app's (input source, Wi-Fi, sound, Control Center)
