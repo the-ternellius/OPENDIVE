@@ -887,7 +887,10 @@ class Agent:
                 return f"Stopped: {MAX_IDLE_ROUNDS} rounds in a row got nothing done"
             # a long task gets the stronger model in its third round and every third round after: the plan matters,
             # but every round of it thinking (it cannot plan without) broke the flow into 10 s pauses
-            strong = strong or (LONG_TASK_STRONG and round_index >= LONG_TASK_ROUND
+            # only for work the planner itself called long by writing a checklist for it (a three-box flowchart
+            # paid a 6.5 s thinking pause on its sixth round for nothing)
+            long_task = self.progress is not None and self.progress_at >= started_task
+            strong = strong or (LONG_TASK_STRONG and long_task and round_index >= LONG_TASK_ROUND
                                 and (round_index - LONG_TASK_ROUND) % LONG_TASK_EVERY == 0)  # fmt: skip
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
