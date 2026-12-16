@@ -26,7 +26,7 @@ from opendive.plan import Action
 from opendive.safety import review_label, review_reason
 
 log = logging.getLogger(__name__)
-PRESS_EFFECT_S = 0.35  # an app answers a press within this (a list switches, a menu opens) or it did nothing
+PRESS_EFFECT_S = 0.6  # an app answers a press within this (a list switches, a menu opens) or it did nothing
 
 IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
@@ -777,6 +777,7 @@ class Executor:
         a blinking caret are a few cells of the coarse grid)?"""
         number, before = mark
         deadline = time.monotonic() + timeout_s
+        newer = 0
         while time.monotonic() < deadline:
             await asyncio.sleep(0.03)
             frame = self.hand.frame_pixels() if self.hand is not None else None
@@ -784,6 +785,7 @@ class Executor:
                 return True  # cannot tell: as before, trust the press
             if frame.number == number:
                 continue
+            newer += 1
             now = frame.pixels[::16, ::16, :3].astype("int16")
             if now.shape != before.shape:
                 return True
@@ -795,7 +797,11 @@ class Executor:
                          changed * 100, (time.monotonic() - deadline + timeout_s) * 1000, rows.min(), rows.max(),
                          cols.min(), cols.max(), diff.shape[0], diff.shape[1])  # fmt: skip
                 return True
-        log.info("press effect: nothing changed in %d ms", timeout_s * 1000)
+        if newer < 2:
+            # no fresh frame to judge by (the capture slows down when the screen is still): as before, trust it
+            log.info("press effect: no new frames in %d ms, taken as done", timeout_s * 1000)
+            return True
+        log.info("press effect: nothing changed in %d ms (%d new frames)", timeout_s * 1000, newer)
         return False
 
     def read_ahead(self) -> None:

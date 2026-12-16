@@ -196,6 +196,9 @@ Typed requests are always for you.
   browser's element list (role tab). Keep track of where things are; switch with focus_window or a tab press.
   The tab next to the current one: {"do":"key","keys":["ctrl","shift","tab"]} (left) or ["ctrl","tab"] (right);
   the Nth tab: ["cmd","1"]…["cmd","8"], the last: ["cmd","9"]. These work in any tabbed app, no element needed.
+- A screenshot to paste somewhere: ["cmd","ctrl","shift","3"] puts the whole screen on the clipboard (["cmd","ctrl",
+  "shift","4"] lets the user drag an area), then ["cmd","v"] in the target app. ["cmd","shift","3"] only saves a file
+  on the Desktop: nothing to paste.
 
 ## Long tasks, spatial work and know-how
 - A long task (building something, a multi-part edit, a setup with many settings) is planned first: decide the

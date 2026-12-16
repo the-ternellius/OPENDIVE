@@ -346,7 +346,7 @@ class Speculation:
         if isinstance(item, Title):
             self._title = item.text
             return True
-        if not isinstance(item, Action) or item.sensitive or self.agent.busy():
+        if not isinstance(item, Action) or item.sensitive or self.agent.busy() or self.agent.voice_halted:
             self._close_early()  # a check ("not finished"), done, ignore: what follows waits for the final words
             return False
         if self._held is not None:  # the plan went on: the held step's command is finished
@@ -403,8 +403,8 @@ class Speculation:
         try:
             if previous is not None:
                 await previous
-            if self.cancelled or self.agent.busy():
-                return None
+            if self.cancelled or self.agent.busy() or self.agent.voice_halted:
+                return None  # a step before this one failed: the rest waits for the final words
             if not self._began:
                 self._began = True
                 if previous is None:
@@ -435,6 +435,11 @@ class Speculation:
                     self.agent.voice_early[_step_key(item)] = self.agent.voice_at
                 elif item.kind in ("type", "spotlight") and not item.args.get("enter"):
                     self.agent.voice_typed = True  # live text: the final words replace it rather than add to it
+            else:
+                # a step that failed while the user talks is not tried again by the next partial's plan (twice in a
+                # row on the user's drawing): the rest waits for the final words and a fresh look
+                self.agent.voice_halted = True
+                log.info("a speech-time step failed; the rest waits for the final words")
             return result
         except Exception:  # noqa: BLE001 - an early step is an optimisation; the adopted plan runs it again
             log.exception("early step failed: %s", privacy.shown(item.label, 80))
@@ -546,6 +551,7 @@ class Agent:
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
+        self.voice_halted = False  # a speech-time step failed: the rest waits for the final words
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
         # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
         self.instant = intents.Instant() if intents.ENABLED and settings.instant else None
@@ -905,6 +911,8 @@ class Agent:
         self.voice_done = []
         self.voice_claimed = set()
         self.voice_focus_before = None
+        self.voice_halted = False
+        self.voice_at = 0.0  # no step yet in the next utterance: its partials must not reset it again
         self.executor.spotlight_live = False
         self.executor.live_typed = ""
         self.live_follow = None

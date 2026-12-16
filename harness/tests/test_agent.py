@@ -1708,7 +1708,16 @@ async def test_a_press_that_changes_nothing_on_screen_is_clicked_for_real_then_f
     from opendive.plan import Action
 
     agent, desktop, *_ = make([])
-    agent.executor.hand = ScreenHand(desktop, changes=lambda n: False)  # live frames that never change
+
+    class StillScreen(ScreenHand):  # new frames keep coming, and they all look the same
+        def frame_pixels(self):
+            from opendive.reflex import Frame
+
+            self.shown = getattr(self, "shown", 0) + 1
+            return Frame(self.np.full((80, 120, 4), 40, self.np.uint8), time.monotonic(), self.shown,
+                         (0.0, 0.0, 120.0, 80.0))  # fmt: skip
+
+    agent.executor.hand = StillScreen(desktop, changes=lambda n: False)
     agent.executor.reset([desktop.send])
     result = await agent.executor.run(Action("press", {"target": "Send", "count": 1}), "Finder")
     assert not result.ok and "nothing on screen changed" in result.detail, result.detail  # the planner looks again
@@ -1764,3 +1773,31 @@ def test_the_browser_word_alone_does_not_open_a_browser_before_the_name_comes():
     from opendive import reflexes
 
     assert reflexes.match("open the browser", partial=True) is None  # "…Safari" may follow
+
+
+
+async def test_a_press_is_trusted_when_no_new_frame_came_to_judge_it():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    agent.executor.hand = ScreenHand(desktop, changes=lambda n: False)  # the capture sends no new frame
+    agent.executor.reset([desktop.send])
+    result = await agent.executor.run(Action("press", {"target": "Send", "count": 1}), "Finder")
+    assert result.ok and [what for _, what in desktop.log] == ["press Send"]
+
+
+async def test_a_failed_step_while_the_user_talks_is_not_tried_again_by_the_next_plan():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"press","target":"Nope"}', '{"do":"open_app","app":"Notes"}', '{"check":"not finished"}'],
+        ['{"do":"press","target":"Nope"}', '{"do":"open_app","app":"Notes"}', '{"check":"not finished"}'],
+    ])
+    await agent.speculate("press nope, then open notes")
+    for _ in range(300):  # the element is looked for a while before the step fails
+        if agent.voice_halted:
+            break
+        await asyncio.sleep(0.01)
+    assert agent.voice_halted
+    agent.spec_started_at = agent.pacer.planned_at = 0
+    await agent.speculate("press nope, then open notes, then")
+    await asyncio.sleep(0.3)
+    assert planner.calls == 2 and not any(w == "open Notes" for _, w in desktop.log)  # nothing more until the end
