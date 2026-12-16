@@ -70,7 +70,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    "title" (the front window's title contains it), "app" (it is in front), "gone" (a label disappears, e.g.
    "Loading"); "timeout_s" 3 by default. Prefer it to "check" whenever
    you can name what the next step needs; it returns within ~60 ms of the change.
-   {"do":"wait","seconds":0.8}                                 only for a known delay with nothing to wait for.
+   {"do":"wait","seconds":0.8}                                 waits until the screen stops changing, at most this
+   long: for an animation or a load with nothing named to wait for.
    Never put a wait after a click, key, press, type, paste or drag, nor after running code: each step already
    waits until the screen stops changing, and a wait is a pause the user sees. To wait for a result, wait_for it.
    {"do":"hold","keys":["w"],"seconds":1.5}                    hold keys down: walking and jumping in games

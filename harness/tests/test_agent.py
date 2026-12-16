@@ -1410,3 +1410,21 @@ async def test_a_plan_with_an_unreadable_line_is_not_taken_as_done():
     await agent.running
     assert planner.calls == 2  # the broken line was asked for again, not skipped into a false "Done"
     assert "could not be read" in planner.seen_turns[-1][-1].text or "bad line" in planner.seen_turns[-1][-1].text
+
+
+async def test_a_planned_wait_ends_once_the_screen_has_settled():
+    import numpy as np
+
+    from opendive.plan import parse_item
+    from opendive.reflex import Frame
+
+    agent, desktop, *_ = make([])
+
+    class StillHand:
+        def frame_pixels(self):
+            return Frame(np.full((80, 120, 4), 90, np.uint8), time.monotonic(), 1, (0.0, 0.0, 120.0, 80.0))
+
+    agent.executor.hand = StillHand()
+    started = time.monotonic()
+    result = await agent.executor.run(parse_item({"do": "wait", "seconds": 2}), "Finder")
+    assert result.ok and "settled" in result.detail and time.monotonic() - started < 1.0

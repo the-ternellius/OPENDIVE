@@ -74,7 +74,8 @@ SETTLE_MIN_S = 0.04  # always give the app this long to start reacting
 SETTLE_STILL_S = 0.05  # raw frames: no new frame for this long (6 refreshes at 120 Hz) is a still screen
 SETTLE_RAW = os.environ.get("OPENDIVE_SETTLE_RAW", "1") != "0"
 MENU_BAR_PT = 37.0  # clicks above this are in the menu bar
-WAIT_STILL_S = 3.0  # wait_for gives up early once the screen has been still this long without what it waits for
+WAIT_STILL_S = 3.0
+WAIT_SETTLED_S = 0.4  # a planned wait ends once the screen has been still this long  # wait_for gives up early once the screen has been still this long without what it waits for
 
 
 def _look(pixels) -> "np.ndarray":
@@ -1483,9 +1484,22 @@ class Executor:
         return frame.pixels[y0:y1, x0:x1].copy()
 
     async def do_wait(self, a: dict) -> str:
-        deadline = time.monotonic() + a["seconds"]
+        """Wait until the screen has settled, at most `seconds`. Planners put fixed waits after steps that are long
+        done (2 s after code that ran at once: 10 s of dead time in one Blender run); the screen says when the thing
+        waited for is over. A wait that sees the screen still for WAIT_SETTLED_S ends there."""
+        started = time.monotonic()
+        deadline = started + a["seconds"]
+        look, still_since = None, started
         while time.monotonic() < deadline and not self.stopped.is_set():
-            await asyncio.sleep(0.02)
+            await asyncio.sleep(0.03)
+            seen = await asyncio.to_thread(self._screen_look)
+            now = time.monotonic()
+            if seen is None:
+                continue  # no live frames: the full wait
+            if look is None or not _looks_same(look, seen):
+                look, still_since = seen, now
+            elif now - still_since >= WAIT_SETTLED_S:
+                return f"the screen settled after {round((now - started) * 1000)} ms"
         return "waited"
 
     async def do_annotate(self, a: dict) -> str:
