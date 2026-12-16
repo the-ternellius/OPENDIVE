@@ -63,6 +63,7 @@ final class AppState: ObservableObject {
     @Published var typed = ""
     @Published var detail = ""
     @Published var cards: [Card] = []
+    @Published var captionsHovered = false  // the pointer is over the captions: their close button shows
     @Published var annotations: [Annotation] = []
     @Published var notes: [Note] = []
     @Published var confirm: ConfirmRequest?

@@ -7,6 +7,15 @@ struct HotRectsKey: PreferenceKey {
     static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
 }
 
+/// Where the captions are on screen, to show their close button while the pointer is over them.
+struct CaptionRectKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next != .zero { value = next }
+    }
+}
+
 extension View {
     func reportsHotRect() -> some View {
         background(GeometryReader { geo in
@@ -124,6 +133,8 @@ struct CardAppear: ViewModifier {
 struct CaptionStack: View {
     var cards: [Card]
     var screen: CGSize
+    var hovered: Bool = false
+    var onClose: () -> Void = {}
     private let width: CGFloat = 440
 
     var body: some View {
@@ -149,6 +160,27 @@ struct CaptionStack: View {
         .padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(CardStyle.paper))
         .shadow(color: .black.opacity(0.18), radius: 14, y: 4)
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: CaptionRectKey.self, value: cards.isEmpty ? .zero : geo.frame(in: .named("overlay")))
+        })
+        .overlay(alignment: .topTrailing) {
+            if hovered && !cards.isEmpty {  // the pointer is over the captions: they can be closed
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(Circle().fill(Color.black.opacity(0.78)))
+                }
+                .buttonStyle(.plain)
+                .help("Close")
+                .accessibilityLabel("Close captions")
+                .reportsHotRect()
+                .offset(x: 7, y: -7)
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.12), value: hovered)
         .modifier(CardAppear())
         .frame(width: width, alignment: .leading)
         .padding(.leading, x)
@@ -362,8 +394,8 @@ struct OverlayView: View {
                 NoteCard(note: note, onClose: { onCloseAnnotation(note.id) })
                     .frame(width: size.width, height: size.height, alignment: NoteCard.alignment(note.corner))
             }
-            CaptionStack(cards: state.cards, screen: size)
-                .allowsHitTesting(false)
+            CaptionStack(cards: state.cards, screen: size, hovered: state.captionsHovered,
+                         onClose: { withAnimation(.easeOut(duration: 0.2)) { state.cards.removeAll() } })
             AgentCursorLayer(cursor: state.cursor, screenHeight: size.height)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -376,12 +408,15 @@ struct OverlayView: View {
 final class OverlayController {
     let window: NSWindow
     private var hotRects: [CGRect] = []
+    private var captionRect: CGRect = .zero
+    private let state: AppState
     private var timer: Timer?
     private let screenHeight: CGFloat
 
     init(state: AppState, onCloseAnnotation: @escaping (String) -> Void) {
         let screen = NSScreen.screens.first ?? NSScreen.main!
         screenHeight = screen.frame.height
+        self.state = state
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isOpaque = false
         window.backgroundColor = .clear
@@ -393,6 +428,8 @@ final class OverlayController {
         let root = OverlayView(state: state, size: screen.frame.size, onCloseAnnotation: onCloseAnnotation)
         let host = NSHostingView(rootView: AnyView(root.onPreferenceChange(HotRectsKey.self) { [weak self] rects in
             MainActor.assumeIsolated { self?.hotRects = rects }
+        }.onPreferenceChange(CaptionRectKey.self) { [weak self] rect in
+            MainActor.assumeIsolated { self?.captionRect = rect }
         }))
         host.frame = CGRect(origin: .zero, size: screen.frame.size)
         window.contentView = host
@@ -408,6 +445,9 @@ final class OverlayController {
         let p = CGPoint(x: m.x, y: screenHeight - m.y)
         let overHot = hotRects.contains { $0.insetBy(dx: -4, dy: -4).contains(p) }
         if window.ignoresMouseEvents == overHot { window.ignoresMouseEvents = !overHot }
+        // the captions stay click-through; only their close button takes clicks, shown while the pointer is near
+        let overCaptions = captionRect != .zero && captionRect.insetBy(dx: -12, dy: -12).contains(p)
+        if state.captionsHovered != overCaptions { state.captionsHovered = overCaptions }
     }
 }
 

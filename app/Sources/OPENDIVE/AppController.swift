@@ -265,6 +265,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                 // a (re)started harness remembers no drawings: show none, so nothing is left over from a past run
                 self.state.annotations.removeAll()
                 self.state.notes.removeAll()
+                // nor a task: one that was running when the harness went away will never say it is done, and its
+                // captions would stay on screen with Pip shown as working
+                if self.state.busy { self.state.phase = .idle }
+                self.state.confirm = nil
+                self.scheduleCaptionsHide()
                 self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed])
             }
             self.rebuildMenu()
