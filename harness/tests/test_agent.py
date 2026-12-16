@@ -1399,3 +1399,14 @@ def test_everyday_menus_and_sign_in_need_no_confirmation():
     assert review_reason(Action("press", {"target": "Sign in"}), "Safari") is None
     assert review_reason(Action("press", {"target": "Sign the document"}), "Preview") is not None
     assert review_reason(Action("press", {"target": "Format the disk"}), "Disk Utility") is not None
+
+
+async def test_a_plan_with_an_unreadable_line_is_not_taken_as_done():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Script"}', '{"do":"key","keys":["a"]}', '{"do":"key","keys":}'],
+        ['{"title":"Script"}', '{"do":"key","keys":["b"]}', '{"done":"ran it"}'],
+    ])
+    await agent.submit("run a script", "typed")
+    await agent.running
+    assert planner.calls == 2  # the broken line was asked for again, not skipped into a false "Done"
+    assert "could not be read" in planner.seen_turns[-1][-1].text or "bad line" in planner.seen_turns[-1][-1].text

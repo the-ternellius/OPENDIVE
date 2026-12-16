@@ -191,6 +191,7 @@ class RoundOutcome:
     declined: bool = False
     stopped: bool = False
     refused: bool = False  # the failure was a guard holding a step back, not the step going wrong
+    bad_lines: int = 0  # plan lines that could not be read
     actions: int = 0
 
 
@@ -932,6 +933,10 @@ class Agent:
                 summary = outcome.done or "Done"
                 record.outcome = " / ".join([*outcome.said, summary])[:400]
                 return summary
+            if outcome.check is None and not outcome.failed and outcome.bad_lines:
+                # a line could not be read (JSON broken by the code or text inside it): the plan lost steps, so the
+                # request is not done. Before, the round ended as "Done" after the lines that did parse.
+                outcome.check = "some plan lines could not be read: write them again as valid JSON"
             if outcome.check is None and not outcome.failed:
                 if outcome.actions == 0 and not outcome.said:
                     raise PlannerError("the planner returned no usable plan")
@@ -1187,6 +1192,7 @@ class Agent:
                     item = parse_line(line)
                 except PlanError as error:
                     outcome.results.append(f"ignored a bad line ({error}): {line[:120]}")
+                    outcome.bad_lines += 1
                     consumed_lines.append(line)
                     continue
                 if item is None:
