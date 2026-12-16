@@ -336,6 +336,32 @@ def _top_window_at(windows: list[dict], x: float, y: float, display: tuple[float
     return None
 
 
+def _bare(word: str) -> str:
+    return word.lower().strip(".,!?;:\"'«»“”")
+
+
+def merge_live(old: str, wanted: str) -> str:
+    """The whole text a field should hold, from what Pip typed while the user spoke (`old`) and a plan's type text.
+    A plan should give the whole text, but one written after the first words were typed sometimes gives only the
+    rest: " milk" after "buy", "it works." after "record the video of how it", once with a stray fragment before it
+    ("s how it works"). Those continue the field, joined where they repeat its last words. A text that starts like
+    the field is the whole text again; any other is a replacement ("no, call mom")."""
+    if not old.strip() or not wanted.strip():
+        return wanted
+    have, new = old.split(), wanted.split()
+    if _bare(new[0]) == _bare(have[0]):
+        return wanted
+    for k in range(min(len(have), len(new)), 0, -1):
+        tail = [_bare(w) for w in have[-k:]]
+        for at in (0, 1):  # right at the start, or after one stray fragment when two or more words join
+            if (at == 0 or k >= 2) and [_bare(w) for w in new[at:at + k]] == tail:
+                rest = new[at + k:]
+                return old.rstrip() + (" " + " ".join(rest) if rest else "")
+    if wanted[:1].isspace():
+        return old.rstrip() + " " + wanted.strip()
+    return wanted
+
+
 class Executor:
     def __init__(
         self,
@@ -375,6 +401,7 @@ class Executor:
         self.pointer_interrupted = threading.Event()
         self.spotlight_live = False  # Spotlight was opened while the user was still talking
         self.work_app: str | None = None  # the app the task last worked in (set by the agent)
+        self.selected_all = False  # the last step was select all: the next text replaces everything
         self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
         self.scroll_inverted: dict[str, bool] = {}  # apps that read wheel lines the other way round (measured)
         self.live_typed = ""  # what live typing (while the user spoke) has put in the field, to replace by difference
@@ -411,6 +438,8 @@ class Executor:
             return await self._run(action, frontmost)
         finally:
             self.active -= 1
+            if action.kind != "key":
+                self.selected_all = False  # only the step right after select all replaces everything
 
     async def _run(self, action: Action, frontmost: str | None) -> StepResult:
         step_id = f"s{next(self.ids)}"
@@ -1486,10 +1515,11 @@ class Executor:
             # common start, erase the rest with backspace, type the new end). Selecting all first, as before, would
             # have wiped a whole note or document when the field was not a fresh one.
             old, wanted = self.live_typed, a["text"]
-            if old and wanted[:1].isspace() and not wanted.lstrip().startswith(old.strip()[:1] or "\0"):
-                # " milk" after "buy": a continuation of what is there, not a replacement (a plan written after
-                # the first words were typed sometimes gives only the rest)
-                wanted = old.rstrip() + wanted
+            if self.selected_all:
+                # select all just came before: what is typed replaces the selection, so it is the whole text, not
+                # the difference (that left only " of how it works" in a reminder)
+                old = ""
+            wanted = merge_live(old, wanted)
             keep = 0
             while keep < min(len(old), len(wanted)) and old[keep] == wanted[keep]:
                 keep += 1
@@ -1575,6 +1605,7 @@ class Executor:
             raise StepFailed("that shortcut switches the keyboard layout: not unless the user asked for it (paste "
                              "text that does not arrive)")  # fmt: skip
         await asyncio.to_thread(self.desktop.press_keys, a["keys"])
+        self.selected_all = keys == {"cmd", "a"} or keys == {"command", "a"}
         self.elements = []
         return "pressed"
 

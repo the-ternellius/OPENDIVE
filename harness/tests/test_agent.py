@@ -2070,3 +2070,55 @@ async def test_a_request_repeated_while_pip_works_runs_once():
     await agent.running
     assert planner.calls == 2
     assert [w for _, w in desktop.log].count("type Test reminder") == 1
+
+
+async def test_a_step_two_plans_in_a_row_chose_runs_while_the_user_talks():
+    plan = ['{"do":"press","target":"Add Reminder"}', '{"do":"type","text":"buy milk","follows":"reminder"}',
+            '{"check":"the request is not finished"}']
+    agent, desktop, planner, events, _ = make([plan, plan])
+    add = FakeElement(object(), "AXButton", "Add Reminder", None, (500, 40, 30, 30))
+    desktop.find = lambda target, role=None, elements=None: add if "reminder" in target.lower() else None
+    await agent.speculate("create a reminder buy")
+    await asyncio.sleep(0.3)
+    assert desktop.log == []  # one plan's reading: the press waits
+    agent.spec_started_at = agent.pacer.planned_at = 0
+    await agent.speculate("create a reminder buy milk and")
+    await asyncio.sleep(0.4)
+    log = [w for _, w in desktop.log]
+    assert log[0] == "press Add Reminder"  # chosen twice: the reading settled, it runs before the user stops
+
+
+async def test_after_select_all_the_whole_text_is_typed_not_the_difference():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    agent.executor.live_typed = "Record the video"
+    await agent.executor.run(Action("key", {"keys": ["cmd", "a"]}), "Finder")
+    await agent.executor.run(Action("type", {"text": "Record the video of how it works", "enter": False,
+                                             "replace": True}), "Finder")  # fmt: skip
+    assert [w for _, w in desktop.log][-1] == "type Record the video of how it works"
+
+
+async def test_a_continuation_that_repeats_the_end_of_the_field_is_not_typed_twice():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    agent.executor.live_typed = "Record the video"
+    await agent.executor.run(Action("type", {"text": " the video of how it", "enter": False, "replace": True}),
+                             "Finder")  # fmt: skip
+    assert agent.executor.live_typed == "Record the video of how it"
+    assert [w for _, w in desktop.log] == ["type  of how it"]
+
+
+def test_live_text_and_a_plans_text_merge_into_the_whole_text():
+    from opendive.executor import merge_live
+
+    assert merge_live("record the video", " of how it works") == "record the video of how it works"
+    assert merge_live("Record the video of how it", "it works.") == "Record the video of how it works."
+    assert merge_live("record the video of how it", "s how it works") == "record the video of how it works"
+    assert merge_live("Record the video", " the video of how it") == "Record the video of how it"
+    assert merge_live("buy", " milk") == "buy milk"
+    assert merge_live("buy milk", "buy milk and eggs") == "buy milk and eggs"  # the whole text again
+    assert merge_live("buy milk", "call mom") == "call mom"  # a different text replaces it
+    assert merge_live("buy it", "get it done") == "get it done"  # one shared word after a stray word is no joint
+    assert merge_live("", "anything") == "anything"

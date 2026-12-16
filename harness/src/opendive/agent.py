@@ -384,13 +384,20 @@ class Speculation:
             held_line, held = self._held
             self._held = None
             if not self.pause:
-                # still talking: a step followed by another is not proof its command is finished ("press Create
-                # images, wait for it" is one command; pressed early on a mode already on, it turned it off).
-                # Only its safe form runs now; whole commands run at a pause
-                self._held = (held_line, held)
-                self._close_early()
-                return False
-            if not self._start(held_line, held, review_reason(held, self.ctx.app_name) is None):
+                # still talking: a step followed by another is not proof by itself ("press Create images, wait for
+                # it" is one command; pressed early on a mode already on, it turned it off). It runs once two plans
+                # in a row, on the growing words, chose it: the reading has settled. Else it waits
+                key = _step_key(Action(held.kind, {k: v for k, v in held.args.items() if k != "follows"}))
+                stable = key in self.agent.voice_seen
+                self.agent.voice_seen.add(key)
+                if not stable or _closing(held) or review_reason(held, self.ctx.app_name) is not None:
+                    self._held = (held_line, held)
+                    self._close_early()
+                    return False
+                if not self._start(held_line, held, True):
+                    self._close_early()
+                    return False
+            elif not self._start(held_line, held, review_reason(held, self.ctx.app_name) is None):
                 self._close_early()
                 return False
         if _opening(item):
@@ -436,8 +443,8 @@ class Speculation:
         task = asyncio.create_task(self._run_early(item, previous))
         self.agent.early_tail = task
         self.early.append((line, task))
-        if _opening(item) or item.kind == "spotlight":
-            self._opened = True
+        if _opening(item) or item.kind in ("spotlight", "press", "click"):
+            self._opened = True  # a field was opened or pressed: the words so far may go into it
 
     async def _run_early(self, item: Action, previous: asyncio.Task | None) -> Any:
         try:
@@ -611,6 +618,7 @@ class Agent:
         self.pacer = pacing.Pacer(last_rate_limit=lambda: planner_module.LAST_RATE_LIMIT)
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
+        self.voice_seen: set[str] = set()  # steps speech-time plans chose: chosen again by the next one, they run
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
         self.voice_halted = False  # a speech-time step failed: the rest waits for the final words
         self.current_request = ""  # the request being run (the guard against text from earlier requests)
@@ -978,8 +986,8 @@ class Agent:
         return ("\n\nWhile the user was speaking you already did, in order (it is on the screen now): " + steps
                 + ". Go on from there: plan only what comes after, never these again. If the newer words change one "
                 "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field. "
-                "A type or spotlight step for text already typed gives the field's whole new text (\"buy milk\", not "
-                "\" milk\"): only the difference is typed."
+                "A type or spotlight step for text already typed gives the whole text the field should hold, from its "
+                "first word (\"buy milk\", never \" milk\" or \"milk\"); Pip itself types only what changed."
                 + before)
 
     def _from_earlier_request(self, item: Action, request: str) -> bool:
@@ -999,6 +1007,7 @@ class Agent:
         self.voice_typed = False
         self.voice_done = []
         self.voice_claimed = set()
+        self.voice_seen = set()
         self.voice_focus_before = None
         self.voice_halted = False
         self.voice_at = 0.0  # no step yet in the next utterance: its partials must not reset it again
