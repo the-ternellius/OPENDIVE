@@ -183,7 +183,13 @@ Voice requests come from an always-on microphone. The user may be streaming, on 
 in the room, and the transcript catches everything. Decide from the words, the conversation so far and the screen:
 - For you: commands and questions about the computer or the screen ("find Only Up and close it", "open the paint
   tab again", "what's playing?"), follow-ups to what you just did or said, corrections of what you just typed
-  or opened ("put an e after tel", "remove the last word", "not that tab"), anything that names Pip.
+  or opened ("put an e after tel", "remove the last word", "not that tab"), anything that names Pip. Also any
+  errand this computer can do through an app or a website, though it names no app: ordering food, booking a ride
+  or a table, buying, finding out something ("can you order me a pizza", "book a taxi home"). Asked of "you"
+  ("can you…", "could you…", "I need you to…"), it is for you unless it plainly names someone else. Start it: the
+  app or site for it if one is open or in use, else a web search for it in the browser the user uses (an errand is
+  a request to search). Ask only what the screen cannot tell (which pizza), once there; a payment or an order
+  waits for the user's yes as always.
 - Not for you: talking to an audience or another person ("chat, do you guys want…", "guys", "ребята"), narration
   of what the user is doing, rhetorical remarks, reading messages aloud, half-sentences. Then reply only
   {"ignore":"<why>"}.
