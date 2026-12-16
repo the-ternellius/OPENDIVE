@@ -293,17 +293,16 @@ class AppMemory:
         if not plans or not _actions(plans[-1]):
             return False
         data = self.load()
-        for entry in data.values():  # recipes kept before titles held the user's own words: they go
+        for entry in data.values():  # recipes kept before held the user's own words or titles: they go
             for recipe in entry.get("recipes", []) if isinstance(entry, dict) else []:
                 recipe.pop("request", None)
+                recipe.pop("title", None)
         app = data.setdefault(record.apps[0], {"recipes": [], "lessons": []})
         # what kind of task it was (the plan's own title, "Create reminder"), never the user's words: a recipe
         # shown with "create a reminder to record the video" made later notes and reminders get that text
-        title = next((t for t in (_title(plan) for plan in plans) if t), "an earlier request")
         steps = [_without_typed_text(line) for line in _actions(plans[-1])[:MAX_LINES_PER_RECIPE]]
-        app["recipes"] = [r for r in app["recipes"]
-                          if (r.get("title") or "").casefold() != title.casefold() or r.get("steps") != steps]
-        app["recipes"].append({"title": title, "steps": steps, "at": round(record.started)})
+        app["recipes"] = [r for r in app["recipes"] if r.get("steps") != steps]
+        app["recipes"].append({"steps": steps, "at": round(record.started)})  # no title: often the task's content
         for index, lines in enumerate(results):
             failed = [line for line in lines if ": FAILED - " in line]
             if failed and index + 1 < len(plans):
@@ -328,7 +327,7 @@ class AppMemory:
                      "what it needs, and check the result)"]  # fmt: skip
             for recipe in entry.get("recipes", [])[-SHOW_PER_APP:]:
                 steps = " · ".join(_without_typed_text(step) + _check(step, screen) for step in recipe["steps"])
-                lines.append(f'- worked for "{recipe.get("title") or "an earlier request"}": {steps}')
+                lines.append(f"- worked before: {steps}")  # no title: a task's title is often its content
             for lesson in entry.get("lessons", [])[-SHOW_PER_APP:]:
                 instead = " · ".join(step + _check(step, screen) for step in lesson["instead"])
                 lines.append(f"- lesson: {lesson['failed']}; then this worked: {instead}")

@@ -1826,7 +1826,7 @@ def test_app_memory_keeps_how_a_task_went_not_what_the_user_asked_for(tmp_path):
     record.apps, record.succeeded = ["Reminders"], True
     assert memory.learn(record)
     shown = memory.block(["Reminders"], "")
-    assert 'worked for "Create reminder"' in shown
+    assert "worked before:" in shown and "Create reminder" not in shown  # no title: it is often the content
     assert "record the video" not in shown and "video tips" not in shown and "record video" not in shown
     assert "https://www.google.com/search?…" in shown
 

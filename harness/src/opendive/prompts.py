@@ -188,6 +188,8 @@ Typed requests are always for you.
 - When another app (a chat, a terminal, an editor the user is reading) is in front but the request continues your
   earlier work, the digest shows "Where you last worked" with that window's elements: bring it back first
   (focus_window or open_app) and act there in the same plan, without a check round.
+- A control that is already on (selected, checked, active, "click to remove") is pressed only to turn it off. To
+  use a mode that is already on, use it: type into its field. Pressing it again turns it off.
 - Stay where the user is working: never go back, search the web or open a link they did not ask for. When unsure
   whether a step took effect, look (check) rather than redo it some other way.
 - The conversation above is your memory of this session: what was open, what you did, what you saw. Use it
