@@ -40,6 +40,22 @@ class TaskRecord:
         return f"[{clock}] user: {self.request[:160]} -> {self.outcome[:200]}{where}"
 
 
+RESULT_LINES_CHARS = 1500  # the step results of one round, as kept in history
+
+
+def _compact(text: str) -> str:
+    """A past request without its screen: the request itself, or the step results of a round."""
+    if "## Results so far\n" in text:
+        lines = text.split("## Results so far\n", 1)[1].split("\n\n", 1)[0]
+        if len(lines) > RESULT_LINES_CHARS:
+            lines = lines[:RESULT_LINES_CHARS] + "\n- …"
+        return f"## Results so far\n{lines}\n(the screen at that time is not kept)"
+    at = text.find("## User request")
+    if at > 0:
+        return text[at:]
+    return _trim(text)
+
+
 def _trim(text: str) -> str:
     if len(text) <= MAX_DIGEST_CHARS:
         return text
@@ -51,8 +67,10 @@ class SessionMemory:
         self.tasks: list[TaskRecord] = []
 
     def add(self, record: TaskRecord) -> None:
-        # stored turns are text-only and trimmed: images and huge digests are only useful once
-        record.turns = [Turn(t.role, _trim(t.text) if t.role == "user" else t.text) for t in record.turns]
+        # stored turns are text-only and keep what was asked, planned and what came of it, not the screens: each
+        # new request brings the current screen, and a dozen old ones (an event there, then gone, then there) made
+        # the planner undo its own work and grew every request from ~12k to ~75k tokens in 20 minutes
+        record.turns = [Turn(t.role, _compact(t.text) if t.role == "user" else t.text) for t in record.turns]
         self.tasks.append(record)
 
     def history(self) -> list[Turn]:

@@ -1801,3 +1801,22 @@ async def test_a_failed_step_while_the_user_talks_is_not_tried_again_by_the_next
     await agent.speculate("press nope, then open notes, then")
     await asyncio.sleep(0.3)
     assert planner.calls == 2 and not any(w == "open Notes" for _, w in desktop.log)  # nothing more until the end
+
+
+def test_history_keeps_requests_plans_and_results_not_old_screens():
+    from opendive.memory import SessionMemory, TaskRecord
+    from opendive.planner import Turn
+
+    screen = "## Screen\nFrontmost app: Calendar\n## Elements of the focused window (300 shown)\n" + "x" * 6000
+    record = TaskRecord(request="delete the meeting", turns=[], outcome="deleted")
+    record.turns = [
+        Turn("user", screen + "\n\n## User request\nVoice: delete the meeting"),
+        Turn("assistant", '{"do":"key","keys":["delete"]}\n{"check":"see it is gone"}'),
+        Turn("user", "## Results so far\n- Press delete: ok - pressed\n\n" + screen + "\n\nThe screenshot shows…"),
+        Turn("assistant", '{"done":"deleted"}'),
+    ]
+    memory = SessionMemory()
+    memory.add(record)
+    kept = "\n".join(t.text for t in memory.history())
+    assert "delete the meeting" in kept and "Press delete: ok" in kept and '{"done":"deleted"}' in kept
+    assert "Elements of the focused window" not in kept and len(kept) < 600
