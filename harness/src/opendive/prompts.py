@@ -71,7 +71,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    "Loading"); "timeout_s" 3 by default. Prefer it to "check" whenever
    you can name what the next step needs; it returns within ~60 ms of the change.
    {"do":"wait","seconds":0.8}                                 only for a known delay with nothing to wait for.
-   Never put a wait after a click, key, press or type: each step already waits until the screen stops changing.
+   Never put a wait after a click, key, press, type, paste or drag, nor after running code: each step already
+   waits until the screen stops changing, and a wait is a pause the user sees. To wait for a result, wait_for it.
    {"do":"hold","keys":["w"],"seconds":1.5}                    hold keys down: walking and jumping in games
    (w a s d, space, arrows, shift). For game worlds: move in short holds, then "check" to see where you are.
    {"do":"play","goal":"ski through the gates","seconds":30,"keys":["left","right","space"]}   real-time
