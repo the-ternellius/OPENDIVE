@@ -323,8 +323,15 @@ final class AppController: NSObject, NSApplicationDelegate {
             case "thinking": if !awaitingVoiceTitle { state.phase = .thinking }
             case "acting": state.phase = .acting
             case "ignored":
+                // the planner judged the phrase not meant for Pip. "Thinking" was this phrase's own state (nothing
+                // else runs while a phrase is judged), so it must end here: checking busy left Pip on "Thinking"
+                // forever, since thinking counts as busy. Say so briefly: a real request skipped by mistake shows.
                 awaitingVoiceTitle = false
-                if !state.busy { state.phase = .idle }
+                if state.phase == .thinking || !state.busy {
+                    state.phase = .done
+                    state.detail = "Not for me? Say “Pip, …”"
+                    scheduleIdle(after: 2.5)
+                }
             case "paused": state.phase = .paused
             case "confirming": state.phase = .confirming
             case "done":
