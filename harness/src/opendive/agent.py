@@ -882,7 +882,7 @@ class Agent:
         frontmost = ctx.app_name
         strong = False  # the replan after a failed step goes to the stronger model
         started_task, idle_rounds, pushed_back = time.monotonic(), 0, False
-        verified_blind = False
+        verified_blind = asked_again = False
         for round_index in range(self.settings.max_rounds):
             if time.monotonic() - started_task > MAX_TASK_S:
                 return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
@@ -947,6 +947,11 @@ class Agent:
                 # a line could not be read (JSON broken by the code or text inside it): the plan lost steps, so the
                 # request is not done. Before, the round ended as "Done" after the lines that did parse.
                 outcome.check = "some plan lines could not be read: write them again as valid JSON"
+            if outcome.check is None and not outcome.failed and outcome.actions == 0 and not outcome.said \
+                    and round_index > 0 and not asked_again:
+                # an empty answer in the middle of a task: ask once more rather than end it with an error
+                asked_again = True
+                outcome.check = "your last answer had no action and no done line: answer with the next action lines"
             if outcome.check is None and not outcome.failed:
                 if outcome.actions == 0 and not outcome.said:
                     raise PlannerError("the planner returned no usable plan")
