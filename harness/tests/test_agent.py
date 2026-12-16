@@ -2151,3 +2151,14 @@ async def test_the_words_after_pips_question_are_its_answer():
     last = planner.seen_turns[-1][-1].text
     assert "You asked the user" in last and "add a text" in last
     assert agent._open_question() is None  # answered: the next words are a request of their own again
+
+
+def test_remembered_steps_keep_no_screen_positions():
+    from opendive.memory import _hint, _sure_failure
+
+    assert _hint('{"do":"click","sx":1232,"sy":50,"target":"Add Reminder"}') == '{"do": "press", "target": "Add Reminder"}'
+    assert _hint('{"do":"click","x":400,"y":300}') is None  # a position alone says nothing about the app
+    assert _hint('{"do":"drag","spath":[[1,2],[3,4]]}') is None
+    assert _hint('{"do":"press","target":"Add Reminder"}') == '{"do":"press","target":"Add Reminder"}'
+    assert not _sure_failure('Click “Add Reminder”: FAILED - pressed it, but nothing on screen changed')
+    assert _sure_failure("Wait for “Friday”: FAILED - still not there after 2 s")

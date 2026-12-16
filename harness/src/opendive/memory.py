@@ -190,6 +190,46 @@ def _without_typed_text(line: str) -> str:
     return json.dumps(item, ensure_ascii=False) if changed else line
 
 
+POSITION_KEYS = ("x", "y", "sx", "sy", "path", "spath", "to_x", "to_y", "points")
+
+
+def _hint(line: str) -> str | None:
+    """A remembered step as a hint: without the request's content and without screen positions. A position is true
+    for one window size, one scale and one scene: Pip kept a click at sx 1232, sy 50 as how to add a reminder (it hit
+    the search field, and the task still ended "done"), then repeated it on every new reminder. A click or drag
+    left with no named target says nothing and is dropped."""
+    line = _without_typed_text(line)
+    try:
+        item = json.loads(line)
+    except ValueError:
+        return line
+    if not isinstance(item, dict) or item.get("do") == "menu" or not any(key in item for key in POSITION_KEYS):
+        return line  # a menu's "path" is its items, not a place
+    for key in POSITION_KEYS:
+        item.pop(key, None)
+    if item.get("do") in ("click", "drag") and not item.get("target"):
+        return None
+    if item.get("do") == "click":  # what it was aimed at, found again by name wherever it is now
+        item = {"do": "press", "target": item["target"]}
+    return json.dumps(item, ensure_ascii=False)
+
+
+# a step judged failed only because the screen looked the same: that judgment misses real effects (a press that
+# made a reminder), and kept as a lesson it taught Pip that "Add Reminder" does not work, so it clicked pixels
+UNSURE_FAILURES = ("nothing on screen changed", "nothing visible changed")
+
+
+def _sure_failure(failed: str) -> bool:
+    return not any(phrase in failed for phrase in UNSURE_FAILURES)
+
+
+def _hints(lines: list[str]) -> list[str]:
+    return [hint for hint in (_hint(line) for line in lines) if hint is not None]
+
+
+_POINT = re.compile(r"\b\d+(?:\.\d+)?\s*,\s*\d+(?:\.\d+)?(?:\s*(?:px|pt|points))?")
+
+
 def _step_gist(line: str) -> str:
     try:
         item = json.loads(_without_typed_text(line))
@@ -300,15 +340,16 @@ class AppMemory:
         app = data.setdefault(record.apps[0], {"recipes": [], "lessons": []})
         # what kind of task it was (the plan's own title, "Create reminder"), never the user's words: a recipe
         # shown with "create a reminder to record the video" made later notes and reminders get that text
-        steps = [_without_typed_text(line) for line in _actions(plans[-1])[:MAX_LINES_PER_RECIPE]]
+        steps = _hints(_actions(plans[-1])[:MAX_LINES_PER_RECIPE])
         app["recipes"] = [r for r in app["recipes"] if r.get("steps") != steps]
         app["recipes"].append({"steps": steps, "at": round(record.started)})  # no title: often the task's content
         for index, lines in enumerate(results):
             failed = [line for line in lines if ": FAILED - " in line]
+            failed = [line for line in failed if _sure_failure(line)]
             if failed and index + 1 < len(plans):
-                instead = [_without_typed_text(line) for line in _actions(plans[index + 1])[:3]]
+                instead = _hints(_actions(plans[index + 1])[:3])
                 if instead:
-                    failed_line = re.sub(r"^(Type|Paste) “[^”]*”", r"\1 “…”", failed[0])[:200]
+                    failed_line = _POINT.sub("…", re.sub(r"^(Type|Paste) “[^”]*”", r"\1 “…”", failed[0]))[:200]
                     app["lessons"].append({"failed": failed_line, "instead": instead, "at": round(record.started)})
         app["recipes"] = app["recipes"][-KEEP_PER_APP:]
         app["lessons"] = app["lessons"][-KEEP_PER_APP:]
@@ -326,10 +367,12 @@ class AppMemory:
             lines = [f"## Memory for {name} (earlier runs; a hint, not a fact: use a step only if the screen shows "
                      "what it needs, and check the result)"]  # fmt: skip
             for recipe in entry.get("recipes", [])[-SHOW_PER_APP:]:
-                steps = " · ".join(_without_typed_text(step) + _check(step, screen) for step in recipe["steps"])
-                lines.append(f"- worked before: {steps}")  # no title: a task's title is often its content
-            for lesson in entry.get("lessons", [])[-SHOW_PER_APP:]:
-                instead = " · ".join(step + _check(step, screen) for step in lesson["instead"])
-                lines.append(f"- lesson: {lesson['failed']}; then this worked: {instead}")
+                steps = " · ".join(step + _check(step, screen) for step in _hints(recipe["steps"]))
+                if steps:
+                    lines.append(f"- worked before: {steps}")  # no title: a task's title is often its content
+            for lesson in [lesson for lesson in entry.get("lessons", []) if _sure_failure(lesson["failed"])][-SHOW_PER_APP:]:
+                instead = " · ".join(step + _check(step, screen) for step in _hints(lesson["instead"]))
+                if instead:  # kept before positions were dropped: shown without them as well
+                    lines.append(f"- lesson: {_POINT.sub('…', lesson['failed'])}; then this worked: {instead}")
             sections.append("\n".join(lines))
         return "\n\n".join(sections)
