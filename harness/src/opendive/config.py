@@ -92,6 +92,9 @@ class Settings:
     # the model a failed step (and the third round of a long task) is replanned with: Sonnet 5.5 answers at once with
     # thinking off, Opus 5.5 always thinks first (2-33 s); "off" keeps every round on the chosen model
     escalate_model: str = "claude-sonnet-5-5"
+    # start a safe first step from half a sentence with a local model (opendive/intents.py); off by default: it keeps
+    # a 0.6B model on the GPU, which the vision hand and the capture share
+    instant: bool = False
     reasoning_effort: str | None = None  # openai provider: e.g. "none" for Cerebras/Groq Qwen (reasoning is on by default)
     extra_body: tuple[tuple[str, Any], ...] = ()  # openai provider: provider-specific request fields (DeepSeek thinking off)
     vision: bool = True

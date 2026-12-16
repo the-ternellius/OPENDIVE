@@ -88,6 +88,8 @@ final class AppState: ObservableObject {
     @Published var brainChecks: [String: BrainCheck] = [:]
     @Published var dexterURL = ""
     @Published var modelSpeed = "default"
+    /// Start Spotlight, an app or a tab from half a sentence with a local model (off: it shares the GPU).
+    @Published var instant = false
     @Published var escalateModel = "claude-sonnet-5-5"  // the model a failed step is replanned with
     @Published var escalateOptions: [ModelOption] = []
     @Published var actionSpeed = "balanced"

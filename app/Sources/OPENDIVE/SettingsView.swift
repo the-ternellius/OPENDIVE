@@ -54,6 +54,7 @@ struct SettingsActions {
     var checkBrain: (_ id: String, _ model: String, _ key: String?) -> Void
     var setSpeeds: (_ model: String, _ action: String) -> Void
     var setEscalate: (_ model: String) -> Void
+    var setInstant: (_ on: Bool) -> Void
     var setDexter: (_ url: String) -> Void
     var setVoice: (_ locale: String?, _ speak: Bool) -> Void
     var setShortcut: (_ title: String) -> Void
@@ -143,6 +144,7 @@ struct SettingsView: View {
                     })) {
                         ForEach(state.escalateOptions) { option in Text(option.label).tag(option.id) }
                     }
+                    .pickerStyle(.segmented)
                     if let option = state.escalateOptions.first(where: { $0.id == state.escalateModel }) {
                         Text(option.note).font(.callout).foregroundStyle(.secondary)
                     }
@@ -172,6 +174,13 @@ struct SettingsView: View {
                     Text("Fast").tag("fast")
                 }
                 .pickerStyle(.segmented)
+                Toggle("Start from half a sentence", isOn: Binding(get: { state.instant }, set: {
+                    state.instant = $0
+                    actions.setInstant($0)
+                }))
+                Text("A local model opens Spotlight, an app or a tab while you are still talking, before the cloud answers. "
+                     + "It shares the graphics chip with the screen capture and the hand, so other steps can get slower.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
 
             Section {
@@ -231,8 +240,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
         .onAppear(perform: load)
         .onChange(of: state.brains) { _, _ in if !loaded { load() } }
     }
@@ -274,12 +282,22 @@ final class SettingsWindow {
     func show() {
         if window == nil {
             let host = NSHostingController(rootView: SettingsView(state: state, actions: actions))
+            host.sizingOptions = []  // the window keeps the height set below; the form scrolls inside it
             let window = NSWindow(contentViewController: host)
             window.title = "OPENDIVE Settings"
-            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false
-            window.center()
+            window.contentMinSize = NSSize(width: 520, height: 320)
+            window.setContentSize(NSSize(width: 520, height: 760))
             self.window = window
+        }
+        if let window, let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+            // never taller than the space between the menu bar and the Dock
+            var frame = window.frame
+            frame.size.height = min(frame.height, visible.height - 24)
+            frame.origin.x = visible.midX - frame.width / 2
+            frame.origin.y = visible.maxY - frame.height - 12
+            window.setFrame(frame, display: false)
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)

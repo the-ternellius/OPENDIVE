@@ -9,6 +9,7 @@ Two providers:
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -137,6 +138,17 @@ def thinking_off(model: str) -> dict | None:
     return None
 
 
+async def _log_rate_limit(response: Any) -> None:
+    """A 429 costs a retry pause the user feels: log which limit it was (limits only, no content)."""
+    if response.status_code != 429:
+        return
+    headers = response.headers
+    names = ("retry-after", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-input-tokens-remaining",
+             "anthropic-ratelimit-output-tokens-remaining", "anthropic-ratelimit-tokens-remaining")
+    log.warning("rate limited (429): %s", ", ".join(f"{n.removeprefix('anthropic-ratelimit-')}={headers[n]}"
+                                                       for n in names if n in headers) or "no limit headers")
+
+
 class AnthropicPlanner:
     def __init__(self, settings: Settings) -> None:
         import anthropic
@@ -148,6 +160,8 @@ class AnthropicPlanner:
             kwargs["api_key"] = settings.api_key
         if settings.base_url:
             kwargs["base_url"] = settings.base_url
+        with contextlib.suppress(Exception):  # an SDK without event hooks just logs less
+            kwargs["http_client"] = anthropic.DefaultAsyncHttpxClient(event_hooks={"response": [_log_rate_limit]})
         self.client = anthropic.AsyncAnthropic(**kwargs)
         self.think_off = THINK_OFF  # flow: plan without a thinking pause (the escalation model still thinks)
         self.use_fallbacks = True

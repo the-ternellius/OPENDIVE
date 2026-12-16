@@ -121,16 +121,20 @@ extension Snapshots {
         state.brainChecks["cerebras"] = BrainCheck(ok: true, detail: "qwen-3.8-27b is ready")
         state.vlaStatus = "ready"
         state.dexterURL = "ws://127.0.0.1:8765/ws"
+        state.escalateOptions = [ModelOption(id: "claude-sonnet-5-5", label: "Sonnet 5.5", note: "Answers at once (thinking off): hard steps without a pause."),
+                                 ModelOption(id: "claude-opus-5-5", label: "Opus 5.5", note: "Thinks first: deeper on hard steps, 2-30 s."),
+                                 ModelOption(id: "", label: "Off", note: "Hard steps stay with the model above.")]
         let actions = SettingsActions(useBrain: { _, _, _ in }, checkBrain: { _, _, _ in }, setSpeeds: { _, _ in },
-                                      setEscalate: { _ in },
+                                      setEscalate: { _ in }, setInstant: { _ in },
                                       setDexter: { _ in }, setVoice: { _, _ in }, setShortcut: { _ in },
                                       setLiveKey: { _ in }, setLive: { _ in })
         let host = NSHostingView(rootView: SettingsView(state: state, actions: actions))
         let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 520, height: 900), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.contentView = host
-        host.frame.size = host.fittingSize
-        window.setContentSize(host.fittingSize)
+        let size = CGSize(width: 520, height: 900)  // the window's own height; the form scrolls inside it
+        host.frame.size = size
+        window.setContentSize(size)
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }

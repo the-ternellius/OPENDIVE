@@ -295,6 +295,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             rebuildMenu()
         case "brains":
             if let current = event["current"] as? String { state.brain = current }
+            if let instant = event["instant"] as? Bool { state.instant = instant }
             if let escalate = event["escalate"] as? [String: Any] {
                 if let current = escalate["current"] as? String { state.escalateModel = current }
                 state.escalateOptions = (escalate["options"] as? [[String: Any]] ?? []).compactMap { m in
@@ -545,6 +546,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             },
             setEscalate: { [weak self] model in
                 self?.link.send(["type": "settings", "escalate_model": model])
+            },
+            setInstant: { [weak self] on in
+                self?.link.send(["type": "settings", "instant": on])
             },
             setDexter: { [weak self] url in
                 self?.link.send(["type": "configure", "dexter_url": url.trimmingCharacters(in: .whitespaces)])

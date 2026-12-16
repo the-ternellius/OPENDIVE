@@ -203,6 +203,8 @@ def apply(settings: Settings, store: Store) -> Settings:
     brain_id = data.get("brain")
     if data.get("escalate_model"):
         settings = replace(settings, escalate_model=data["escalate_model"])
+    if "instant" in data:
+        settings = replace(settings, instant=bool(data["instant"]))
     if "dexter_url" in data:
         url = data["dexter_url"]
         settings = replace(settings, dexter_url=url or None)
@@ -254,6 +256,7 @@ def describe(settings: Settings, store: Store) -> dict[str, Any]:
     """What the Settings window shows. Never includes key values."""
     models = store.load().get("models") or {}
     return {
+        "instant": settings.instant,
         "escalate": {"current": settings.escalate_model,
                      "options": [{"id": m.id, "label": m.label, "note": m.note} for m in ESCALATE_OPTIONS]},
         "current": current_id(settings),

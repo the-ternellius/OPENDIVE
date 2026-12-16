@@ -419,7 +419,7 @@ class Agent:
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
         # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
-        self.instant = intents.Instant() if intents.ENABLED else None
+        self.instant = intents.Instant() if intents.ENABLED and settings.instant else None
         self.instant_for = ""  # the words an instant step was already taken for (one per utterance)
         self.last_context_ms = 0  # the last look at the screen (the journal keeps it per round)
         self.spec_started_at = 0.0
@@ -460,7 +460,9 @@ class Agent:
     # -- warm-up (called the moment the user starts talking)
 
     async def prewarm(self) -> None:
-        if self.instant is not None:
+        if self.instant is None:
+            intents.stop_server()  # switched off: a process left from before frees the graphics chip
+        else:
             with contextlib.suppress(Exception):
                 self.instant.start()  # loads in the background (~10 s); until it answers, no instant steps
         # one request at a time: with the prefix cache on, warming the whole prefix also warms the system prompt
@@ -674,6 +676,19 @@ class Agent:
         if item.kind == "spotlight":
             return Action("spotlight", {**item.args, "live": True}, item.sensitive), None
         return item, None
+
+    def set_instant(self, on: bool) -> None:
+        """Turn the local half-sentence model on (it starts loading) or off (its process exits, freeing the GPU)."""
+        if on and intents.ENABLED:
+            if self.instant is None:
+                self.instant = intents.Instant()
+            with contextlib.suppress(Exception):
+                self.instant.start()
+        else:
+            if self.instant is not None:
+                self.instant.close()
+            intents.stop_server()
+            self.instant = None
 
     async def _instant_step(self, text: str) -> None:
         """Start the one safe first step the half-said words already ask for, before any cloud model answers (the

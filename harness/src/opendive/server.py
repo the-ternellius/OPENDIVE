@@ -423,8 +423,12 @@ class LinkServer:
             if escalate not in {m.id for m in brains.ESCALATE_OPTIONS}:
                 raise ValueError(f"unknown model for hard steps {escalate!r}")
             settings = replace(settings, escalate_model=escalate)
+        instant = message.get("instant")
+        if instant is not None:
+            settings = replace(settings, instant=bool(instant))
         brains.remember_settings(self.store, model_speed=message.get("model_speed"),
-                                 action_speed=message.get("action_speed"), escalate_model=escalate)  # fmt: skip
+                                 action_speed=message.get("action_speed"), escalate_model=escalate,
+                                 instant=None if instant is None else bool(instant))  # fmt: skip
         self._use(settings)
         self.bus.emit("status", **self.status())
 
@@ -434,6 +438,8 @@ class LinkServer:
         self.settings = settings
         self.agent.settings = settings
         self.agent.executor.settings = settings
+        if old.instant != settings.instant or self.agent.instant is None and settings.instant:
+            self.agent.set_instant(settings.instant)
         planner_keys = ("provider", "model", "model_fastest", "base_url", "api_key", "reasoning_effort", "vision", "effort",
                         "escalate_model")
         if not self.demo and any(getattr(old, k) != getattr(settings, k) for k in planner_keys):

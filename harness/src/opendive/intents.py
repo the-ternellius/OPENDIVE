@@ -108,6 +108,19 @@ def installed_apps() -> list[str]:
     return sorted(names)
 
 
+def stop_server() -> None:
+    """Ask the embedding process to exit (whoever started it), freeing the GPU memory it holds."""
+    import socket
+
+    if not SOCKET.exists():
+        return
+    with contextlib.suppress(OSError):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(0.5)
+            conn.connect(str(SOCKET))
+            conn.sendall(b'{"exit": true}\n')
+
+
 def _answers(path: Path) -> bool:
     """Whether an embedding process listens on the socket now."""
     import socket

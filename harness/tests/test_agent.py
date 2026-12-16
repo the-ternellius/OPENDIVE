@@ -1518,3 +1518,24 @@ def test_the_first_name_said_is_the_target():
     names = ["Spotlight", "Calculator", "Telegram"]
     assert find_name("Открой спотлайт и напиши калькулятор", names) == "Spotlight"
     assert find_name("open Telegram and search for the calculator", names) == "Telegram"
+
+
+def test_instant_is_a_setting_off_by_default(tmp_path):
+    from opendive import brains
+    from opendive.config import Settings
+
+    assert Settings().instant is False
+    class NoKeys:
+        def get(self, name):
+            return None
+
+        def set(self, name, value):
+            pass
+
+        def delete(self, name):
+            pass
+
+    store = brains.Store(tmp_path / "brains.json", NoKeys())
+    brains.remember_settings(store, instant=True)
+    assert brains.apply(Settings(), store).instant is True
+    assert brains.describe(Settings(instant=True), store)["instant"] is True

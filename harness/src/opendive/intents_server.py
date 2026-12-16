@@ -115,6 +115,9 @@ def main() -> None:
             for raw in stream:
                 try:
                     request = json.loads(raw)
+                    if request.get("exit"):
+                        print("intents: asked to exit", flush=True)
+                        os._exit(0)
                     t = time.monotonic()
                     done: list = [threading.Event()]
                     jobs.put(([str(x)[:300] for x in request.get("texts", [])][:4] or [""], done))
