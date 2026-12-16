@@ -390,8 +390,10 @@ async def test_partial_transcripts_are_planned_a_few_times_a_second_not_on_every
     for text in ["open the video", "open the video about", "open the video about whales"]:
         await agent.speculate(text)
     await asyncio.sleep(0.05)
-    assert planner.calls == 1  # the first one started; the rest wait for the gap
-    await asyncio.sleep(0.5)
+    assert planner.calls == 1  # the first one started; two more words wait (see opendive/pacing.py)
+    from opendive import pacing
+
+    await asyncio.sleep(pacing.MAX_WAIT_S + 0.15)
     assert planner.calls == 2
     assert agent.speculation.text == "open the video about whales"  # the latest words win
 
@@ -465,7 +467,7 @@ async def test_background_talk_stops_planning_on_every_word():
     await asyncio.sleep(0.05)
     assert planner.calls == calls + 1  # a pause still plans ahead
     agent.speculation.cancel()
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("Pip, open my notes please")
     await asyncio.sleep(0.05)
     assert planner.calls == calls + 2  # naming Pip always plans ahead
@@ -958,7 +960,7 @@ async def test_a_new_tab_opens_while_the_user_talks_and_the_words_follow_live():
     await agent.speculate("open a new tab and")
     await asyncio.sleep(0.2)
     assert [what for _, what in desktop.log] == ["key cmd+t"]  # the tab opens while the user is still talking
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("open a new tab and go to wikipedia")
     await asyncio.sleep(0.25)
     assert [what for _, what in desktop.log] == ["key cmd+t", "type wikipedia"]  # no second tab
@@ -1071,7 +1073,7 @@ async def test_the_plan_being_written_is_not_cancelled_while_the_sentence_goes_o
     planner.delay_s = 0.06
     await agent.speculate("open a new tab")
     first = agent.speculation
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("open a new tab and go")  # the user goes on before the first plan is out
     assert agent.speculation is first and not first.cancelled
     await asyncio.sleep(0.5)
@@ -1577,7 +1579,7 @@ async def test_the_next_plan_is_told_what_was_done_while_the_user_spoke():
         f"spotlight {query}")
     await agent.speculate("open spotlight and type telegram")
     await asyncio.sleep(0.2)
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("open spotlight and type telegram, no, not telegram, find a video")
     await asyncio.sleep(0.3)
     told = planner.seen_turns[-1][-1].text
@@ -1622,7 +1624,7 @@ async def test_a_second_plan_starts_on_newer_words_while_the_first_is_still_writ
     planner.delay_s = 0.15
     await agent.speculate("open safari, a new tab")
     await asyncio.sleep(0.35)
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("open safari, a new tab, then open blender")
     await asyncio.sleep(0.05)
     assert planner.calls == 2  # not waiting for the first plan to end
@@ -1652,7 +1654,7 @@ async def test_an_edit_is_planned_against_the_text_seen_when_the_user_began():
     desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: field.update(text=query)
     await agent.speculate("swap r and a at the end")
     await asyncio.sleep(0.2)
-    agent.spec_started_at = 0
+    agent.spec_started_at = agent.pacer.planned_at = 0
     await agent.speculate("swap r and a at the end of it")
     await asyncio.sleep(0.2)
     told = planner.seen_turns[-1][-1].text
@@ -1747,7 +1749,7 @@ async def test_after_a_429_speech_time_plans_go_one_at_a_time():
     try:
         await agent.speculate("go to safari and")
         await asyncio.sleep(0.65)
-        agent.spec_started_at = 0
+        agent.spec_started_at = agent.pacer.planned_at = 0
         await agent.speculate("go to safari and then")
         await asyncio.sleep(0.05)
         assert planner.calls == 1  # no second plan alongside the first while the API is turning requests away
@@ -1755,3 +1757,10 @@ async def test_after_a_429_speech_time_plans_go_one_at_a_time():
         planner_module.LAST_RATE_LIMIT = old
         if agent.speculation is not None:
             agent.speculation.cancel()
+
+
+
+def test_the_browser_word_alone_does_not_open_a_browser_before_the_name_comes():
+    from opendive import reflexes
+
+    assert reflexes.match("open the browser", partial=True) is None  # "…Safari" may follow

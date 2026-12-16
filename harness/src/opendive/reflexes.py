@@ -83,7 +83,9 @@ def _clean(text: str) -> str:
     return text.strip()
 
 
-def match(task: str) -> Reflex | None:
+def match(task: str, partial: bool = False) -> Reflex | None:
+    """partial: words still being said. "Open the browser…" may go on with the browser's name, so only an app named
+    by its own name opens before the user has finished."""
     text = _clean(task)
     low = text.lower()
     if len(low) > 80 or any(word in low for word in (" and ", " и ", " then ", " потом ", " затем ", ",")):
@@ -109,6 +111,8 @@ def match(task: str) -> Reflex | None:
             url = target if target.lower().startswith("http") else f"https://{target}"
             return Reflex(f"Open {target[:30]}", Action("open_url", {"url": url}))
         if key in BROWSER_WORDS:
+            if partial:
+                return None
             browser = _default_browser()
             return Reflex(f"Open {browser}", Action("open_app", {"app": browser})) if browser else None
         app = APP_ALIASES.get(key)

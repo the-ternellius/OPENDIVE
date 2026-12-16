@@ -25,7 +25,7 @@ from opendive import addressing, game, reflexes
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
-from opendive import capture_rate, intents, privacy
+from opendive import capture_rate, intents, pacing, privacy
 from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
@@ -539,6 +539,10 @@ class Agent:
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.spec_overlap: Speculation | None = None  # an older plan still running alongside the newest one
         self._reading_ahead = False  # a window's text is being read in the background
+        from opendive import planner as planner_module
+
+        # when the words a user is still saying are worth a request (see opendive/pacing.py)
+        self.pacer = pacing.Pacer(last_rate_limit=lambda: planner_module.LAST_RATE_LIMIT)
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
@@ -604,7 +608,10 @@ class Agent:
                                          work_app=self.work_app, recent=self._recent(),
                                          drawings=self.executor.drawings_digest(), waiting=self._waiting())
         self.prefetched = self._same_as_cached(built)
-        if not _cooling():
+        from opendive import planner as planner_module
+
+        self.pacer.last_request_at = max(self.pacer.last_request_at, planner_module.LAST_REQUEST_AT)
+        if self.pacer.warm_up_worth_it():
             await self._warm_prefix(self.prefetched)
 
     def _same_as_cached(self, built: screen.ScreenContext) -> screen.ScreenContext:
@@ -734,20 +741,36 @@ class Agent:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
             return
-        gap = COOLING_GAP_S if _cooling() else SPECULATE_MIN_GAP_S
-        wait = gap - (time.monotonic() - self.spec_started_at)
-        if wait > 0:
-            self.spec_latest = text
+        if self.voice_at and time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
+            self._voice_reset()  # a new request: what an earlier one opened is not this one's to skip
+        self.pacer.heard(text)
+        reflex = reflexes.match(addressing.strip_name(text), partial=True) if self.settings.reflexes else None
+        if reflex is not None:
+            action = _canonical(reflex.action)
+            if action.kind in ("open_app", "spotlight") and not action.args.get("query"):
+                # "open Safari…", "open Spotlight…": known words, no model needed; open it at once, on every partial
+                self._reflex_early(action)
+        await self._maybe_plan(text, pause)
+
+    async def _maybe_plan(self, text: str, pause: bool = False) -> None:
+        """Start a speech-time plan if these words are worth a request now (pacing.Pacer), else look again later."""
+        if self.busy():
+            return
+        now, wait = self.pacer.decide(text, pause)
+        if now:
+            await self._start_speculation(text)
+            return
+        if wait is not None:
+            self.spec_latest = (text, pause)
             if self.spec_timer is None or self.spec_timer.done():
                 self.spec_timer = asyncio.create_task(self._speculate_later(wait))
-            return
-        await self._start_speculation(text)
 
     async def _speculate_later(self, wait: float) -> None:
         await asyncio.sleep(wait)
-        text, self.spec_latest = self.spec_latest, None
-        if text and not self.busy():
-            await self._start_speculation(text)
+        self.spec_timer = None  # this timer is over: a "not yet" below may set the next one
+        latest, self.spec_latest = self.spec_latest, None
+        if latest and not self.busy():
+            await self._maybe_plan(*latest)
 
     async def _start_speculation(self, text: str) -> None:
         if addressing.judge(text) in (addressing.Verdict.NOT_FOR_ME, addressing.Verdict.STOP):
@@ -758,7 +781,7 @@ class Agent:
             current = self.speculation
             overlap = self.spec_overlap
             if (not current.finished and not current.cancelled and _key(text).startswith(current.key)
-                    and time.monotonic() - current.started >= SPECULATE_OVERLAP_S and not _cooling()
+                    and time.monotonic() - current.started >= SPECULATE_OVERLAP_S and self.pacer.may_overlap()
                     and (overlap is None or overlap.finished or overlap.cancelled)):
                 # the plan in flight is a while old: start one on the newer words alongside it; it goes on, its
                 # steps still start (both feed one queue, and no step runs twice)
@@ -780,14 +803,12 @@ class Agent:
         reflex = reflexes.match(addressing.strip_name(text)) if self.settings.reflexes else None
         if reflex is not None:
             action = _canonical(reflex.action)
-            if action.kind in ("open_app", "spotlight") and not action.args.get("query"):
-                # "open Safari…", "open Spotlight…": known words, no model needed; open it while the user goes on,
-                # and keep planning the rest of the sentence
-                self._reflex_early(action)
-            else:
+            if not (action.kind in ("open_app", "spotlight") and not action.args.get("query")):
                 self.speculation = None  # scrolling, a search: instant on the final words anyway
                 return
+            # an opening ran at once in speculate(); the planner follows the rest of the sentence
         self.spec_started_at = time.monotonic()
+        self.pacer.planned(text)
         ctx = await self._context(Metrics())
         if "drawn without accessibility" in ctx.text and not self._reading_ahead:
             # the user may name something only the screenshot shows: read the window's words while they talk
@@ -876,6 +897,9 @@ class Agent:
                 + before)
 
     def _voice_reset(self) -> None:
+        if self.pacer.plans or self.pacer.warmups:
+            log.info("utterance: %s", self.pacer.summary())
+        self.pacer.new_utterance()
         self.voice_early.clear()
         self.voice_typed = False
         self.voice_done = []
@@ -946,7 +970,7 @@ class Agent:
                 await step
         text, self.spec_next = self.spec_next, None
         if text and self.speculation is spec and not self.busy():
-            await self._start_speculation(text)
+            await self._maybe_plan(text)
 
     async def _follow_live(self, text: str) -> None:
         """Keep the field opened while the user talks in step with their words: what follows the anchor the plan
