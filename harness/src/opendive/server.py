@@ -549,6 +549,9 @@ class LinkServer:
                 asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
             case "debug_context":
                 asyncio.create_task(self.debug_context(bool(message.get("save_image"))))
+            case "debug_log_text":  # text in the log while testing (off again when asked, and at every start)
+                privacy.LOG_TEXT = bool(message.get("on"))
+                log.info("text logging %s", "on" if privacy.LOG_TEXT else "off")
             case "debug_frames":
                 asyncio.create_task(self.debug_frames(int(message.get("count", 30)), float(message.get("every_ms", 100))))
             case "debug_realtime":

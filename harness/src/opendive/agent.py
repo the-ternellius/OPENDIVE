@@ -248,6 +248,16 @@ def _after_anchor(text: str, anchor: str) -> str:
     return tail.strip().strip(" ,.!?;:…").strip()
 
 
+def _canonical(item: Action) -> Action:
+    """One form for steps that mean the same: opening Spotlight as an app, by its shortcut or as an empty query is
+    one step, done once (its shortcut pressed again would close it)."""
+    keys = frozenset(item.args.get("keys", ())) if item.kind == "key" else frozenset()
+    if (item.kind == "open_app" and str(item.args.get("app", "")).strip().lower() == "spotlight") or \
+            keys == frozenset(("cmd", "space")):
+        return Action("spotlight", {"query": "", "enter": False}, item.sensitive)
+    return item
+
+
 def _anchor_fits(heard: str, item: Action) -> bool:
     """A step's "follows" must sit right before its text in the words it was planned from: an anchor named a few
     words too early ("then" in "then open Spotlight") would type the user's next command into the field."""
@@ -389,7 +399,7 @@ class Speculation:
                     self.agent.executor.reset([])
                 if self._title:
                     self.agent.bus.emit("title", text=self._title)
-            item = self.agent.into_open_spotlight(item)
+            item = self.agent.into_open_spotlight(_canonical(item))
             if item.kind == "spotlight" and not item.args.get("query") and self.agent.executor.spotlight_live:
                 return StepResult(True, "Spotlight is open already")  # opening it again would wipe the words in it
             key = _step_key(Action(item.kind, {k: v for k, v in item.args.items() if k != "follows"}))
@@ -431,6 +441,9 @@ class Speculation:
             self.new.set()
             with contextlib.suppress(Exception):
                 self._early_end()
+            if privacy.LOG_TEXT:
+                log.info("speech-time plan %.0f ms for %r: %s", (time.monotonic() - self.started) * 1000, self.text,
+                         " | ".join("".join(self.chunks).split("\n"))[:600])
 
     async def replay(self, result: StreamResult) -> AsyncIterator[str]:
         index = 0
@@ -747,9 +760,16 @@ class Agent:
                 self.speculation.cancel()
         if self.voice_at and time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
             self._voice_reset()  # a new request: what an earlier one opened is not this one's to skip
-        if reflexes.match(addressing.strip_name(text)) is not None:
-            self.speculation = None  # reflexes are instant anyway
-            return
+        reflex = reflexes.match(addressing.strip_name(text)) if self.settings.reflexes else None
+        if reflex is not None:
+            action = _canonical(reflex.action)
+            if action.kind in ("open_app", "spotlight") and not action.args.get("query"):
+                # "open Safari…", "open Spotlight…": known words, no model needed; open it while the user goes on,
+                # and keep planning the rest of the sentence
+                self._reflex_early(action)
+            else:
+                self.speculation = None  # scrolling, a search: instant on the final words anyway
+                return
         self.spec_started_at = time.monotonic()
         ctx = await self._context(Metrics())
         self.prefetched = ctx  # the final request starts from the same screen bytes (a prompt-cache hit)
@@ -769,6 +789,30 @@ class Agent:
         if item.kind == "type" and opened:
             return Action("type", {**item.args, "enter": False, "replace": True})
         return None
+
+    def _reflex_early(self, action: Action) -> None:
+        key = _step_key(action)
+        if key in self.voice_claimed or key in self.voice_early or self.busy():
+            return
+        self.voice_claimed.add(key)
+        previous = self.early_tail if self.early_tail is not None and not self.early_tail.done() else None
+        self.early_tail = asyncio.create_task(self._run_reflex_early(action, previous))
+
+    async def _run_reflex_early(self, action: Action, previous: asyncio.Task | None) -> None:
+        with contextlib.suppress(Exception):
+            if previous is not None:
+                await previous
+            if self.busy():
+                return
+            if previous is None:
+                self.executor.reset([])
+            self.bus.emit("early_step", label=action.label)
+            log.info("opened from half a sentence, no model: %s", action.kind)
+            result = await self.executor.run(action, None)
+            if result.ok:
+                self.voice_at = time.monotonic()
+                self.voice_did(action)
+                self.voice_early[_step_key(action)] = self.voice_at
 
     def into_open_spotlight(self, item: Action) -> Action:
         """While the user speaks into a Spotlight opened for them, typing is its query: one plan typing the words into
@@ -817,6 +861,11 @@ class Agent:
     def _final_form(self, item: Action) -> tuple[Action, StepResult | None]:
         """A step of the final plan after speech-time steps: one they already did is not done again (a second ⌘T
         would open another tab, a second Spotlight shortcut would close it); typed words are replaced, not added."""
+        item = _canonical(item)
+        if item.kind == "spotlight" and not item.args.get("query") and self.voice_claimed:
+            spotlight_key = _step_key(Action("spotlight", {"query": "", "enter": False}))
+            if spotlight_key in self.voice_claimed:
+                return item, StepResult(True, "done while you were speaking")
         if not self.voice_early and not self.voice_typed:
             return item, None
         if _opening(item) and _step_key(item) in self.voice_early:
@@ -852,8 +901,9 @@ class Agent:
             if action is None or self.busy() or (self.instant_for and words.startswith(self.instant_for)):
                 return
             early = self.early_form(action, opened=False)
-            if early is None or _step_key(action) in self.voice_early:
+            if early is None or _step_key(action) in self.voice_early or _step_key(action) in self.voice_claimed:
                 return
+            self.voice_claimed.add(_step_key(action))
             self.instant_for = words
             self.bus.emit("early_step", label=early.label)
             log.info("instant step from half a sentence: %s", early.kind)
@@ -1060,7 +1110,9 @@ class Agent:
             self.bus.emit("title", text=reflex.title)
             metrics.first_action = time.monotonic()
             self.bus.emit("state", state="acting")
-            result = await self.executor.run(reflex.action, None)
+            action, result = self._final_form(reflex.action)
+            if result is None:
+                result = await self.executor.run(action, None)
             metrics.actions += 1
             if result.ok:
                 metrics.via = "reflex"

@@ -598,9 +598,20 @@ class Executor:
     async def do_spotlight(self, a: dict) -> str:
         # live (while the user is still talking): Spotlight opens once and shows the words so far; later words
         # replace them, and Enter waits for the final request (a second shortcut would close Spotlight again)
-        reopen = not self.spotlight_live
+        open_now = self.spotlight_live
+        probe = getattr(self.desktop, "keyboard_focus", None)
+        if probe is not None:
+            # what the screen says wins: Spotlight left open by the last request must not get the shortcut again
+            # (it would close it, and the words would go to the app behind), and one the user closed must reopen
+            with contextlib.suppress(Exception):
+                focus = await asyncio.to_thread(probe)
+                if focus and focus.get("app"):
+                    open_now = focus["app"] == "Spotlight"
+        if open_now and not a["query"]:
+            self.spotlight_live = self.spotlight_live or bool(a.get("live"))
+            return "Spotlight is open"  # already up: its shortcut would close it
         app = await asyncio.to_thread(self.desktop.spotlight, a["query"], a["enter"], self.settings.pace.type_chunk,
-                                      self.settings.pace.app_wait_s, not reopen)  # fmt: skip
+                                      self.settings.pace.app_wait_s, open_now)  # fmt: skip
         self.spotlight_live = bool(a.get("live")) and not a["enter"]
         self.elements = []
         if not a["query"]:

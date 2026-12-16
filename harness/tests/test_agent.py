@@ -1657,3 +1657,46 @@ async def test_an_edit_is_planned_against_the_text_seen_when_the_user_began():
     await asyncio.sleep(0.2)
     told = planner.seen_turns[-1][-1].text
     assert 'When the user began this request: Keyboard focus: Spotlight - textfield, its text: "Telegarm"' in told
+
+
+async def test_spotlight_left_open_by_the_last_request_is_typed_into_not_toggled():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    calls = []
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: calls.append(
+        (query, already_open))
+    desktop.keyboard_focus = lambda: {"app": "Spotlight", "role": "textfield", "text": "telgram"}
+    agent.executor.spotlight_live = False  # the last request ended; Spotlight is still on screen
+    await agent.executor.run(Action("spotlight", {"query": "telegram", "enter": False}), "Finder")
+    assert calls == [("telegram", True)]  # into the open panel: its shortcut would close it
+    desktop.keyboard_focus = lambda: {"app": "Finder", "role": "outline", "text": None}
+    agent.executor.spotlight_live = True  # the user closed it themselves
+    await agent.executor.run(Action("spotlight", {"query": "notes", "enter": False}), "Finder")
+    assert calls[-1] == ("notes", False)
+
+
+async def test_open_app_words_open_it_while_the_user_goes_on_without_a_model():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Notes"}', '{"check":"the request is not finished"}'],
+        ['{"do":"open_app","app":"Notes"}', '{"do":"type","text":"milk"}', '{"done":"ok"}'],
+    ])
+    planner.delay_s = 0.3  # a slow model: the words alone already open Notes
+    await agent.speculate("open notes")
+    await asyncio.sleep(0.05)
+    assert [w for _, w in desktop.log] == ["open Notes"]
+    await asyncio.sleep(0.7)
+    await agent.submit("open notes and write milk", "voice")
+    await agent.running
+    assert [w for _, w in desktop.log].count("open Notes") == 1
+
+
+async def test_every_way_of_opening_spotlight_is_one_step():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"key","keys":["cmd","space"]}', '{"check":"the request is not finished"}'],
+    ])
+    calls = []
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: calls.append(query)
+    await agent.speculate("open spotlight")  # the words open it at once; the plan's shortcut must not close it
+    await asyncio.sleep(0.3)
+    assert calls == [""] and not any(w == "key cmd+space" for _, w in desktop.log)
