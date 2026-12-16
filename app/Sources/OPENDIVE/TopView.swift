@@ -116,6 +116,10 @@ struct LevelDots: View {
 struct ConfirmCard: View {
     var request: ConfirmRequest
     var onAnswer: (Bool) -> Void
+    /// The card takes the keyboard when it appears, maybe while the user is typing elsewhere: a Return meant for
+    /// their chat must not approve a send. Yes is armed a moment after the card shows; Stop always works.
+    @State private var armed = false
+    static let armAfter = 0.6
 
     private var counting: Bool { request.countdown != nil && !request.held }
 
@@ -165,7 +169,10 @@ struct ConfirmCard: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.tab, modifiers: [])
+                        .disabled(!armed)
+                        .opacity(armed ? 1 : 0.5)
                         Button("") { onAnswer(true) }.keyboardShortcut(.defaultAction).hidden().frame(width: 0)
+                            .disabled(!armed)
                     } else {
                         Button { onAnswer(true) } label: {
                             HStack(spacing: 4) {
@@ -178,9 +185,16 @@ struct ConfirmCard: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.defaultAction)
+                        .disabled(!armed)
+                        .opacity(armed ? 1 : 0.5)
                     }
                 }
             }
+        }
+        .task(id: request.id) {
+            armed = false
+            try? await Task.sleep(nanoseconds: UInt64(Self.armAfter * 1_000_000_000))
+            armed = true
         }
         .padding(14)
         .frame(width: 320)
