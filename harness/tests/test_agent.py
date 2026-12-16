@@ -1700,3 +1700,27 @@ async def test_every_way_of_opening_spotlight_is_one_step():
     await agent.speculate("open spotlight")  # the words open it at once; the plan's shortcut must not close it
     await asyncio.sleep(0.3)
     assert calls == [""] and not any(w == "key cmd+space" for _, w in desktop.log)
+
+
+async def test_a_press_that_changes_nothing_on_screen_is_clicked_for_real_then_fails():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    agent.executor.hand = ScreenHand(desktop, changes=lambda n: False)  # live frames that never change
+    agent.executor.reset([desktop.send])
+    result = await agent.executor.run(Action("press", {"target": "Send", "count": 1}), "Finder")
+    assert not result.ok and "nothing on screen changed" in result.detail, result.detail  # the planner looks again
+    assert [what for _, what in desktop.log][-2:] == ["press Send", "click 130.0,112.0"]
+
+
+async def test_an_ignore_written_while_the_user_talked_is_not_the_answer_to_the_final_words():
+    agent, desktop, planner, events, _ = make([
+        ['{"ignore":"the request is cut off mid-sentence"}'],
+        ['{"do":"open_app","app":"Notes"}', '{"done":"opened"}'],
+    ])
+    await agent.speculate("open notes please")
+    await asyncio.sleep(0.2)
+    await agent.submit("open notes please", "voice")
+    await agent.running
+    assert [w for _, w in desktop.log] == ["open Notes"]  # not "Not for me?" after the user said it plainly
+    assert "stopped talking" in planner.seen_turns[-1][-1].text

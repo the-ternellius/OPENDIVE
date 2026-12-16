@@ -121,3 +121,23 @@ def test_a_label_across_a_tile_edge_is_read_once_and_whole():
     for x, y in ((720, 485), (700, 470), (760, 495), (690, 10)):
         lines = [line.text for line in text_finder.read(screen_with({(x, y): "Across the seam"}).pixels)]
         assert lines == ["Across the seam"], (x, y, lines)
+
+
+def test_a_window_read_ahead_is_not_read_again_while_it_looks_the_same(monkeypatch):
+    import numpy as np
+
+    from opendive import text_finder
+
+    calls = []
+    monkeypatch.setattr(text_finder, "read", lambda part: calls.append(1) or [])
+    monkeypatch.setattr(text_finder, "_cache", None)
+    part = np.zeros((100, 200, 4), np.uint8)
+    real = text_finder._real_read_cached  # the real one: conftest stubs _read_cached out
+    assert real is not None
+    real(part, (0, 0, 200, 100))
+    real(part.copy(), (0, 0, 200, 100))
+    assert len(calls) == 1  # the same pixels: the reading is reused
+    changed = part.copy()
+    changed[:, :100] = 255
+    real(changed, (0, 0, 200, 100))
+    assert len(calls) == 2

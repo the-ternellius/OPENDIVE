@@ -26,6 +26,7 @@ from opendive.plan import Action
 from opendive.safety import review_label, review_reason
 
 log = logging.getLogger(__name__)
+PRESS_EFFECT_S = 0.35  # an app answers a press within this (a list switches, a menu opens) or it did nothing
 
 IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
@@ -721,10 +722,29 @@ class Executor:
             x, y = element.center
             self._cursor(x, y, "click")
             real_click = getattr(self.desktop, "prefers_real_click", lambda e: False)
+            before = self._screen_mark()
             if a["count"] == 1 and not await asyncio.to_thread(real_click, element) \
                     and await asyncio.to_thread(self.desktop.press, element):  # fmt: skip
                 self.elements = []
-                return f'pressed {element.short_role} "{element.label}" via accessibility'
+                pressed = f'pressed {element.short_role} "{element.label}" via accessibility'
+                if before is None or await self._screen_changed(before):
+                    return pressed
+                # the app took the press and nothing happened: a control with a similar name ("Chats" for "All
+                # chats"), or an app that ignores accessibility presses. What the user sees decides: the target's
+                # words on screen, else a real click on the element
+                seen = await asyncio.to_thread(self._text_target, a)
+                if seen is not None and (abs(seen[0] - x) > 12 or abs(seen[1] - y) > 12):
+                    detail = await asyncio.to_thread(self._click_text, a, *seen)
+                    return f"{pressed}, but nothing on screen changed; {detail}"
+                again = self._screen_mark()
+                await asyncio.to_thread(self.desktop.click, x, y, "left", 1)
+                if again is None or await self._screen_changed(again):
+                    return f"{pressed}, but nothing on screen changed; clicked it at {round(x)},{round(y)}, which did"
+                # pressed and clicked, and the screen stayed the same: most likely not the thing the user meant.
+                # Failing here makes the planner look again rather than report a done that did not happen
+                raise StepFailed(f'{pressed} and clicked it at {round(x)},{round(y)}, but nothing on screen changed: '
+                                 f'it is probably not "{a["target"]}" as the user sees it. Find it in the screenshot '
+                                 "and click it there (sx/sy)")
             await asyncio.to_thread(self.desktop.click, x, y, "left", a["count"])
             self.elements = []
             return f'clicked {element.short_role} "{element.label}" at {round(x)},{round(y)}'
@@ -741,6 +761,57 @@ class Executor:
             self.elements = []
             return f"not in the accessibility tree; {detail}"
         raise StepFailed(f'no element labelled "{a["target"]}" and no vision hand')
+
+    def _screen_mark(self):
+        """A coarse copy of the newest live frame, to tell whether a step changed anything; None without frames."""
+        if self.hand is None or not hasattr(self.hand, "frame_pixels"):
+            return None
+        with contextlib.suppress(Exception):
+            frame = self.hand.frame_pixels()
+            if frame is not None:
+                return frame.number, frame.pixels[::16, ::16, :3].astype("int16")
+        return None
+
+    async def _screen_changed(self, mark, timeout_s: float = PRESS_EFFECT_S) -> bool:
+        """Did the screen change after a step (a new frame differing in more than a few spots: Pip's own cursor and
+        a blinking caret are a few cells of the coarse grid)?"""
+        number, before = mark
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            await asyncio.sleep(0.03)
+            frame = self.hand.frame_pixels() if self.hand is not None else None
+            if frame is None:
+                return True  # cannot tell: as before, trust the press
+            if frame.number == number:
+                continue
+            now = frame.pixels[::16, ::16, :3].astype("int16")
+            if now.shape != before.shape:
+                return True
+            diff = abs(now - before).max(axis=2) > 24
+            changed = diff.mean()
+            if changed > 0.003:
+                rows, cols = diff.nonzero()
+                log.info("press effect: %.1f%% of the screen changed after %d ms (rows %d-%d, cols %d-%d of %dx%d)",
+                         changed * 100, (time.monotonic() - deadline + timeout_s) * 1000, rows.min(), rows.max(),
+                         cols.min(), cols.max(), diff.shape[0], diff.shape[1])  # fmt: skip
+                return True
+        log.info("press effect: nothing changed in %d ms", timeout_s * 1000)
+        return False
+
+    def read_ahead(self) -> None:
+        """Read the front window's text in the background (a window drawn without accessibility): a press by the
+        words the user says then finds them at once instead of reading for ~0.8 s."""
+        if not TEXT_FINDER or self.hand is None or not hasattr(self.hand, "frame_pixels"):
+            return
+        with contextlib.suppress(Exception):
+            where = self._text_region()
+            frame = self.hand.frame_pixels() if where is not None else None
+            if frame is not None:
+                from opendive import text_finder
+
+                started = time.monotonic()
+                text_finder.read_ahead(frame, where[1])
+                log.info("read the window's text ahead in %d ms", (time.monotonic() - started) * 1000)
 
     def _text_region(self) -> tuple[str, tuple[float, float, float, float]] | None:
         """The app this step acts in and its front window (left, top, right, bottom in points), for reading text."""

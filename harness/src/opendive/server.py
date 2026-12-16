@@ -210,6 +210,23 @@ class LinkServer:
         self.bus.emit("debug_scroll_areas", app=app, pid=pid, areas=[[round(v) for v in a] for a in areas],
                       display=list(await asyncio.to_thread(desktop.main_display_size)))  # fmt: skip
 
+    async def debug_elements(self, app: str, match: str = "") -> None:
+        """An app's window elements as the planner gets them (role, label, frame), read in the background without
+        bringing it forward; with `match` (a regex) only the elements whose label or value matches, and counts."""
+        import re
+
+        from opendive import desktop
+
+        pid = await asyncio.to_thread(desktop.running_pid, app) if app else None
+        elements = await asyncio.to_thread(desktop.snapshot, pid) if pid else []
+        roles: dict[str, int] = {}
+        for e in elements:
+            roles[e.short_role] = roles.get(e.short_role, 0) + 1
+        pattern = re.compile(match, re.I) if match else None
+        shown = [{"role": e.short_role, "label": e.label, "value": (e.value or "")[:60], "frame": [round(v) for v in e.frame]}
+                 for e in elements if pattern is None or pattern.search(f"{e.label} {e.value or ''}")][:40]
+        self.bus.emit("debug_elements", app=app, pid=pid, count=len(elements), roles=roles, elements=shown)
+
     async def debug_context(self, save_image: bool = False) -> None:
         """What the planner would see right now: the digest text and the frame (saved next to the logs)."""
         from pathlib import Path
@@ -549,6 +566,8 @@ class LinkServer:
                 asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
             case "debug_context":
                 asyncio.create_task(self.debug_context(bool(message.get("save_image"))))
+            case "debug_elements":  # an app's elements, read in the background (labels the planner would see)
+                asyncio.create_task(self.debug_elements(str(message.get("app", "")), str(message.get("match", ""))))
             case "debug_log_text":  # text in the log while testing (off again when asked, and at every start)
                 privacy.LOG_TEXT = bool(message.get("on"))
                 log.info("text logging %s", "on" if privacy.LOG_TEXT else "off")

@@ -18,6 +18,8 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
+import threading
+
 import numpy as np
 
 log = logging.getLogger(__name__)
@@ -199,6 +201,34 @@ def find(lines: list[Line], target: str, whole_line_only: bool = False) -> list[
     return found
 
 
+_cache: tuple[tuple[int, int, int, int], np.ndarray, list[Line]] | None = None
+_cache_lock = threading.Lock()
+
+
+def _read_cached(part: np.ndarray, where: tuple[int, int, int, int]) -> list[Line]:
+    """read(), reusing the last reading when the same region looks the same (reading a window takes ~0.8 s; the
+    agent reads it ahead while the user is still talking, so a press by the words finds them at once)."""
+    global _cache
+    mark = part[::8, ::8, :3].astype(np.int16)
+    with _cache_lock:
+        cached = _cache
+    if cached is not None and cached[0] == where and cached[1].shape == mark.shape \
+            and (np.abs(cached[1] - mark).max(axis=2) > 24).mean() < 0.002:  # fmt: skip
+        return cached[2]
+    lines = read(part)
+    with _cache_lock:
+        _cache = (where, mark, lines)
+    return lines
+
+
+_real_read_cached = _read_cached  # kept for tests, which stub _read_cached out
+
+
+def read_ahead(frame, region_points: tuple[float, float, float, float]) -> None:
+    """Read a window's text now, so that a press by its words right after is instant."""
+    find_on_screen(frame, "\u0000", region_points)
+
+
 def find_on_screen(frame, target: str, region_points: tuple[float, float, float, float] | None = None,
                    whole_line_only: bool = False) -> list[Match]:  # fmt: skip
     """find() on an opendive.reflex.Frame, optionally only inside region_points (left, top, right, bottom in screen
@@ -214,7 +244,7 @@ def find_on_screen(frame, target: str, region_points: tuple[float, float, float,
         if right - left < 8 or bottom - top < 8:
             return []
     part = pixels[top:bottom, left:right]
-    matches = find(read(part), target, whole_line_only)
+    matches = find(_read_cached(part, (left, top, right, bottom)), target, whole_line_only)
     for match in matches:
         x, y, w, h = match.box
         match.box = (x + left, y + top, w, h)

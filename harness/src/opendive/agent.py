@@ -526,6 +526,7 @@ class Agent:
         self.live_lock = asyncio.Lock()
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.spec_overlap: Speculation | None = None  # an older plan still running alongside the newest one
+        self._reading_ahead = False  # a window's text is being read in the background
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
@@ -603,7 +604,7 @@ class Agent:
             self.cache_ctx = built
         return built
 
-    def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str) -> Turn:
+    def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str, final: bool = False) -> Turn:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
                                 live=ctx.live, progress=self._open_progress())  # fmt: skip
@@ -611,6 +612,8 @@ class Agent:
             self.voice_focus_before = next((line.strip() for line in (ctx.live or "").splitlines()
                                             if line.startswith("Keyboard focus:")), "")  # fmt: skip
         tail += self._voice_done_block()
+        if final and source == "voice":
+            tail += "\n\nThe user has stopped talking: these words are the whole request, not a cut-off sentence."
         if self.executor.spotlight_live and time.monotonic() - self.voice_at < UTTERANCE_GAP_S:
             # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
@@ -772,6 +775,10 @@ class Agent:
                 return
         self.spec_started_at = time.monotonic()
         ctx = await self._context(Metrics())
+        if "drawn without accessibility" in ctx.text and not self._reading_ahead:
+            # the user may name something only the screenshot shows: read the window's words while they talk
+            self._reading_ahead = True
+            asyncio.create_task(self._read_ahead())
         self.prefetched = ctx  # the final request starts from the same screen bytes (a prompt-cache hit)
         task = addressing.strip_name(text)
         first = self._first_turn(task, ctx, "voice")
@@ -789,6 +796,12 @@ class Agent:
         if item.kind == "type" and opened:
             return Action("type", {**item.args, "enter": False, "replace": True})
         return None
+
+    async def _read_ahead(self) -> None:
+        try:
+            await asyncio.to_thread(self.executor.read_ahead)
+        finally:
+            self._reading_ahead = False
 
     def _reflex_early(self, action: Action) -> None:
         key = _step_key(action)
@@ -1130,7 +1143,7 @@ class Agent:
             metrics.context_ms.append(0)
         else:
             ctx = await self._context(metrics)
-            first = self._first_turn(task, ctx, source)
+            first = self._first_turn(task, ctx, source, final=True)
             turns = [*self.memory.history(), first]
         record.turns = [first]
         record.apps = [ctx.app_name] if ctx.app_name else []
@@ -1164,6 +1177,17 @@ class Agent:
             record.turns.append(assistant)
             if outcome.said:
                 self.last_reply_at = time.monotonic()
+            if outcome.ignored is not None and replay is not None and source == "voice":
+                # a plan written while the user was still talking ignored the words as unfinished ("cut off
+                # mid-sentence"), and the final words were the same: they are finished now, so they are planned
+                # again as such. Replaying that ignore made the user repeat a request two or three times
+                log.info("the speech-time plan ignored the words as unfinished; planning the final words again")
+                ctx = await self._context(metrics)
+                first = self._first_turn(task, ctx, source, final=True)
+                turns = [*self.memory.history(), first]
+                record.turns = [first]
+                frontmost = ctx.app_name
+                continue
             if outcome.ignored is not None:
                 return f"ignored: {outcome.ignored}"
             if outcome.stopped or self.stop_requested:

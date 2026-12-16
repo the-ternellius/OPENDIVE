@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 log = logging.getLogger(__name__)
+SPARSE_ELEMENTS = 25  # fewer than this in a whole window: the app draws its own UI
 
 MAX_ELEMENTS = 140
 MAX_TEXTS = 40
@@ -215,6 +216,12 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     described = describe_elements(elements)
     lines.append(f"## Elements of the focused window ({len(described)} shown)")
     lines.extend(described or ["(no accessibility elements - use the screenshot and the vision hand)"])
+    if 0 < len(described) < SPARSE_ELEMENTS:
+        # an app that draws most of its window itself (Telegram, Qt and game UIs): what the user names is often only
+        # in the screenshot, and a listed control with a similar name is not it
+        lines.append(f"(only {len(described)} elements: most of this window is drawn without accessibility. What the "
+                     "user names may show only in the screenshot: press it by the words as they show there (they are "
+                     "found on screen), or click it by sx/sy. A listed control with a similar name is not it.)")
     if work_app:
         try:
             lines.extend(_work_window(desktop, work_app, app))
