@@ -1468,3 +1468,53 @@ def test_the_look_says_where_the_keyboard_focus_is_and_what_it_holds():
     desktop.keyboard_focus = lambda: {"app": "Spotlight", "role": "textfield", "label": None, "text": "telegram bot"}
     ctx = context.build(desktop, None, with_image=False)
     assert 'Keyboard focus: Spotlight - textfield, its text: "telegram bot"' in ctx.text
+
+
+def test_instant_intents_decide_only_clear_safe_first_steps():
+    from opendive.intents import decide, find_name, latin
+
+    names = ["Spotlight", "Telegram", "Safari", "Notes"]
+    assert latin("Открой телеграм") == "Otkroy telegram"
+    assert find_name("Открой телеграм и", names) == "Telegram"
+    assert find_name("открой спотлайт", names) == "Spotlight"
+    assert find_name("so I was telling my friend", names) is None
+    open_app = {"open Spotlight search": 0.70, "open an app": 0.86, "open a new browser tab": 0.70,
+                "talking to people, not a command": 0.72, "scroll the page": 0.6}
+    assert decide(open_app, "Telegram", "Finder").args == {"app": "Telegram"}
+    assert decide(open_app, None, "Finder") is None  # no name: the planner decides
+    chat = {**open_app, "talking to people, not a command": 0.90}
+    assert decide(chat, "Telegram", "Finder") is None  # talk about Telegram is not a request
+    spotlight = {"open Spotlight search": 0.97, "open an app": 0.77, "talking to people, not a command": 0.5}
+    assert decide(spotlight, None, "Finder").kind == "spotlight"
+    tab = {"open a new browser tab": 0.90, "open an app": 0.78, "talking to people, not a command": 0.5}
+    assert decide(tab, None, "Safari").args == {"keys": ["cmd", "t"]}
+    assert decide(tab, None, "TextEdit") is None  # a new tab only in a browser
+
+
+async def test_an_instant_step_runs_once_and_the_plan_does_not_repeat_it():
+    from opendive.plan import parse_item
+
+    agent, desktop, planner, events, _ = make(
+        [['{"title":"Notes"}', '{"do":"open_app","app":"Notes"}', '{"do":"type","text":"milk"}', '{"done":"ok"}']])
+
+    class FakeInstant:
+        async def step(self, text, front):
+            return parse_item({"do": "open_app", "app": "Notes"})
+
+    agent.instant = FakeInstant()
+    await agent.speculate("open notes")
+    await asyncio.sleep(0.05)
+    await agent.speculate("open notes and write")
+    await asyncio.sleep(0.05)
+    assert [w for _, w in desktop.log].count("open Notes") == 1  # once per utterance
+    await agent.submit("open notes and write milk", "voice")
+    await agent.running
+    assert [w for _, w in desktop.log].count("open Notes") == 1  # the plan's own open_app was skipped
+
+
+def test_the_first_name_said_is_the_target():
+    from opendive.intents import find_name
+
+    names = ["Spotlight", "Calculator", "Telegram"]
+    assert find_name("Открой спотлайт и напиши калькулятор", names) == "Spotlight"
+    assert find_name("open Telegram and search for the calculator", names) == "Telegram"

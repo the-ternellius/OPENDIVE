@@ -25,7 +25,7 @@ from opendive import addressing, game, reflexes
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
-from opendive import capture_rate, privacy
+from opendive import capture_rate, intents, privacy
 from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
 from opendive.plan import (
@@ -418,6 +418,9 @@ class Agent:
         self.live_lock = asyncio.Lock()
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
+        # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
+        self.instant = intents.Instant() if intents.ENABLED else None
+        self.instant_for = ""  # the words an instant step was already taken for (one per utterance)
         self.last_context_ms = 0  # the last look at the screen (the journal keeps it per round)
         self.spec_started_at = 0.0
         self.spec_latest: str | None = None
@@ -457,6 +460,9 @@ class Agent:
     # -- warm-up (called the moment the user starts talking)
 
     async def prewarm(self) -> None:
+        if self.instant is not None:
+            with contextlib.suppress(Exception):
+                self.instant.start()  # loads in the background (~10 s); until it answers, no instant steps
         # one request at a time: with the prefix cache on, warming the whole prefix also warms the system prompt
         jobs = [self._prefetch()]
         if not (PREFIX_CACHE and hasattr(self.planner, "prewarm_turns")):
@@ -584,6 +590,8 @@ class Agent:
         """
         capture_rate.RATE.fast()  # the user is talking: Pip may act on the words any moment
         text = self._with_fragment(text)
+        if self.instant is not None and self.dictation is None and not self.busy() and self.live_follow is None:
+            asyncio.create_task(self._instant_step(text))  # tens of ms, alongside the planner's speech-time plan
         if self.live_follow is not None and not self.busy():
             await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words
             return  # the words go straight into the field; the final words get the whole plan, no model call now
@@ -666,6 +674,28 @@ class Agent:
         if item.kind == "spotlight":
             return Action("spotlight", {**item.args, "live": True}, item.sensitive), None
         return item, None
+
+    async def _instant_step(self, text: str) -> None:
+        """Start the one safe first step the half-said words already ask for, before any cloud model answers (the
+        planner's first line comes ~0.6 s after the words; the embedding model answers in ~20 ms)."""
+        words = _key(text)
+        if not words or (self.instant_for and words.startswith(self.instant_for)):
+            return  # this utterance already got its instant step
+        with contextlib.suppress(Exception):
+            front = await asyncio.to_thread(self.desktop.frontmost_app)
+            action = await self.instant.step(text, front.name if front is not None else None)
+            if action is None or self.busy() or (self.instant_for and words.startswith(self.instant_for)):
+                return
+            early = self.early_form(action, opened=False)
+            if early is None or _step_key(action) in self.voice_early:
+                return
+            self.instant_for = words
+            self.bus.emit("early_step", label=early.label)
+            log.info("instant step from half a sentence: %s", early.kind)
+            result = await self.executor.run(early, None)
+            if result.ok:
+                self.voice_at = time.monotonic()
+                self.voice_early[_step_key(action)] = self.voice_at
 
     async def _after_speculation(self, spec: Speculation) -> None:
         with contextlib.suppress(Exception):
@@ -787,6 +817,7 @@ class Agent:
             if not self.executor.spotlight_live:
                 self._voice_reset()
             self.live_follow = None
+            self.instant_for = ""
         if self.steering and not self.stop_requested:  # came in as the task ended: do them next
             self.pending, self.steering = [*self.steering, *self.pending], []
         while self.pending and not self.stop_requested:
