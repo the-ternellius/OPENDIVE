@@ -1025,7 +1025,10 @@ class Agent:
         steps = "; ".join(f"{n}. {label}" for n, (_, label) in enumerate(self.voice_done[-12:], 1))
         return ("\n\nWhile the user was speaking you already did, in order (it is on the screen now): " + steps
                 + ". Go on from there: plan only what comes after, never these again. If the newer words change one "
-                "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field. "
+                "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field. If "
+                "the whole request shows they went the wrong way (it names another app or another kind of item than "
+                "they started: a calendar event, not a reminder), leave that (escape, or undo an empty item they made) "
+                "and do the request where it belongs. "
                 "A type or spotlight step for text already typed gives the whole text the field should hold, from its "
                 "first word (\"buy milk\", never \" milk\" or \"milk\"); Pip itself types only what changed."
                 + before)
