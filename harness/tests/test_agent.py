@@ -1389,3 +1389,13 @@ async def test_nothing_is_ever_typed_or_pasted_into_a_password_field():
         result = await agent.executor.run(parse_item(step), "Finder")
         assert not result.ok and "password field" in result.detail
     assert desktop.log == []
+
+
+def test_everyday_menus_and_sign_in_need_no_confirmation():
+    from opendive.plan import Action
+    from opendive.safety import review_reason
+
+    assert review_reason(Action("menu", {"path": ["Format", "Font", "Show Fonts"]}), "TextEdit") is None
+    assert review_reason(Action("press", {"target": "Sign in"}), "Safari") is None
+    assert review_reason(Action("press", {"target": "Sign the document"}), "Preview") is not None
+    assert review_reason(Action("press", {"target": "Format the disk"}), "Disk Utility") is not None

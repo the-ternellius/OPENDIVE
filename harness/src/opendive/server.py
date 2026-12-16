@@ -43,8 +43,8 @@ _APPROVE = re.compile(
 
 
 _NEVER_BY_ITSELF = re.compile(
-    r"\b(pay|payment|buy|purchase|order|checkout|transfer|withdraw|donate|delete|remove|erase|trash|wipe|format|"
-    r"uninstall|sign|agree|accept|book|reserve|subscribe)\b|оплат|купи|покуп|заказ|перевод|перевес|удал|стере|подпис",
+    r"\b(pay|payment|buy|purchase|order|checkout|transfer|withdraw|donate|delete|remove|erase|trash|wipe|format (?:the )?(?:disk|drive|volume)|"
+    r"uninstall|sign(?!\s*(?:in|up|out)\b)|agree|accept|book|reserve|subscribe)\b|оплат|купи|покуп|заказ|перевод|перевес|удал|стере|подпис",
     re.IGNORECASE,
 )
 
