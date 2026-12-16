@@ -751,6 +751,14 @@ class Executor:
             value_before = None
             with contextlib.suppress(Exception):
                 value_before = await asyncio.to_thread(value_of, element) if value_of is not None else None
+            if element.short_role in TOGGLE_ROLES and str(value_before) in ("1", "True", "true") \
+                    and a["target"].casefold() not in self.refused_targets:  # fmt: skip
+                # already on: a press turns it off. Pressed again to "use" a mode it undid it (Create images went
+                # off and the prompt became a web search). Refused once; pressed again, it is meant
+                self.refused_targets.add(a["target"].casefold())
+                raise StepFailed(f'{element.short_role} "{element.label}" is already on: pressing it turns it off, so '
+                                 "it was not pressed. To use it, act inside it (type into its field). Press it again "
+                                 "only to turn it off")  # fmt: skip
             if a["count"] == 1 and not await asyncio.to_thread(real_click, element) \
                     and await asyncio.to_thread(self.desktop.press, element):  # fmt: skip
                 self.elements = []

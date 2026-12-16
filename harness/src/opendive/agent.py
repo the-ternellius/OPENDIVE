@@ -354,9 +354,16 @@ class Speculation:
             # in done planned a whole command: its last step runs as planned
             self._close_early(whole=self.pause and isinstance(item, Done))
             return False
-        if self._held is not None:  # the plan went on: the held step's command is finished
+        if self._held is not None:
             held_line, held = self._held
             self._held = None
+            if not self.pause:
+                # still talking: a step followed by another is not proof its command is finished ("press Create
+                # images, wait for it" is one command; pressed early on a mode already on, it turned it off).
+                # Only its safe form runs now; whole commands run at a pause
+                self._held = (held_line, held)
+                self._close_early()
+                return False
             if not self._start(held_line, held, review_reason(held, self.ctx.app_name) is None):
                 self._close_early()
                 return False

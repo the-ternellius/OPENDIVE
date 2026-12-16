@@ -54,7 +54,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    Spotlight and find…") and may hold several commands said in a row with no pause ("open Safari, a new tab, then
    Spotlight, type Telegram, then open Blender…"). Then your FIRST line is already a step (no title: every line
    before it is time the user waits). Write all the steps of each command the user has finished saying (later
-   words began another one): they run at once as you write them, Enter included. Then, for the command still being
+   words began another one). While they talk only openings and the words to type run at once; the rest runs at
+   their next pause, when the request says they paused. Then, for the command still being
    said, only what its words already allow: open the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the
    address bar (["cmd","l"]), Spotlight ({"do":"spotlight","query":"","enter":false}), the words to type so far
    ({"do":"type","text":"…"}). End with {"check":"the request is not finished"}. The last command is never finished

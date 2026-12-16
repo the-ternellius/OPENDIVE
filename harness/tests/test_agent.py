@@ -1540,14 +1540,14 @@ async def test_a_speech_time_plan_without_a_title_still_starts_its_first_step():
     assert [what for _, what in desktop.log] == ["key cmd+t"]  # the first line is the first step: it runs at once
 
 
-async def test_commands_said_in_a_row_run_while_the_user_still_talks():
+async def test_commands_said_in_a_row_run_at_a_pause():
     agent, desktop, planner, events, _ = make([[
         '{"do":"open_app","app":"Safari"}', '{"do":"key","keys":["cmd","t"]}',
         '{"do":"type","text":"weather","enter":true}',  # finished: the plan went on to the next command
         '{"do":"open_app","app":"Blender"}',
         '{"do":"type","text":"cube","follows":"and type","enter":true}',  # still being said: no Enter yet
         '{"check":"the request is not finished"}']])
-    await agent.speculate("open Safari, a new tab, search weather, then open Blender and type cube")
+    await agent.speculate("open Safari, a new tab, search weather, then open Blender and type cube", pause=True)
     for _ in range(200):
         if len(desktop.log) >= 6:
             break
@@ -1781,14 +1781,14 @@ async def test_a_failed_step_while_the_user_talks_is_not_tried_again_by_the_next
         ['{"do":"press","target":"Nope"}', '{"do":"open_app","app":"Notes"}', '{"check":"not finished"}'],
         ['{"do":"press","target":"Nope"}', '{"do":"open_app","app":"Notes"}', '{"check":"not finished"}'],
     ])
-    await agent.speculate("press nope, then open notes")
+    await agent.speculate("press nope, then open notes", pause=True)
     for _ in range(300):  # the element is looked for a while before the step fails
         if agent.voice_halted:
             break
         await asyncio.sleep(0.01)
     assert agent.voice_halted
     agent.spec_started_at = agent.pacer.planned_at = 0
-    await agent.speculate("press nope, then open notes, then")
+    await agent.speculate("press nope, then open notes, then", pause=True)
     await asyncio.sleep(0.3)
     assert planner.calls == 2 and not any(w == "open Notes" for _, w in desktop.log)  # nothing more until the end
 
@@ -1945,3 +1945,28 @@ async def test_live_text_continued_with_only_its_rest_is_not_wiped():
     assert [w for _, w in desktop.log] == ["type  milk"] and agent.executor.live_typed == "buy milk"
     await agent.executor.run(Action("type", {"text": "eggs", "enter": False, "replace": True}), "Finder")
     assert agent.executor.live_typed == "eggs"  # a real correction still replaces
+
+
+
+async def test_while_talking_a_press_waits_even_when_more_steps_follow_it():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"press","target":"Send"}', '{"do":"wait_for","title":"Images","timeout_s":2}',
+         '{"check":"the request is not finished"}'],
+    ])
+    await agent.speculate("generate an image of a sunny piazza")
+    await asyncio.sleep(0.3)
+    assert desktop.log == []  # "press, then wait" is one command: nothing pressed until a pause or the end
+
+
+async def test_a_toggle_that_is_already_on_is_not_pressed_to_use_it():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    chip = FakeElement(object(), "AXCheckBox", "Create images", "1", (300, 600, 90, 30))
+    desktop.find = lambda target, role=None, elements=None: chip
+    desktop.current_value = lambda element: "1"
+    agent.executor.reset([chip])
+    first = await agent.executor.run(Action("press", {"target": "Create images", "count": 1}), "Finder")
+    assert not first.ok and "already on" in first.detail and desktop.log == []
+    second = await agent.executor.run(Action("press", {"target": "Create images", "count": 1}), "Finder")
+    assert [w for _, w in desktop.log] == ["press Create images"]  # asked again after looking: it is meant
