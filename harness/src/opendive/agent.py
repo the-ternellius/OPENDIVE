@@ -718,9 +718,9 @@ class Agent:
         question = self._open_question()
         if question is not None:
             asked, request, ago = question
-            tail += (f'\n\nYou asked the user {ago:.0f} s ago: "{asked}" (about their request "{request}"). These '
-                     "words are most likely the answer: finish that request with it, and never ignore them as not "
-                     "meant for you. Only if they plainly ask for something else, do that instead.")
+            tail += (f'\n\nYou asked the user {ago:.0f} s ago: "{asked}" (after their request "{request}"). If these '
+                     "words answer it, use them to finish that request; if they are a new request, do that. Either way "
+                     "they are meant for you: never ignore them.")
         if final and source == "voice":
             tail += "\n\nThe user has stopped talking: these words are the whole request, not a cut-off sentence."
         elif pause and source == "voice":

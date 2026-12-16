@@ -393,14 +393,6 @@ def label_at(x: float, y: float) -> str | None:
     return label or None
 
 
-def role_at(x: float, y: float) -> str | None:
-    """The accessibility role of whatever is under a screen point (AXButton, AXTextField, ...)."""
-    error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
-    if error != 0 or element is None:
-        return None
-    return _string(_attr(element, "AXRole"))
-
-
 def app_at(x: float, y: float) -> str | None:
     """The app that owns whatever is under a screen point, by accessibility hit-testing (the same routing a click
     takes): the front app's own menu bar items belong to it; the Dock, status items and other windows do not."""

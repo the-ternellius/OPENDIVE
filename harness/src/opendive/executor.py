@@ -188,9 +188,6 @@ CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place
 # not in the one the planner looked at.
 FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press", "game", "drag"}
 SELF_APP_NAMES = frozenset({"OPENDIVE"})
-# a click checked against its target is refused only on one of these: another button, link or menu item
-CONTROL_ROLES = frozenset({"AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXMenuBarItem", "AXCheckBox",
-                           "AXRadioButton", "AXPopUpButton", "AXTab", "AXDisclosureTriangle", "AXSwitch"})
 MOUSE_KINDS = frozenset({"pointer", "click", "scroll", "game", "drag"})  # steps that move or use the mouse
 
 
@@ -1495,18 +1492,15 @@ class Executor:
                 points = [(px, py) for px, py in points if ((px - x) ** 2 + (py - y) ** 2) ** 0.5 <= SNAP_PT]
                 if len(points) == 1:
                     return points[0][0], points[0][1], f' (moved onto "{target[:60]}" read on screen)'
-        role = None
-        role_at = getattr(self.desktop, "role_at", None)
-        with contextlib.suppress(Exception):
-            role = role_at(x, y) if role_at is not None else None
-        if role is not None and role not in CONTROL_ROLES:
-            # a field, a date, a cell: its label is what it holds ("16/12/2026"), never the name the plan gives it
-            # ("Start date"). Pip refused two clicks right on a date field that way and said its clicks kept missing
-            return x, y, ""
         if under and target.casefold() not in self.refused_targets:
             self.refused_targets.add(target.casefold())
+            # a field shows what it holds ("16/12/2026"), not the name the plan gives it ("Start date"): two clicks
+            # right on a date field were refused, the planner renamed the target each time and gave up. Saying how to
+            # insist lets it click there; a click aimed at a button that hit the search field is still stopped once
             raise StepFailed(f'the point {round(x)},{round(y)} is on "{under[:80]}", not "{target[:80]}", and no '
-                             f'"{target[:80]}" is within {SNAP_PT} pt: nothing was clicked; look again')  # fmt: skip
+                             f'"{target[:80]}" is within {SNAP_PT} pt: nothing was clicked. Look again; if that is the '
+                             "place (a field shows its value, not its name), send the same click with the same target "
+                             "again and it goes through")  # fmt: skip
         return x, y, ""  # nothing to check against (a canvas, a game), or the planner insisted after looking again
 
     async def _refuse_password_field(self) -> None:

@@ -2124,20 +2124,17 @@ def test_live_text_and_a_plans_text_merge_into_the_whole_text():
     assert merge_live("", "anything") == "anything"
 
 
-async def test_a_checked_click_on_a_field_is_not_refused_for_its_value():
+async def test_a_refused_click_says_how_to_click_there_anyway():
     from opendive.plan import Action
 
     agent, desktop, *_ = make([])
     executor = agent.executor
     executor.reset([])
-    desktop.label_at = lambda x, y: "16/12/2026"  # a date field's label is the date it holds
-    desktop.role_at = lambda x, y: "AXDateTimeArea"
+    desktop.label_at = lambda x, y: "16/12/2026"  # a date field shows the date it holds, not its name
     click = Action("click", {"x": 600, "y": 500, "button": "left", "count": 1, "target": "Start date field"})
-    assert (await executor.run(click, "Finder")).ok
-    desktop.label_at = lambda x, y: "Delete account"  # another button under the point is still refused once
-    desktop.role_at = lambda x, y: "AXButton"
-    save = Action("click", {"x": 600, "y": 500, "button": "left", "count": 1, "target": "Save"})
-    assert not (await executor.run(save, "Finder")).ok
+    first = await executor.run(click, "Finder")
+    assert not first.ok and "send the same click with the same target again" in first.detail
+    assert (await executor.run(click, "Finder")).ok  # sent again: it goes through
 
 
 async def test_the_words_after_pips_question_are_its_answer():
