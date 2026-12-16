@@ -2045,3 +2045,13 @@ async def test_a_request_that_hangs_before_its_first_word_is_asked_again(monkeyp
     started = time.monotonic()
     chunks = [c async for c in planner.stream([Turn("user", "hi")], Settings().model_speed, StreamResult())]
     assert chunks == ['{"done":"ok"}\\n'] and len(calls) == 2 and time.monotonic() - started < 1.0
+
+
+def test_a_drag_meant_to_be_straight_is_made_exactly_straight():
+    from opendive.executor import _straighten
+
+    assert _straighten([(330, 190), (455, 184)]) == ([(330, 190), (455, 190)], True)  # 2.7 degrees off: level
+    assert _straighten([(400, 100), (404, 300)]) == ([(400, 100), (400, 300)], True)  # nearly vertical
+    assert _straighten([(100, 100), (200, 140)])[1] is False  # a real slant stays
+    assert _straighten([(100, 100), (103, 102)])[1] is False  # a nudge stays
+    assert _straighten([(0, 0), (10, 1), (20, 0)])[1] is False  # a path is drawn as given

@@ -28,11 +28,31 @@ from opendive.safety import review_label, review_reason
 log = logging.getLogger(__name__)
 
 
+def _straighten(points: list[tuple[float, float]]) -> tuple[list[tuple[float, float]], bool]:
+    """A two-point drag within STRAIGHT_DEG of horizontal or vertical is made exactly so: aimed from a screenshot, a
+    line meant to be straight landed a few pixels off and came out slanted, over and over (an arrow in Excalidraw)."""
+    import math
+
+    if len(points) != 2:
+        return points, False
+    (x0, y0), (x1, y1) = points
+    dx, dy = x1 - x0, y1 - y0
+    if abs(dx) < 8 and abs(dy) < 8:
+        return points, False  # a nudge, not a line
+    angle = math.degrees(math.atan2(abs(dy), abs(dx)))
+    if 0 < angle < STRAIGHT_DEG:
+        return [(x0, y0), (x1, y0)], True
+    if 90 - STRAIGHT_DEG < angle < 90:
+        return [(x0, y0), (x0, y1)], True
+    return points, False
+
+
 def _normalize(name: str) -> str:
     from opendive.desktop import normalize
 
     return normalize(name)
 PRESS_EFFECT_S = 0.6
+STRAIGHT_DEG = 4.0  # a two-point drag this close to horizontal or vertical is meant to be straight
 NEAR_PT = 60  # the area around a pressed element (in points each way) that is compared at full resolution
 TOGGLE_ROLES = frozenset({"checkbox", "radiobutton", "switch", "toggle", "menuitemcheckbox", "disclosuretriangle"})  # an app answers a press within this (a list switches, a menu opens) or it did nothing
 
@@ -690,11 +710,13 @@ class Executor:
         else:
             points = [(x, y) for x, y in a["path"]]
         await asyncio.to_thread(self._in_planned_app, *points[0])
+        points, straightened = _straighten(points)
         self._cursor(*points[0], "click")
         await asyncio.to_thread(self.desktop.drag, points, a["seconds"], a["keys"])
         self.elements = []
         (x0, y0), (x1, y1) = points[0], points[-1]
-        return f"dragged from {round(x0)},{round(y0)} to {round(x1)},{round(y1)} points through {len(points)} points"
+        return (f"dragged from {round(x0)},{round(y0)} to {round(x1)},{round(y1)} points through {len(points)} points"
+                + (" (made exactly straight)" if straightened else ""))
 
     async def do_hold(self, a: dict) -> str:
         await asyncio.to_thread(self.desktop.hold_keys, a["keys"], a["seconds"], self.stopped)

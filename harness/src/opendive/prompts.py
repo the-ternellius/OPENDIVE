@@ -105,6 +105,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"drag","spath":[[120,300],[420,460]]}   press, move through the points, release, in about 0.25 s:
    draw a box or a line, move an object or a card, select an area, use a slider. spath is in screenshot pixels
    (path for screen points); add more points for a curve or a freehand stroke, "keys":["shift"] to hold a key.
+   A straight line or arrow: give both ends the same y (horizontal) or x (vertical) and hold "keys":["shift"],
+   which snaps the angle in drawing apps. A line that came out wrong is undone (cmd+z), not drawn over.
    Instant and exact: prefer it to the vision hand whenever you can see where the drag starts and ends.
 5. {"do":"pointer","instruction":"Drag the card \\"Candle\\" to the \\"Done\\" column","end":"release","timeout_s":12}
    the vision hand (a VLA model) moves the real mouse from the live screen video, step by step. It is slower than
