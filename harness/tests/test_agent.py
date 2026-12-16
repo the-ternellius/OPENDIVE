@@ -2162,3 +2162,27 @@ def test_remembered_steps_keep_no_screen_positions():
     assert _hint('{"do":"press","target":"Add Reminder"}') == '{"do":"press","target":"Add Reminder"}'
     assert not _sure_failure('Click “Add Reminder”: FAILED - pressed it, but nothing on screen changed')
     assert _sure_failure("Wait for “Friday”: FAILED - still not there after 2 s")
+
+
+async def test_the_command_itself_is_never_typed_while_the_user_talks():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"key","keys":["cmd","n"]}', '{"do":"type","text":"Create a reminder record","follows":"reminder"}',
+         '{"check":"the request is not finished"}']])
+    await agent.speculate("Create a reminder record", pause=True)
+    await asyncio.sleep(0.4)
+    assert not any(what.startswith("type") for _, what in desktop.log)  # its own words are the command, not content
+
+
+async def test_a_placeholder_is_not_typed_until_a_second_plan_starts_the_text_the_same_way():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"key","keys":["cmd","n"]}', '{"do":"type","text":"Reminder","follows":"reminder"}',
+         '{"check":"the request is not finished"}'],
+        ['{"do":"key","keys":["cmd","n"]}', '{"do":"type","text":"record the video","follows":"reminder"}',
+         '{"check":"the request is not finished"}']])
+    await agent.speculate("Create a reminder")
+    await asyncio.sleep(0.3)
+    agent.spec_started_at = agent.pacer.planned_at = 0
+    await agent.speculate("Create a reminder record the video")
+    await asyncio.sleep(0.3)
+    typed = [what for _, what in desktop.log if what.startswith("type")]
+    assert typed == ["type record the video"]  # never the placeholder "Reminder"; the words said after it at once

@@ -64,6 +64,7 @@ CLOSING_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "w"), ("cmd", 
 STREAM_KINDS = frozenset({"key", "press", "click", "type", "paste", "spotlight", "scroll", "arrange_window", "menu"})
 UTTERANCE_GAP_S = 6.0
 LEAK_LOOKBACK = 30  # earlier requests whose text must not reappear in a new one unasked  # speech-time steps older than this belong to an earlier request
+HEAD_WORDS = 2  # the text to type starting within the first words of the request may still be the command
 ANSWER_WAIT_S = 90.0  # how long the user's next words count as the answer to a question Pip asked
 QUESTION_MARKS = ("?", "？", "؟")
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
@@ -339,6 +340,9 @@ class Speculation:
         self._opened = bool(agent.voice_early) or agent.executor.spotlight_live
         self._held: tuple[str, Action] | None = None  # a step waiting to see whether its command is finished
         self._began = False  # this plan's first early step started (the executor is reset once per plan)
+        self._type_starts: set[str] = set()  # the first word of each text this plan would type
+        self._prior_starts = frozenset(agent.voice_type_starts)  # ... and those of the plans before this one
+        self._waits = False  # a step of this plan was held back: the ones after it wait too
         self._title: str | None = None
         self._splitter = LineSplitter()
         self.task = asyncio.create_task(self._pull(agent.planner, agent.settings.model_speed))
@@ -375,6 +379,8 @@ class Speculation:
         if isinstance(item, Title):
             self._title = item.text
             return True
+        if isinstance(item, Action) and item.kind in ("type", "paste", "spotlight") and _words_of(_typed_text(item)):
+            self._type_starts.add(_words_of(_typed_text(item))[0])
         if not isinstance(item, Action) or item.sensitive or self.agent.busy() or self.agent.voice_halted:
             if isinstance(item, Check) and _UNFINISHED.search(item.reason or ""):
                 self.unfinished_end = True
@@ -415,6 +421,7 @@ class Speculation:
         if self._early_closed:
             return
         self._early_closed = True
+        self.agent.voice_type_starts |= self._type_starts  # what this plan would type, for the next plan to confirm
         if self._held is not None and whole:
             line, item = self._held
             self._held = None
@@ -452,8 +459,8 @@ class Speculation:
         try:
             if previous is not None:
                 await previous
-            if self.cancelled or self.agent.busy() or self.agent.voice_halted:
-                return None  # a step before this one failed: the rest waits for the final words
+            if self.cancelled or self.agent.busy() or self.agent.voice_halted or self._waits:
+                return None  # a step before this one failed or waits: the rest waits for the final words
             if not self._began:
                 self._began = True
                 if previous is None:
@@ -468,6 +475,17 @@ class Speculation:
                 # typed from an earlier request before the user said what to write) waits for the final words
                 self.agent.voice_halted = True
                 log.info("a speech-time step would type words not heard yet; the rest waits for the final words")
+                return None
+            said = _words_of(self.text)
+            at = said.index(typed[0]) if typed and typed[0] in said else None  # where the text starts in the words
+            if item.kind in ("type", "paste", "spotlight") and typed and not self.agent.voice_typed and at is not None and (
+                    at == 0 or (at <= HEAD_WORDS and not self.pause and typed[0] not in self._prior_starts)):  # fmt: skip
+                # the first words typed while the user talks: never the command itself, from its first word ("Create
+                # a reminder record" went into a reminder). Text that starts among the command's first words ("Reminder"
+                # in "Create a reminder", typed as a placeholder before the content was said) goes in only once the
+                # next plan starts it the same way, or at a pause. Words said later ("go to wikipedia") go in at once
+                self._waits = True  # the rest of this plan waits; the next plan may type it once it is settled
+                log.info("a speech-time step would type the command or an unsettled text; it waits")
                 return None
             if item.kind == "type" and self.agent.voice_typed and not item.args.get("replace"):
                 # the words were typed live (or by the plan before a pause): change them, never type them twice
@@ -625,6 +643,7 @@ class Agent:
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.voice_seen: set[str] = set()  # steps speech-time plans chose: chosen again by the next one, they run
+        self.voice_type_starts: set[str] = set()  # first words of texts earlier speech-time plans would type
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
         self.voice_halted = False  # a speech-time step failed: the rest waits for the final words
         self.current_request = ""  # the request being run (the guard against text from earlier requests)
@@ -1029,6 +1048,7 @@ class Agent:
         self.voice_done = []
         self.voice_claimed = set()
         self.voice_seen = set()
+        self.voice_type_starts = set()
         self.voice_focus_before = None
         self.voice_halted = False
         self.voice_at = 0.0  # no step yet in the next utterance: its partials must not reset it again
