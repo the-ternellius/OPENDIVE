@@ -8,6 +8,7 @@ Two providers:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import logging
@@ -138,6 +139,8 @@ def thinking_off(model: str) -> dict | None:
     return None
 
 
+FIRST_TEXT_S = 8.0  # the main model's first words come in ~0.5-1.5 s: past this the request hangs, and is asked again
+FIRST_TEXT_STRONG_S = 45.0  # the model for hard steps may think first
 LAST_RATE_LIMIT = 0.0  # time.monotonic() of the last 429: speech-time planning slows down for a while after it
 LAST_REQUEST_AT = 0.0  # time.monotonic() of the last answer: the prompt cache is warm for 5 minutes after it
 
@@ -265,7 +268,24 @@ class AnthropicPlanner:
                 if model:
                     log.info("replanning after a failure with %s", model)
                 async with self.client.beta.messages.stream(**self.params(turns, speed, MAX_TOKENS, model)) as stream:
-                    async for text in stream.text_stream:
+                    texts = stream.text_stream.__aiter__()
+                    limit = FIRST_TEXT_STRONG_S if model else FIRST_TEXT_S
+                    try:
+                        # a request that hangs before its first word is asked again: one answered after 35 s while a
+                        # fresh one answers in under a second
+                        first = await asyncio.wait_for(texts.__anext__(), timeout=limit)
+                    except asyncio.TimeoutError:
+                        if attempt < 2:
+                            log.warning("no answer within %.0f s: asking again", limit)
+                            continue
+                        raise PlannerError(f"the model did not answer within {limit:.0f} s") from None
+                    except StopAsyncIteration:
+                        first = None
+                    if first is not None:
+                        emitted = True
+                        result.text += first
+                        yield first
+                    async for text in texts:
                         emitted = True
                         result.text += text
                         yield text

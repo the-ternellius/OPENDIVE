@@ -2000,3 +2000,48 @@ async def test_a_final_plan_that_types_an_earlier_requests_text_is_refused():
     await agent.run("create a new reminder")
     assert not any(w.startswith("type") for _, w in desktop.log)
     assert "belongs to an earlier request" in planner.seen_turns[-1][-1].text
+
+
+async def test_a_request_that_hangs_before_its_first_word_is_asked_again(monkeypatch):
+    from opendive import planner as planner_module
+    from opendive.config import Settings
+    from opendive.planner import AnthropicPlanner, StreamResult, Turn
+
+    monkeypatch.setattr(planner_module, "FIRST_TEXT_S", 0.1)
+    calls = []
+
+    class Final:
+        content, stop_reason, usage = [], "end_turn", None
+
+    class Stream:
+        def __init__(self, hang):
+            self.hang = hang
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        @property
+        def text_stream(self):
+            async def gen():
+                if self.hang:
+                    await asyncio.sleep(5)
+                yield '{"done":"ok"}\\n'
+            return gen()
+
+        async def get_final_message(self):
+            return Final()
+
+    planner = AnthropicPlanner(replace(Settings(), api_key="test"))
+
+    def stream(**params):
+        calls.append(1)
+        return Stream(hang=len(calls) == 1)
+
+    planner.client.beta.messages.stream = stream
+    planner.params = lambda *a, **k: {}
+    started = time.monotonic()
+    chunks = [c async for c in planner.stream([Turn("user", "hi")], Settings().model_speed, StreamResult())]
+    assert chunks == ['{"done":"ok"}\\n'] and len(calls) == 2 and time.monotonic() - started < 1.0
