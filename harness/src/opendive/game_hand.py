@@ -427,9 +427,16 @@ class UserKeys:
     def _seen(self, proxy, event_type, event, refcon):
         import Quartz as Q
 
-        if event_type in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
-            Q.CGEventTapEnable(self.tap, True)
-        elif Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUnixProcessID) != self.own_pid:
+        if event_type == Q.kCGEventTapDisabledByUserInput:
+            return event  # it was switched off on purpose (stop() does that): never on again
+        if event_type == Q.kCGEventTapDisabledByTimeout:
+            # macOS paused a slow tap: on again, unless it is being stopped. Re-enabling a tap stop() had already
+            # dropped passed NULL to macOS and crashed the harness each time a game ended (four times in one evening).
+            tap = self.tap
+            if tap is not None:
+                Q.CGEventTapEnable(tap, True)
+            return event
+        if event is not None and Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUnixProcessID) != self.own_pid:
             self.saw_key(event_type == Q.kCGEventKeyDown
                          and Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode) == ESC)  # fmt: skip
         return event

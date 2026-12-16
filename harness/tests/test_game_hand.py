@@ -640,3 +640,14 @@ def test_a_browser_game_is_played_on_the_page_only():
     assert game_window(42, display, lambda: browser, page=lambda pid: None) == display  # not a browser
     tiny = lambda pid: (10.0, 10.0, 40.0, 40.0)  # noqa: E731 - a stray web view is not the game
     assert game_window(42, display, lambda: browser, page=tiny) == display
+
+
+def test_the_keyboard_tap_is_never_switched_back_on_once_stopped():
+    import Quartz as Q
+
+    from opendive.game_hand import UserKeys
+
+    keys = UserKeys(listen_allowed=lambda: False)
+    assert keys.tap is None  # stopped (or never started): these must not reach macOS with a NULL tap
+    assert keys._seen(None, Q.kCGEventTapDisabledByUserInput, None, None) is None
+    assert keys._seen(None, Q.kCGEventTapDisabledByTimeout, None, None) is None
