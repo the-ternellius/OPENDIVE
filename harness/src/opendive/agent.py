@@ -192,6 +192,7 @@ class Metrics:
 class RoundOutcome:
     text: str = ""
     prose: bool = False  # the planner wrote words that were no plan line
+    prose_words: list[str] = field(default_factory=list)  # ... those words
     results: list[str] = field(default_factory=list)
     done: str | None = None
     check: str | None = None
@@ -1438,6 +1439,12 @@ class Agent:
                 outcome.check = "your last answer had no action and no done line: answer with the next action lines"
             if outcome.check is None and not outcome.failed:
                 if outcome.actions == 0 and not outcome.said:
+                    words = " ".join(line for line in outcome.prose_words if not line.startswith(("[", "```")))
+                    if outcome.prose and words:
+                        # asked again and still words, not steps: they are its answer (why it is stuck, what it
+                        # needs). Shown to the user instead of "the planner returned no usable plan"
+                        record.outcome = words[:400]
+                        return words[:300]
                     raise PlannerError("the planner returned no usable plan")
                 record.succeeded = outcome.actions > 0
                 return "Done"
@@ -1697,6 +1704,7 @@ class Agent:
                 if item is None:
                     if line.strip():
                         outcome.prose = True  # words outside the plan's lines: an answer that forgot the format
+                        outcome.prose_words.append(line.strip())
                     continue
                 consumed_lines.append(line)
                 if isinstance(item, Ignore):

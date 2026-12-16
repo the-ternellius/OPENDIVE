@@ -2186,3 +2186,13 @@ async def test_a_placeholder_is_not_typed_until_a_second_plan_starts_the_text_th
     await asyncio.sleep(0.3)
     typed = [what for _, what in desktop.log if what.startswith("type")]
     assert typed == ["type record the video"]  # never the placeholder "Reminder"; the words said after it at once
+
+
+async def test_words_instead_of_steps_twice_are_shown_as_the_answer():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"key","keys":["return"]}', '{"check":"see whether the event was made"}'],
+        ["The quick event field closed without making the event."],
+        ["The event was not created; the field closes when I press Return."],
+    ])
+    result = await agent.run("add a team call on friday at 4pm", "typed")
+    assert "field closes" in result and "usable plan" not in result
