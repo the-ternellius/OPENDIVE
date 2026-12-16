@@ -1177,7 +1177,8 @@ class Agent:
             record.turns.append(assistant)
             if outcome.said:
                 self.last_reply_at = time.monotonic()
-            if outcome.ignored is not None and replay is not None and source == "voice":
+            if outcome.ignored is not None and replay is not None and source == "voice" \
+                    and _UNFINISHED.search(outcome.ignored):  # fmt: skip
                 # a plan written while the user was still talking ignored the words as unfinished ("cut off
                 # mid-sentence"), and the final words were the same: they are finished now, so they are planned
                 # again as such. Replaying that ignore made the user repeat a request two or three times
