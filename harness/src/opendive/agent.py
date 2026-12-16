@@ -58,7 +58,7 @@ EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n
                                                          ("cmd", "shift", "n"), ("cmd", "space")))  # fmt: skip
 UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
-SPECULATE_MIN_GAP_S = 0.35  # partial transcripts arrive every ~100 ms: plan on the latest a few times a second
+SPECULATE_MIN_GAP_S = 0.2  # partial transcripts arrive every ~100 ms: plan on the latest five times a second
 SELF_APPS = frozenset({"OPENDIVE"})
 CHATTER_STREAK = 2  # after this many voice phrases in a row that were not for Pip...
 ACTIVE_WINDOW_S = 30.0  # ...plan ahead only at pauses, unless Pip was spoken to within this time or by name
@@ -586,6 +586,7 @@ class Agent:
         text = self._with_fragment(text)
         if self.live_follow is not None and not self.busy():
             await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words
+            return  # the words go straight into the field; the final words get the whole plan, no model call now
         if self.dictation is not None or self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:

@@ -48,7 +48,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"spotlight","query":"Bluetooth","enter":true}   open anything by name through Spotlight (apps with
    localized names, settings panes, files). open_app already falls back to it.
    Voice requests are planned while the user is still speaking, so the request may stop mid-sentence ("open
-   Spotlight and find…", "open a new tab and…"). Then write the steps the words already allow, in order: open
+   Spotlight and find…", "open a new tab and…"). Then your FIRST line is already the first step (no title before
+   it: every line before it is time the user waits), then the steps the words already allow, in order: open
    the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the address bar (["cmd","l"]), Spotlight
    ({"do":"spotlight","query":"","enter":false}), and the words to type so far ({"do":"type","text":"…"}), then end
    with {"check":"the request is not finished"}. Those steps run at once while the user talks; when the final words
