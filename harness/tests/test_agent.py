@@ -1365,3 +1365,16 @@ async def test_a_click_a_guard_held_back_is_replanned_by_the_everyday_model():
     await agent.submit("click send", "typed")
     await agent.running
     assert planner.strong == [False, False]  # refused once: a fresh look, not the slow thinking model
+
+
+async def test_the_keyboard_layout_and_status_icons_stay_untouched_unless_asked():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    result = await agent.executor.run(parse_item({"do": "key", "keys": ["ctrl", "space"]}), "Finder")
+    assert not result.ok and "keyboard layout" in result.detail and desktop.log == []
+    desktop.app_at = lambda x, y: "TextInputMenuAgent"
+    result = await agent.executor.run(parse_item({"do": "click", "x": 1194, "y": 16}), "Finder")
+    assert not result.ok and "menu bar icon" in result.detail
+    result = await agent.executor.run(parse_item({"do": "click", "x": 1194, "y": 16, "outside": True}), "Finder")
+    assert result.ok  # the user asked about it

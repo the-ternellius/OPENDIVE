@@ -185,7 +185,10 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                 out["follows"] = follows.strip()
             return out
         case "key":
-            return {"keys": [k.lower() for k in _str_list(raw, "keys")]}
+            out = {"keys": [k.lower() for k in _str_list(raw, "keys")]}
+            if raw.get("outside"):  # the user asked for a system shortcut (e.g. to switch the keyboard layout)
+                out["outside"] = True
+            return out
         case "menu":
             return {"path": _str_list(raw, "path")}
         case "drag":  # press, move through the points, release: draw a shape, move an object, select an area

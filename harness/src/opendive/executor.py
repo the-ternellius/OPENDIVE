@@ -73,6 +73,7 @@ SETTLE_FALLBACK_S = 0.08  # without a live stream: a short fixed pause
 SETTLE_MIN_S = 0.04  # always give the app this long to start reacting
 SETTLE_STILL_S = 0.05  # raw frames: no new frame for this long (6 refreshes at 120 Hz) is a still screen
 SETTLE_RAW = os.environ.get("OPENDIVE_SETTLE_RAW", "1") != "0"
+MENU_BAR_PT = 37.0  # clicks above this are in the menu bar
 WAIT_STILL_S = 3.0  # wait_for gives up early once the screen has been still this long without what it waits for
 
 
@@ -1208,6 +1209,8 @@ class Executor:
     async def do_click(self, a: dict) -> str:
         x, y = self._click_point(a)
         note = ""
+        if y < MENU_BAR_PT and not a.get("outside"):
+            await asyncio.to_thread(self._not_a_status_icon, x, y)
         if a.get("target"):
             x, y, note = await asyncio.to_thread(self._checked_point, a["target"], x, y)
         at_600 = self.settings.pace.glide_600_s
@@ -1221,6 +1224,22 @@ class Executor:
         await asyncio.to_thread(self.desktop.click, x, y, a["button"], a["count"])
         self.elements = []
         return f"clicked at {round(x)},{round(y)} points{note}"
+
+    def _not_a_status_icon(self, x: float, y: float) -> None:
+        """A click in the menu bar on an icon that is not the front app's (input source, Wi-Fi, sound, Control Center)
+        changes the Mac's settings: refused unless the step says the user asked ("outside": true). A planner once
+        switched the keyboard layout from there because typing seemed not to arrive."""
+        app_at = getattr(self.desktop, "app_at", None)
+        if app_at is None:
+            return
+        try:
+            owner = app_at(x, y)
+            front = self.desktop.frontmost_app()
+        except Exception:  # noqa: BLE001
+            return
+        if owner and front is not None and owner != front.name and owner not in SELF_APP_NAMES:
+            raise StepFailed(f"that is a menu bar icon of {owner} (a Mac setting), not {front.name}'s menu: nothing "
+                             'was clicked. Only when the user asked about it: add "outside":true')  # fmt: skip
 
     def _checked_point(self, target: str, x: float, y: float) -> tuple[float, float, str]:
         """A click aimed from pixels, checked against what it should hit (Rikinshah787's checked clicks): models name
@@ -1337,6 +1356,12 @@ class Executor:
         return f"pasted {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
 
     async def do_key(self, a: dict) -> str:
+        keys = {k.lower().replace("control", "ctrl").replace("option", "alt") for k in a["keys"]}
+        if keys in ({"ctrl", "space"}, {"ctrl", "alt", "space"}) and not a.get("outside"):
+            # macOS switches the keyboard layout with these: a planner that thought typing failed once did that,
+            # and left the user typing in another script
+            raise StepFailed("that shortcut switches the keyboard layout: not unless the user asked for it (paste "
+                             "text that does not arrive)")  # fmt: skip
         await asyncio.to_thread(self.desktop.press_keys, a["keys"])
         self.elements = []
         return "pressed"
