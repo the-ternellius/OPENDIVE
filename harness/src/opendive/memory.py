@@ -44,16 +44,23 @@ class TaskRecord:
 RESULT_LINES_CHARS = 1500  # the step results of one round, as kept in history
 
 
+def _where(text: str) -> str:
+    """The app and window in front at that time ("Frontmost app: Safari - window …"): which app the work was in, which
+    a later request ("open a new tab") must stay in, without the stale details of that screen."""
+    line = next((line.strip() for line in text.splitlines() if line.startswith("Frontmost app:")), "")
+    return f"\n({line[:200]})" if line else ""
+
+
 def _compact(text: str) -> str:
-    """A past request without its screen: the request itself, or the step results of a round."""
+    """A past request without its screen: the request itself, or the step results of a round, and where it was."""
     if "## Results so far\n" in text:
         lines = text.split("## Results so far\n", 1)[1].split("\n\n", 1)[0]
         if len(lines) > RESULT_LINES_CHARS:
             lines = lines[:RESULT_LINES_CHARS] + "\n- …"
-        return f"## Results so far\n{lines}\n(the screen at that time is not kept)"
+        return f"## Results so far\n{lines}{_where(text)}"
     at = text.find("## User request")
     if at > 0:
-        return text[at:]
+        return text[at:] + _where(text[:at])
     return _trim(text)
 
 

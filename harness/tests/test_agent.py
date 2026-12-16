@@ -1870,3 +1870,33 @@ async def test_a_ticked_box_is_never_clicked_again_to_check_it_took():
     result = await agent.executor.run(Action("press", {"target": "Mark as Completed", "count": 1}), "Finder")
     assert result.ok and "(now 1)" in result.detail, result.detail
     assert [what for _, what in desktop.log] == ["press Mark as Completed"]  # a second click would untick it
+
+
+def test_history_keeps_which_app_each_past_round_was_in():
+    from opendive.memory import SessionMemory, TaskRecord
+    from opendive.planner import Turn
+
+    screen = '## Screen\nFrontmost app: Safari - window "Excalidraw"\n## Elements of the focused window (300 shown)\n' + "x" * 3000
+    record = TaskRecord(request="open a new tab", turns=[
+        Turn("user", screen + "\n\n## User request\nVoice: open a new tab"),
+        Turn("assistant", '{"do":"key","keys":["cmd","t"]}\n{"done":"opened"}'),
+    ], outcome="opened")
+    memory = SessionMemory()
+    memory.add(record)
+    kept = "\n".join(t.text for t in memory.history())
+    assert 'Frontmost app: Safari - window "Excalidraw"' in kept and "Elements of the focused window" not in kept
+
+
+async def test_a_page_opens_in_the_browser_the_user_works_in_not_the_default_one():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    opened = []
+    desktop.web_browsers = lambda: {"safari", "dia"}
+    desktop.open_url = lambda url, timeout_s=4.0, browser=None: opened.append(browser) or "opened"
+    desktop.front = FakeApp("Safari")
+    await agent.executor.run(Action("open_url", {"url": "https://example.com"}), "Safari")
+    desktop.front = FakeApp("Notes")
+    agent.executor.work_app = "Safari"
+    await agent.executor.run(Action("open_url", {"url": "https://example.com"}), "Notes")
+    assert opened == ["Safari", "Safari"]

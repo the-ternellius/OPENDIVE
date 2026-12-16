@@ -1593,7 +1593,7 @@ class Agent:
                         break
                     front = await asyncio.to_thread(self.desktop.frontmost_app)
                     if front is not None and front.name not in SELF_APPS:
-                        self.work_app = front.name
+                        self.work_app = self.executor.work_app = front.name
                     if self.watcher is not None and result.ok:
                         await asyncio.to_thread(self.watcher.poll)
                         surprise = self._surprise(item, frontmost, seen_version)

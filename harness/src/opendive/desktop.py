@@ -1302,6 +1302,29 @@ def _wait_title_settles(pid: int, before: str | None, timeout_s: float, settle_s
     return last
 
 
+_BROWSERS: set[str] | None = None
+
+
+def web_browsers() -> set[str]:
+    """Names (normalized) of the apps macOS can open a web link in: whatever the user has installed, no list."""
+    global _BROWSERS
+    if _BROWSERS is None:
+        import tempfile
+
+        def openers(url) -> set[str]:
+            return {normalize(Path(str(app.path())).stem)
+                    for app in NSWorkspace.sharedWorkspace().URLsForApplicationsToOpenURL_(url) or []}
+
+        names: set[str] = set()
+        with contextlib.suppress(Exception), tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.html"
+            page.write_text("<html></html>")
+            # a browser opens web links and web pages: a terminal or a chat app may claim links but not pages
+            names = openers(NSURL.URLWithString_("https://example.com")) & openers(NSURL.fileURLWithPath_(str(page)))
+        _BROWSERS = names
+    return _BROWSERS
+
+
 def open_url(url: str, timeout_s: float = 4.0, browser: str | None = None) -> str:
     """Open a URL in its default app (or in `browser`, an app by name) and bring that app forward.
 

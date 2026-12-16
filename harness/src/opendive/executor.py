@@ -26,6 +26,12 @@ from opendive.plan import Action
 from opendive.safety import review_label, review_reason
 
 log = logging.getLogger(__name__)
+
+
+def _normalize(name: str) -> str:
+    from opendive.desktop import normalize
+
+    return normalize(name)
 PRESS_EFFECT_S = 0.6
 NEAR_PT = 60  # the area around a pressed element (in points each way) that is compared at full resolution
 TOGGLE_ROLES = frozenset({"checkbox", "radiobutton", "switch", "toggle", "menuitemcheckbox", "disclosuretriangle"})  # an app answers a press within this (a list switches, a menu opens) or it did nothing
@@ -348,6 +354,7 @@ class Executor:
         self.notes: dict[str, dict] = {}  # cards kept on screen (to-do lists), by id
         self.pointer_interrupted = threading.Event()
         self.spotlight_live = False  # Spotlight was opened while the user was still talking
+        self.work_app: str | None = None  # the app the task last worked in (set by the agent)
         self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
         self.scroll_inverted: dict[str, bool] = {}  # apps that read wheel lines the other way round (measured)
         self.live_typed = ""  # what live typing (while the user spoke) has put in the field, to replace by difference
@@ -695,12 +702,27 @@ class Executor:
         return "held"
 
     async def do_open_url(self, a: dict) -> str:
-        if a.get("browser"):
-            detail = await asyncio.to_thread(self.desktop.open_url, a["url"], 4.0, a["browser"])
+        browser = a.get("browser") or await asyncio.to_thread(self._browser_in_use)
+        if browser:
+            detail = await asyncio.to_thread(self.desktop.open_url, a["url"], 4.0, browser)
         else:
             detail = await asyncio.to_thread(self.desktop.open_url, a["url"])
         self.elements = []
         return detail or "opened"
+
+    def _browser_in_use(self) -> str | None:
+        """The browser the user is working in (in front, or the app Pip last worked in), so a page opens there and not
+        in the system's default browser: Pip once left Safari for Dia mid-task."""
+        browsers = getattr(self.desktop, "web_browsers", None)
+        if browsers is None:
+            return None
+        with contextlib.suppress(Exception):
+            known = browsers()
+            front = self.desktop.frontmost_app()
+            for name in (front.name if front is not None else None, self.work_app):
+                if name and _normalize(name) in known:
+                    return name
+        return None
 
     async def do_quit_app(self, a: dict) -> str:
         detail = await asyncio.to_thread(self.desktop.quit_app, a["app"])
