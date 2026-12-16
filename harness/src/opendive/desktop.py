@@ -8,6 +8,7 @@ Coordinates are global screen POINTS with the origin at the top-left of the main
 
 from __future__ import annotations
 
+import contextlib
 import io
 import logging
 import plistlib
@@ -763,19 +764,31 @@ def press_keys(keys: list[str]) -> None:
     # events (Blender, games, SDL and Qt apps) saw Cmd+V as a plain "v" when only the flags were set on the key
     held = 0
     masks = [mask for mask in MODIFIER_KEYCODES if flags & mask]
-    try:
-        for mask in masks:
-            held |= mask
-            _post_modifier(MODIFIER_KEYCODES[mask], held)
-        for code in codes:
-            for down in (True, False):
-                event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
-                Quartz.CGEventSetFlags(event, flags)
-                _post(event)
-    finally:
-        for mask in reversed(masks):
-            held &= ~mask
-            _post_modifier(MODIFIER_KEYCODES[mask], held)
+    # a shortcut with a character key (Cmd+V, Ctrl+C) means that letter whatever the user's layout: apps that read
+    # keys through the layout took Cmd+V as Cmd+"м" with a Russian layout on (see opendive/layouts.py)
+    shortcut = bool(flags & (Quartz.kCGEventFlagMaskCommand | Quartz.kCGEventFlagMaskControl)) and any(
+        len(key.strip()) == 1 for key in keys)
+    switch = _latin_layout() if shortcut else contextlib.nullcontext()
+    with switch:
+        try:
+            for mask in masks:
+                held |= mask
+                _post_modifier(MODIFIER_KEYCODES[mask], held)
+            for code in codes:
+                for down in (True, False):
+                    event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+                    Quartz.CGEventSetFlags(event, flags)
+                    _post(event)
+        finally:
+            for mask in reversed(masks):
+                held &= ~mask
+                _post_modifier(MODIFIER_KEYCODES[mask], held)
+
+
+def _latin_layout():
+    from opendive import layouts
+
+    return layouts.latin_layout()
 
 
 def _post_modifier(code: int, flags: int) -> None:
