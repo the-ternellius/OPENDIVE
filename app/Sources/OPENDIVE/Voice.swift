@@ -42,6 +42,8 @@ final class VoiceInput {
     private var consecutiveErrors = 0
     private var onDevice = true
     private var retryWork: DispatchWorkItem?
+    private var micRetry: DispatchWorkItem?
+    private var micAttempts = 0  // failed microphone starts in a row (a device switching over: AirPods, a call app)
 
     // the fast recognizer (tinyasr helper), when installed
     private var fast: FastRecognizer?
@@ -103,7 +105,10 @@ final class VoiceInput {
         }
         let live = configureLive()  // may replace the engine: take its input node only after this
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        guard let format = micFormat(input) else {
+            if !retryMicrophone("no input format yet") { onError?("Microphone failed: no input device") }
+            return
+        }
         live?.prepare(inputFormat: format)
         let tap: AVAudioNodeTapBlock = { [weak self] buffer, _ in
             if let live, let data = live.pcm16(buffer) {
@@ -126,10 +131,11 @@ final class VoiceInput {
                 begin(localeIdentifier: localeIdentifier)
                 return
             }
-            onError?("Microphone failed: \(error.localizedDescription)")
+            if !retryMicrophone(error.localizedDescription) { onError?("Microphone failed: \(error.localizedDescription)") }
             return
         }
         running = true
+        micAttempts = 0
         consecutiveErrors = 0
         onLog?("voice started: \(recognizer.locale.identifier), on-device \(recognizer.supportsOnDeviceRecognition)")
         newUtterance()
@@ -224,7 +230,11 @@ final class VoiceInput {
         fastSingleLanguage = langs.count == 1
         let live = configureLive()  // may replace the engine: take its input node only after this
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        guard let format = micFormat(input) else {
+            if retryMicrophone("no input format yet") { return true }  // handled: no second recognizer meanwhile
+            onError?("Microphone failed: no input device")
+            return true
+        }
         live?.prepare(inputFormat: format)
         let recognizer = FastRecognizer()
         recognizer.onEvents = { [weak self] events in self?.handleFast(events) }
@@ -261,11 +271,13 @@ final class VoiceInput {
                 onLog?("echo cancellation would not start (\(error.localizedDescription)); Live runs without it")
                 return beginFast(localeIdentifier: localeIdentifier)
             }
-            onError?("Microphone failed: \(error.localizedDescription)")
-            return false
+            // the microphone, not the recognizer, failed: Apple's recognizer would fail on it the same way
+            if !retryMicrophone(error.localizedDescription) { onError?("Microphone failed: \(error.localizedDescription)") }
+            return true
         }
         fast = recognizer
         running = true
+        micAttempts = 0
         resetFastPhrase()
         fastFinalUntil = 0
         onLog?("voice started: fast recognizer (tinyasr), languages \(langs.joined(separator: ","))")
@@ -384,6 +396,34 @@ final class VoiceInput {
 
     // MARK: - starting the engine safely
 
+    /// The format to tap the microphone in: what the device delivers now. After a switch (AirPods going into call
+    /// mode at 16 kHz, Google Meet taking the microphone) the node's output format can still be the old one, and a tap
+    /// in it fails with "format mismatch". With echo cancellation on, the processed output is what to tap.
+    private func micFormat(_ input: AVAudioInputNode) -> AVAudioFormat? {
+        let format = engineMode == 1 ? input.outputFormat(forBus: 0) : input.inputFormat(forBus: 0)
+        return format.sampleRate > 0 && format.channelCount > 0 ? format : nil
+    }
+
+    /// A microphone that would not start while a device is switching over is tried again on a fresh engine
+    /// (0.4, 0.8, 1.6, 3.2, 6.4 s) before the error is shown. True when a retry is scheduled.
+    private func retryMicrophone(_ reason: String) -> Bool {
+        guard micAttempts < 5 else { return false }
+        micAttempts += 1
+        let delay = 0.4 * pow(2.0, Double(micAttempts - 1))
+        onLog?("microphone not ready (\(reason)): trying again in \(String(format: "%.1f", delay)) s")
+        engineMode = -1  // a fresh engine sees the device as it is now
+        micRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.running else { return }
+                self.start(localeIdentifier: self.localeIdentifier)
+            }
+        }
+        micRetry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        return true
+    }
+
     /// Install the tap and start the engine. AVAudioEngine raises Objective-C exceptions (not Swift errors) for a
     /// format that no longer matches or a device that went away; they are turned into errors here instead of
     /// ending the app.
@@ -487,6 +527,9 @@ final class VoiceInput {
     }
 
     func stop() {
+        micRetry?.cancel()  // turned off, or restarted for new devices: no retry of the old start
+        micRetry = nil
+        micAttempts = 0
         guard running else { return }
         running = false
         if let fast {
