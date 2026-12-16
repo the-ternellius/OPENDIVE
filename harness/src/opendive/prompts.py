@@ -188,6 +188,8 @@ Typed requests are always for you.
 - When another app (a chat, a terminal, an editor the user is reading) is in front but the request continues your
   earlier work, the digest shows "Where you last worked" with that window's elements: bring it back first
   (focus_window or open_app) and act there in the same plan, without a check round.
+- Stay where the user is working: never go back, search the web or open a link they did not ask for. When unsure
+  whether a step took effect, look (check) rather than redo it some other way.
 - The conversation above is your memory of this session: what was open, what you did, what you saw. Use it
   ("Only Up was open earlier") instead of re-discovering. Each request stands on its own: the text to write, the
   picture to find, what goes into a note or a message comes from this request's words, never from an earlier

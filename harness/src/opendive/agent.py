@@ -1277,8 +1277,13 @@ class Agent:
                 # screen is seen. A Blender console stuck on an unfinished block once swallowed a script, and the
                 # planner said done. One look, once per task.
                 verified_blind = True
-                outcome.done, outcome.check = None, ("look before done: the text went where no field reports it - "
-                                                     "check it took effect (output, errors, an unfinished block)")
+                # worded as a look, not a doubt: "check it took effect (output, errors)" made the planner, on a web
+                # prompt box whose text was plainly there, decide the typing failed, go back and search the web
+                outcome.done, outcome.check = None, (
+                    "one look before done: the typed text went into a field that does not report its text (a web "
+                    "page, a canvas, a console). If the screenshot shows it where the user wanted it, the request is "
+                    "done: answer done. Only if it is missing or stuck (a console waiting on an unfinished block), fix "
+                    "that. Do nothing the user did not ask for.")
             open_parts = self._open_parts(started_task)
             if outcome.done is not None and not outcome.failed and open_parts and not pushed_back:
                 # "done" with parts still open on its own checklist (Freefall verifies a done claim too): once per task
