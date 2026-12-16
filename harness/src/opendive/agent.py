@@ -59,6 +59,9 @@ EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n
                                                          ("cmd", "shift", "n"), ("cmd", "space")))  # fmt: skip
 # Steps of a command the user has finished saying (later words began another) run while they talk, like a person
 # doing each thing as it is said. Steps that ask for a yes, quit or drag wait for the final words.
+# Shortcuts that close or quit (a tab, a window, the app) wait for the final words: "close the…" may end in "tab".
+CLOSING_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "w"), ("cmd", "q"), ("cmd", "shift", "w"),
+                                                          ("cmd", "alt", "w"), ("cmd", "alt", "q")))  # fmt: skip
 STREAM_KINDS = frozenset({"key", "press", "click", "type", "paste", "spotlight", "scroll", "arrange_window", "menu"})
 UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
@@ -333,7 +336,10 @@ class Speculation:
         if _opening(item):
             self._start(line, item, True)
             return True
-        if item.kind in STREAM_KINDS:
+        closing = item.kind == "key" and frozenset(
+            "cmd" if k in ("command", "meta") else "alt" if k == "option" else k for k in item.args.get("keys", ())
+        ) in CLOSING_KEY_SETS
+        if item.kind in STREAM_KINDS and not closing:
             self._held = (line, item)
             return True
         self._close_early()  # a quit, a drag, the vision hand: waits for the final words
@@ -509,6 +515,7 @@ class Agent:
         self.spec_overlap: Speculation | None = None  # an older plan still running alongside the newest one
         self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
+        self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
         # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
         self.instant = intents.Instant() if intents.ENABLED and settings.instant else None
@@ -587,6 +594,9 @@ class Agent:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
                                 live=ctx.live, progress=self._open_progress())  # fmt: skip
+        if source == "voice" and self.voice_focus_before is None and not self.voice_done:
+            self.voice_focus_before = next((line.strip() for line in (ctx.live or "").splitlines()
+                                            if line.startswith("Keyboard focus:")), "")  # fmt: skip
         tail += self._voice_done_block()
         if self.executor.spotlight_live and time.monotonic() - self.voice_at < UTTERANCE_GAP_S:
             # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
@@ -781,16 +791,25 @@ class Agent:
     def _voice_done_block(self) -> str:
         if not self.voice_done or time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
             return ""
+        before = ""
+        if self.voice_focus_before:
+            # an edit ("put an e after tel", "swap the last two letters") done while the user spoke must not be
+            # done again on its own result: the request is about the text they saw when they began
+            before = (f"\nWhen the user began this request: {self.voice_focus_before}. An edit they ask for applies "
+                      "to that text: write the whole new text once (select all and type it, or a new spotlight query); "
+                      "if the field already holds that result, the edit is done.")
         steps = "; ".join(f"{n}. {label}" for n, (_, label) in enumerate(self.voice_done[-12:], 1))
         return ("\n\nWhile the user was speaking you already did, in order (it is on the screen now): " + steps
                 + ". Go on from there: plan only what comes after, never these again. If the newer words change one "
-                "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field.")
+                "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field."
+                + before)
 
     def _voice_reset(self) -> None:
         self.voice_early.clear()
         self.voice_typed = False
         self.voice_done = []
         self.voice_claimed = set()
+        self.voice_focus_before = None
         self.executor.spotlight_live = False
         self.executor.live_typed = ""
         self.live_follow = None

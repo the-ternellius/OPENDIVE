@@ -1210,8 +1210,21 @@ def spotlight(query: str, enter: bool = True, chunk: int = 20, app_wait_s: float
         return None
     time.sleep(0.45)  # results settle (the top hit changes while typing)
     press_keys(["enter"])
-    _wait_front(lambda app: before is None or app.pid != before.pid, app_wait_s)
+    moved = lambda app: before is None or app.pid != before.pid  # noqa: E731
+    # an app coming forward takes a moment; a hit that opens in the app already in front (a file, a web search, a
+    # setting) never changes it, and waiting the full time for that stalled the next step by 3 s
+    if not _wait_front(moved, min(0.8, app_wait_s)) and app_wait_s > 0.8 and _launching():
+        _wait_front(moved, app_wait_s - 0.8)
     return frontmost_app()
+
+
+def _launching() -> bool:
+    """Is an app still starting (a cold launch from Spotlight can take seconds to come forward)?"""
+    try:
+        return any(not app.isFinishedLaunching() and app.activationPolicy() == 0  # a regular app with windows
+                   for app in NSWorkspace.sharedWorkspace().runningApplications())
+    except Exception:  # noqa: BLE001 - unknown: wait as before
+        return True
 
 
 # ---------------------------------------------------------------- apps and URLs

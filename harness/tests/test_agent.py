@@ -1632,3 +1632,28 @@ async def test_a_second_plan_starts_on_newer_words_while_the_first_is_still_writ
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.2)
     assert [what for _, what in desktop.log] == ["open Safari", "key cmd+t", "open Blender"]  # each step once
+
+
+async def test_closing_a_tab_or_quitting_waits_for_the_final_words():
+    agent, desktop, *_ = make([['{"do":"key","keys":["cmd","w"]}', '{"do":"open_app","app":"Notes"}',
+                                '{"check":"the request is not finished"}']])
+    await agent.speculate("close the, then open notes")
+    await asyncio.sleep(0.2)
+    assert [what for _, what in desktop.log] == []  # "close the…" may end in "tab" or "app": no ⌘W while talking
+
+
+async def test_an_edit_is_planned_against_the_text_seen_when_the_user_began():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"spotlight","query":"Telegram","enter":false}', '{"check":"the request is not finished"}'],
+        ['{"do":"spotlight","query":"Telegram","enter":false}', '{"check":"the request is not finished"}'],
+    ])
+    field = {"text": "Telegarm"}
+    desktop.keyboard_focus = lambda: {"app": "Spotlight", "role": "textfield", "text": field["text"]}
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: field.update(text=query)
+    await agent.speculate("swap r and a at the end")
+    await asyncio.sleep(0.2)
+    agent.spec_started_at = 0
+    await agent.speculate("swap r and a at the end of it")
+    await asyncio.sleep(0.2)
+    told = planner.seen_turns[-1][-1].text
+    assert 'When the user began this request: Keyboard focus: Spotlight - textfield, its text: "Telegarm"' in told
