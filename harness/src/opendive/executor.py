@@ -348,6 +348,7 @@ class Executor:
         self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
         self.scroll_inverted: dict[str, bool] = {}  # apps that read wheel lines the other way round (measured)
         self.live_typed = ""  # what live typing (while the user spoke) has put in the field, to replace by difference
+        self.active = 0  # steps running now
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
         if user_mouse is not None:
             user_mouse.listeners.append(self._user_moved)
@@ -375,6 +376,13 @@ class Executor:
     # -- running one action
 
     async def run(self, action: Action, frontmost: str | None) -> StepResult:
+        self.active += 1  # while any step runs (a task's, Live's or a test's), the capture stays at full rate
+        try:
+            return await self._run(action, frontmost)
+        finally:
+            self.active -= 1
+
+    async def _run(self, action: Action, frontmost: str | None) -> StepResult:
         step_id = f"s{next(self.ids)}"
         capture_rate.RATE.fast()  # acting: the freshest frames (the capture slows down again when Pip waits)
         reason = review_reason(action, frontmost)

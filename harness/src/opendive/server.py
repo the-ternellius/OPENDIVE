@@ -372,7 +372,7 @@ class LinkServer:
         while True:
             await asyncio.sleep(STATUS_EVERY_S)
             with contextlib.suppress(Exception):  # capture fast while Pip acts, slow while it waits
-                capture_rate.RATE.tick(self.agent.busy() or self.live.on)
+                capture_rate.RATE.tick(self.agent.busy() or self.live.on or self.agent.executor.active > 0)
             status = self.status()
             if status != self.last_status:
                 self.last_status = status
