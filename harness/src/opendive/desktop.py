@@ -557,6 +557,12 @@ def press(element: Element) -> bool:
     return AXUIElementPerformAction(element.ref, "AXPress") == 0
 
 
+def current_value(element: Element) -> str | None:
+    """The element's value now (a checkbox's 0/1, a field's text): read fresh, not from the snapshot."""
+    value = _attr(element.ref, "AXValue")
+    return None if value is None else str(value)
+
+
 def _match_child(children: list[Any], title: str) -> Any:
     wanted = normalize(title)
     best = None

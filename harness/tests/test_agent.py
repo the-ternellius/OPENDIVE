@@ -1839,3 +1839,34 @@ def test_app_memory_keeps_how_a_task_went_not_what_the_user_asked_for(tmp_path):
     assert 'worked for "Create reminder"' in shown
     assert "record the video" not in shown and "video tips" not in shown and "record video" not in shown
     assert "https://www.google.com/search?…" in shown
+
+
+async def test_a_ticked_box_is_never_clicked_again_to_check_it_took():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    box = FakeElement(object(), "AXCheckBox", "Mark as Completed", "0", (10, 150, 24, 24))
+    values = {"now": "0"}
+
+    def press(element):
+        desktop._record(f"press {element.label}")
+        values["now"] = "1"
+        return True
+
+    desktop.press = press
+    desktop.current_value = lambda element: values["now"]
+    desktop.find = lambda target, role=None, elements=None: box
+
+    class StillScreen(ScreenHand):  # frames keep coming and look the same: the tick is too small to see
+        def frame_pixels(self):
+            from opendive.reflex import Frame
+
+            self.shown = getattr(self, "shown", 0) + 1
+            return Frame(self.np.full((80, 120, 4), 40, self.np.uint8), time.monotonic(), self.shown,
+                         (0.0, 0.0, 120.0, 80.0))  # fmt: skip
+
+    agent.executor.hand = StillScreen(desktop, changes=lambda n: False)
+    agent.executor.reset([box])
+    result = await agent.executor.run(Action("press", {"target": "Mark as Completed", "count": 1}), "Finder")
+    assert result.ok and "(now 1)" in result.detail, result.detail
+    assert [what for _, what in desktop.log] == ["press Mark as Completed"]  # a second click would untick it

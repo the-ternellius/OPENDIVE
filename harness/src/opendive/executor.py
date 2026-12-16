@@ -26,7 +26,9 @@ from opendive.plan import Action
 from opendive.safety import review_label, review_reason
 
 log = logging.getLogger(__name__)
-PRESS_EFFECT_S = 0.6  # an app answers a press within this (a list switches, a menu opens) or it did nothing
+PRESS_EFFECT_S = 0.6
+NEAR_PT = 60  # the area around a pressed element (in points each way) that is compared at full resolution
+TOGGLE_ROLES = frozenset({"checkbox", "radiobutton", "switch", "toggle", "menuitemcheckbox", "disclosuretriangle"})  # an app answers a press within this (a list switches, a menu opens) or it did nothing
 
 IDLE_BEFORE_RESUME_S = 1.0
 TAKEOVER_SIGNAL_S = 0.3
@@ -722,11 +724,25 @@ class Executor:
             x, y = element.center
             self._cursor(x, y, "click")
             real_click = getattr(self.desktop, "prefers_real_click", lambda e: False)
-            before = self._screen_mark()
+            before = self._screen_mark(element)
+            value_of = getattr(self.desktop, "current_value", None)
+            value_before = None
+            with contextlib.suppress(Exception):
+                value_before = await asyncio.to_thread(value_of, element) if value_of is not None else None
             if a["count"] == 1 and not await asyncio.to_thread(real_click, element) \
                     and await asyncio.to_thread(self.desktop.press, element):  # fmt: skip
                 self.elements = []
                 pressed = f'pressed {element.short_role} "{element.label}" via accessibility'
+                if element.short_role in TOGGLE_ROLES or value_before is not None:
+                    # a checkbox, a switch: pressing it again would undo it. Its own value tells whether it took
+                    # (a ticked reminder's circle is too small a change on screen to judge by pixels)
+                    value_after = None
+                    with contextlib.suppress(Exception):
+                        await asyncio.sleep(0.05)
+                        value_after = await asyncio.to_thread(value_of, element) if value_of is not None else None
+                    if element.short_role in TOGGLE_ROLES:
+                        changed = value_after is not None and value_after != value_before
+                        return pressed + (f" (now {value_after})" if changed else "")
                 if before is None or await self._screen_changed(before):
                     return pressed
                 # the app took the press and nothing happened: a control with a similar name ("Chats" for "All
@@ -736,7 +752,7 @@ class Executor:
                 if seen is not None and (abs(seen[0] - x) > 12 or abs(seen[1] - y) > 12):
                     detail = await asyncio.to_thread(self._click_text, a, *seen)
                     return f"{pressed}, but nothing on screen changed; {detail}"
-                again = self._screen_mark()
+                again = self._screen_mark(element)
                 await asyncio.to_thread(self.desktop.click, x, y, "left", 1)
                 if again is None or await self._screen_changed(again):
                     return f"{pressed}, but nothing on screen changed; clicked it at {round(x)},{round(y)}, which did"
@@ -762,20 +778,29 @@ class Executor:
             return f"not in the accessibility tree; {detail}"
         raise StepFailed(f'no element labelled "{a["target"]}" and no vision hand')
 
-    def _screen_mark(self):
-        """A coarse copy of the newest live frame, to tell whether a step changed anything; None without frames."""
+    def _screen_mark(self, element=None):
+        """The newest live frame, to tell whether a step changed anything: the whole screen coarsely, and the area
+        around the element at full resolution (a ticked box or a focus ring is too small for the coarse grid).
+        None without frames."""
         if self.hand is None or not hasattr(self.hand, "frame_pixels"):
             return None
         with contextlib.suppress(Exception):
             frame = self.hand.frame_pixels()
             if frame is not None:
-                return frame.number, frame.pixels[::16, ::16, :3].astype("int16")
+                area = None
+                if element is not None and element.center is not None:
+                    cx, cy = frame.to_pixels(*element.center)
+                    rx, ry = frame.to_pixels(element.center[0] + NEAR_PT, element.center[1] + NEAR_PT)
+                    half_w, half_h = max(4, int(rx - cx)), max(4, int(ry - cy))
+                    area = (max(0, int(cy) - half_h), max(0, int(cx) - half_w), int(cy) + half_h, int(cx) + half_w)
+                near = frame.pixels[area[0]:area[2], area[1]:area[3], :3].astype("int16") if area else None
+                return frame.number, frame.pixels[::16, ::16, :3].astype("int16"), area, near
         return None
 
     async def _screen_changed(self, mark, timeout_s: float = PRESS_EFFECT_S) -> bool:
         """Did the screen change after a step (a new frame differing in more than a few spots: Pip's own cursor and
         a blinking caret are a few cells of the coarse grid)?"""
-        number, before = mark
+        number, before, area, near_before = mark
         deadline = time.monotonic() + timeout_s
         newer = 0
         while time.monotonic() < deadline:
@@ -789,6 +814,11 @@ class Executor:
             now = frame.pixels[::16, ::16, :3].astype("int16")
             if now.shape != before.shape:
                 return True
+            if area is not None and near_before is not None and near_before.size:
+                near_now = frame.pixels[area[0]:area[2], area[1]:area[3], :3].astype("int16")
+                if near_now.shape == near_before.shape and (abs(near_now - near_before).max(axis=2) > 24).mean() > 0.01:
+                    log.info("press effect: the area around the element changed")
+                    return True
             diff = abs(now - before).max(axis=2) > 24
             changed = diff.mean()
             if changed > 0.003:
