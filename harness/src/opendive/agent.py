@@ -62,7 +62,8 @@ EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n
 CLOSING_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "w"), ("cmd", "q"), ("cmd", "shift", "w"),
                                                           ("cmd", "alt", "w"), ("cmd", "alt", "q")))  # fmt: skip
 STREAM_KINDS = frozenset({"key", "press", "click", "type", "paste", "spotlight", "scroll", "arrange_window", "menu"})
-UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
+UTTERANCE_GAP_S = 6.0
+LEAK_LOOKBACK = 30  # earlier requests whose text must not reappear in a new one unasked  # speech-time steps older than this belong to an earlier request
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
 SPECULATE_MIN_GAP_S = 0.2
 # A plan takes ~0.6 s to its first step. Waiting for one before starting the next left each command acting 1-1.5 s
@@ -242,6 +243,31 @@ def _after_anchor(text: str, anchor: str) -> str:
     tail = text[matches[-1].end():]
     tail = re.split(r"[,.!?;:…。、，！？](?:\s|$)", tail.strip(), maxsplit=1)[0]  # a phrase ends: maybe a new command
     return tail.strip().strip(" ,.!?;:…").strip()
+
+
+def _words_of(text: str) -> list[str]:
+    return re.findall(r"\w+", (text or "").casefold())
+
+
+def _typed_text(item: Action) -> str:
+    return str(item.args.get("text") or item.args.get("query") or "") if item.kind in ("type", "paste", "spotlight") \
+        else ""
+
+
+def _share(words: list[str], pool: str) -> float:
+    """How much of `words` occurs in `pool` (0..1): a word counts when it is there or nearly so (an edit turns
+    "Telegarm" into "Telegram"; a recognizer spells a name a little differently)."""
+    if not words:
+        return 1.0
+    import difflib
+
+    have = set(_words_of(pool))
+
+    def found(word: str) -> bool:
+        return word in have or (len(word) >= 4 and any(
+            len(other) >= 4 and difflib.SequenceMatcher(None, word, other).ratio() >= 0.75 for other in have))
+
+    return sum(1 for w in words if found(w)) / len(words)
 
 
 def _closing(item: Action) -> bool:
@@ -426,6 +452,14 @@ class Speculation:
                 if self._title:
                     self.agent.bus.emit("title", text=self._title)
             item = self.agent.into_open_spotlight(_canonical(item))
+            typed = _words_of(_typed_text(item))
+            heard = f"{self.text} {self.agent.voice_focus_before or ''}"  # the words, and the field they may edit
+            if typed and (_share(typed, heard) < 0.6 or self.agent._from_earlier_request(item, heard)):
+                # while the user talks, only words they have said go in: a plan that fills in the rest (a reminder
+                # typed from an earlier request before the user said what to write) waits for the final words
+                self.agent.voice_halted = True
+                log.info("a speech-time step would type words not heard yet; the rest waits for the final words")
+                return None
             if item.kind == "type" and self.agent.voice_typed and not item.args.get("replace"):
                 # the words were typed live (or by the plan before a pause): change them, never type them twice
                 item = Action("type", {**item.args, "replace": True}, item.sensitive)
@@ -579,6 +613,7 @@ class Agent:
         self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.voice_focus_before: str | None = None  # the "Keyboard focus" line when this request began
         self.voice_halted = False  # a speech-time step failed: the rest waits for the final words
+        self.current_request = ""  # the request being run (the guard against text from earlier requests)
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
         # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
         self.instant = intents.Instant() if intents.ENABLED and settings.instant else None
@@ -671,7 +706,8 @@ class Agent:
         elif pause and source == "voice":
             tail += ("\n\nThe user paused here. If these words are a whole command, plan all of it and end with done: "
                      "its steps run now (a send, a delete or a close still waits for their final words). If the "
-                     "command plainly goes on, plan its start and end with the not-finished check.")
+                     "command plainly goes on, plan its start and end with the not-finished check. Never type words "
+                     "they have not said: if what to write is not said yet, stop before typing (not-finished check).")
         if self.executor.spotlight_live and time.monotonic() - self.voice_at < UTTERANCE_GAP_S:
             # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
@@ -946,6 +982,15 @@ class Agent:
                 "\" milk\"): only the difference is typed."
                 + before)
 
+    def _from_earlier_request(self, item: Action, request: str) -> bool:
+        """Text to type that is plainly an earlier request's, not this one's: Pip twice filled a new reminder with
+        the text of one asked for minutes before, while the user had not said what to write yet."""
+        words = _words_of(_typed_text(item))
+        if len(words) < 3 or _share(words, request) >= 0.5:
+            return False
+        earlier = [record.request for record in self.memory.tasks[-LEAK_LOOKBACK:]]
+        return any(_share(words, old) >= 0.8 for old in earlier if old)
+
     def _voice_reset(self) -> None:
         if self.pacer.plans or self.pacer.warmups:
             log.info("utterance: %s", self.pacer.summary())
@@ -1198,6 +1243,7 @@ class Agent:
 
     async def _run(self, task: str, source: str, metrics: Metrics, record: TaskRecord,
                    spec: Speculation | None = None) -> str:  # fmt: skip
+        self.current_request = task
         reflex = reflexes.match(task) if self.settings.reflexes and spec is None else None
         if reflex is not None:
             self.executor.reset([])
@@ -1621,6 +1667,10 @@ class Agent:
                         for _, pending in early[early_index:]:
                             await pending
                         early_index = len(early)
+                    if result is None and self._from_earlier_request(item, self.current_request):
+                        result = StepResult(False, "not typed: this text belongs to an earlier request, not to this "
+                                                   "one. Type only what the user asks for now; if they have not said "
+                                                   "what to write, ask them")  # fmt: skip
                     if result is None:
                         item, result = self._final_form(item)
                     if result is None:

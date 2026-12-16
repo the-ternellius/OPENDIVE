@@ -1970,3 +1970,33 @@ async def test_a_toggle_that_is_already_on_is_not_pressed_to_use_it():
     assert not first.ok and "already on" in first.detail and desktop.log == []
     second = await agent.executor.run(Action("press", {"target": "Create images", "count": 1}), "Finder")
     assert [w for _, w in desktop.log] == ["press Create images"]  # asked again after looking: it is meant
+
+
+async def test_while_talking_only_heard_words_are_typed_not_an_earlier_request():
+    from opendive.memory import TaskRecord
+    from opendive.planner import Turn
+
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Reminders"}', '{"do":"type","text":"Record the video of how it works"}',
+         '{"done":"created"}'],
+    ])
+    agent.memory.add(TaskRecord("create a reminder record the video of how it works",
+                                [Turn("user", "## User request\nVoice: create a reminder")], "ok"))
+    await agent.speculate("create a new reminder", pause=True)
+    await asyncio.sleep(0.4)
+    assert [w for _, w in desktop.log] == ["open Reminders"]  # the earlier reminder's text is not typed again
+
+
+async def test_a_final_plan_that_types_an_earlier_requests_text_is_refused():
+    from opendive.memory import TaskRecord
+    from opendive.planner import Turn
+
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"type","text":"Record the video of how it works"}', '{"done":"created"}'],
+        ['{"say":"What should the reminder say?"}', '{"done":"asked"}'],
+    ])
+    agent.memory.add(TaskRecord("create a reminder record the video of how it works",
+                                [Turn("user", "## User request\nVoice: create a reminder")], "ok"))
+    await agent.run("create a new reminder")
+    assert not any(w.startswith("type") for _, w in desktop.log)
+    assert "belongs to an earlier request" in planner.seen_turns[-1][-1].text
