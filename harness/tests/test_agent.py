@@ -2196,3 +2196,24 @@ async def test_words_instead_of_steps_twice_are_shown_as_the_answer():
     ])
     result = await agent.run("add a team call on friday at 4pm", "typed")
     assert "field closes" in result and "usable plan" not in result
+
+
+async def test_typing_with_nothing_in_focus_goes_into_the_one_field_that_just_opened():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    quick = FakeElement(object(), "AXTextField", "Create Quick Event", None, (300, 140, 160, 20))
+    focus = {"on": False}
+    desktop.focused_takes_text = lambda: focus["on"]
+    desktop.lone_text_field = lambda: quick
+    pressed = []
+
+    def press(element):
+        pressed.append(element.label)
+        focus["on"] = True
+        return True
+
+    desktop.press = press
+    desktop.paste_text = lambda text: pressed.append("PASTE")
+    result = await agent.executor.run(parse_item({"do": "type", "text": "Team meeting Friday at 4pm"}), "Finder")
+    assert result.ok and pressed == ["Create Quick Event"] and result.detail.startswith("typed")

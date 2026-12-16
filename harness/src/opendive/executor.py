@@ -1541,6 +1541,15 @@ class Executor:
         field = None
         with contextlib.suppress(Exception):
             field = await asyncio.to_thread(takes) if takes is not None else None
+        if field is False:
+            # nothing in focus takes text: a popover or sheet that just opened may hold the one field the text is
+            # for (Calendar's quick event). Focus it first; only with no such field is the text pasted blind
+            lone = getattr(self.desktop, "lone_text_field", None)
+            with contextlib.suppress(Exception):
+                found = await asyncio.to_thread(lone) if lone is not None else None
+                if found is not None and await asyncio.to_thread(self.desktop.press, found):
+                    await asyncio.sleep(0.05)
+                    field = await asyncio.to_thread(takes) if takes is not None else None
         if field is False and len(a["text"]) > 1:
             # no text field in focus: an app that draws its own (Blender's console) takes no typed characters, but a
             # paste lands. The planner once spent a minute (and switched the keyboard layout) finding that out.

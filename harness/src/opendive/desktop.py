@@ -452,6 +452,46 @@ def focused_takes_text() -> bool | None:
     return False
 
 
+POPUP_ROLES = frozenset({"AXPopover", "AXSheet", "AXDialog"})
+_INPUT_ROLES = frozenset(FOCUS_ROLES - {"AXSecureTextField"})  # a password field is never filled by Pip
+
+
+def _popups(root: Any, depth: int = 4) -> list[Any]:
+    """Popovers and sheets inside a window (a shallow walk), newest first as far as the tree tells."""
+    found, layer = [], [root]
+    for _ in range(depth):
+        nxt = []
+        for element in layer:
+            for child in _attr(element, "AXChildren") or []:
+                if _attr(child, "AXRole") in POPUP_ROLES or _attr(child, "AXSubrole") in POPUP_ROLES:
+                    found.append(child)
+                else:
+                    nxt.append(child)
+        layer = nxt[:200]
+    return list(reversed(found))
+
+
+def lone_text_field() -> Element | None:
+    """The one text field typing is plainly meant for when nothing in focus takes text: the only field of a popover,
+    sheet or small window that just opened, else the only field of the front window. Calendar's "+" shows a
+    quick-event field without focusing it: the phrase was typed into nothing and Return closed the popover."""
+    app = frontmost_app()
+    if app is None:
+        return None
+    app_el = app_element(app.pid)
+    main = focused_window(app.pid)
+    roots = [w for w in (_attr(app_el, "AXWindows") or [])[:3] if w is not None and w != main]  # popover windows
+    if main is not None:
+        roots += _popups(main) + [main]
+    for root in roots:
+        fields = [e for e in collect(root, budget_s=0.12) if e.role in _INPUT_ROLES and e.enabled]
+        if len(fields) == 1:
+            return fields[0]
+        if fields:
+            return None  # two or more: which one is a guess
+    return None
+
+
 def keyboard_focus() -> dict | None:
     """Where typing goes now: the app that owns the focused element (Spotlight's panel included, which is no
     ordinary window), its role and the text it holds. A follow-up such as "remove 'bot'" or "write it again in
