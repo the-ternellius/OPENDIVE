@@ -480,7 +480,7 @@ def lone_text_field() -> Element | None:
         return None
     app_el = app_element(app.pid)
     main = focused_window(app.pid)
-    roots = [w for w in (_attr(app_el, "AXWindows") or [])[:3] if w is not None and w != main]  # popover windows
+    roots = popup_windows(app.pid, main)  # popover windows
     if main is not None:
         roots += _popups(main) + [main]
     for root in roots:
@@ -542,10 +542,31 @@ def replace_text(find: str, replace: str) -> bool:
     return True
 
 
+def _window_area(window: Any) -> float:
+    size = _size(_attr(window, "AXSize"))
+    return size[0] * size[1] if size else 0.0
+
+
+def popup_windows(pid: int, main: Any) -> list[Any]:
+    """The app's small windows on top of its focused one: a popover, a sheet or a panel that opened from it (Calendar's
+    "+" popover with "Create Quick Event"). Their elements are what the user works with right then, and a look at
+    the focused window alone missed them: a wait for the quick-event field timed out after 3 s."""
+    if main is None:
+        return []
+    main_area = _window_area(main) or float("inf")
+    return [w for w in (_attr(app_element(pid), "AXWindows") or [])[:4]
+            if w is not None and w != main and 0 < _window_area(w) < 0.6 * main_area]  # fmt: skip
+
+
 def snapshot(pid: int) -> list[Element]:
     _enable_web_accessibility(pid)
     window = focused_window(pid)
-    return collect(window) if window is not None else []
+    if window is None:
+        return []
+    found: list[Element] = []
+    for popup in popup_windows(pid, window):
+        found += collect(popup, budget_s=0.1)
+    return found + collect(window)
 
 
 def _score(element: Element, target: str, role: str | None) -> int:
@@ -1157,7 +1178,8 @@ def _activate(pid: int) -> None:
     if _wait_front(lambda front: front.pid == pid, 0.3):
         return
     with contextlib.suppress(Exception):
-        if _press_dock(pid) and _wait_front(lambda front: front.pid == pid, 0.6):
+        if _press_dock(pid) and _wait_front(lambda front: front.pid == pid, 0.3):
+            log.info("an app came forward from its Dock icon")
             return
     bundle = running.bundleURL()
     if bundle is not None:
@@ -1312,6 +1334,9 @@ def _wait_front(predicate, timeout_s: float) -> bool:
     return False
 
 
+RAISE_WAIT_S = 1.0  # a running app that has not come forward by then will not: Spotlight opens it instead
+
+
 def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> AppInfo:
     """LaunchServices first (fastest); Spotlight when the name is localized or unknown, or when asked to."""
     wanted = normalize(name)
@@ -1326,8 +1351,13 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
     pid = running_pid(name)
     if pid is not None:  # already running: raise it (works even while the user is in another app)
         _activate(pid)
-        if not _wait_front(lambda app: app.pid == pid or matches(app), timeout_s):
-            raise DesktopError(f"{name} is running but did not come to the front within {timeout_s:g} s")
+        if not _wait_front(lambda app: app.pid == pid or matches(app), min(timeout_s, RAISE_WAIT_S)):
+            # some apps will not come forward for a background process (Calendar, twice: 2.5 s lost, then a failed
+            # step and a replan with the stronger model). Spotlight opens them as the user would, in under a second
+            log.info("%s did not come to the front; opening it from Spotlight", name)
+            app = spotlight(name, app_wait_s=timeout_s)
+            if app is None or not (app.pid == pid or matches(app)):
+                raise DesktopError(f"{name} is running but did not come to the front, not even from Spotlight")
     else:
         result = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=10, check=False)
         if result.returncode != 0:
