@@ -1724,3 +1724,34 @@ async def test_an_ignore_written_while_the_user_talked_is_not_the_answer_to_the_
     await agent.running
     assert [w for _, w in desktop.log] == ["open Notes"]  # not "Not for me?" after the user said it plainly
     assert "stopped talking" in planner.seen_turns[-1][-1].text
+
+
+async def test_an_answer_in_prose_is_asked_for_again_not_ended_as_unusable():
+    agent, desktop, planner, events, _ = make([
+        ["Safari is in front with its Google tab, so the tab to the left is the previous one."],
+        ['{"do":"key","keys":["ctrl","shift","tab"]}', '{"done":"switched"}'],
+    ])
+    summary = await agent.run("switch to the tab on the left")
+    assert summary == "switched" and [w for _, w in desktop.log] == ["key ctrl+shift+tab"]
+
+
+async def test_after_a_429_speech_time_plans_go_one_at_a_time():
+    from opendive import planner as planner_module
+
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Safari"}', '{"check":"not finished"}'],
+        ['{"do":"open_app","app":"Safari"}', '{"check":"not finished"}'],
+    ])
+    planner.delay_s = 0.4  # the first plan is still being written when the next words come
+    old, planner_module.LAST_RATE_LIMIT = planner_module.LAST_RATE_LIMIT, time.monotonic()
+    try:
+        await agent.speculate("go to safari and")
+        await asyncio.sleep(0.65)
+        agent.spec_started_at = 0
+        await agent.speculate("go to safari and then")
+        await asyncio.sleep(0.05)
+        assert planner.calls == 1  # no second plan alongside the first while the API is turning requests away
+    finally:
+        planner_module.LAST_RATE_LIMIT = old
+        if agent.speculation is not None:
+            agent.speculation.cancel()

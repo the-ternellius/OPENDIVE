@@ -138,10 +138,17 @@ def thinking_off(model: str) -> dict | None:
     return None
 
 
+LAST_RATE_LIMIT = 0.0  # time.monotonic() of the last 429: speech-time planning slows down for a while after it
+
+
 async def _log_rate_limit(response: Any) -> None:
     """A 429 costs a retry pause the user feels: log which limit it was (limits only, no content)."""
+    global LAST_RATE_LIMIT
     if response.status_code != 429:
         return
+    import time
+
+    LAST_RATE_LIMIT = time.monotonic()
     headers = response.headers
     names = ("retry-after", "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-input-tokens-remaining",
              "anthropic-ratelimit-output-tokens-remaining", "anthropic-ratelimit-tokens-remaining")

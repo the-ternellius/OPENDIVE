@@ -68,7 +68,11 @@ SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
 SPECULATE_MIN_GAP_S = 0.2
 # A plan takes ~0.6 s to its first step. Waiting for one before starting the next left each command acting 1-1.5 s
 # after it was said; a plan in flight this long gets a second one on the newer words alongside it (two at most).
-SPECULATE_OVERLAP_S = 0.3  # partial transcripts arrive every ~100 ms: plan on the latest five times a second
+SPECULATE_OVERLAP_S = 0.3
+# After a 429 (too many requests) the API answered 5-14 s late: for a minute, speech-time plans go one at a time and
+# less often, and the prompt cache is not warmed by extra requests, so the request the user waits for gets through.
+RATE_COOLDOWN_S = 60.0
+COOLING_GAP_S = 0.6  # partial transcripts arrive every ~100 ms: plan on the latest five times a second
 SELF_APPS = frozenset({"OPENDIVE"})
 CHATTER_STREAK = 2  # after this many voice phrases in a row that were not for Pip...
 ACTIVE_WINDOW_S = 30.0  # ...plan ahead only at pauses, unless Pip was spoken to within this time or by name
@@ -192,6 +196,7 @@ class Metrics:
 @dataclass
 class RoundOutcome:
     text: str = ""
+    prose: bool = False  # the planner wrote words that were no plan line
     results: list[str] = field(default_factory=list)
     done: str | None = None
     check: str | None = None
@@ -246,6 +251,13 @@ def _after_anchor(text: str, anchor: str) -> str:
     tail = text[matches[-1].end():]
     tail = re.split(r"[,.!?;:…。、，！？](?:\s|$)", tail.strip(), maxsplit=1)[0]  # a phrase ends: maybe a new command
     return tail.strip().strip(" ,.!?;:…").strip()
+
+
+def _cooling() -> bool:
+    """The API turned a request away as too many lately: send fewer of the optional ones."""
+    from opendive import planner as planner_module
+
+    return time.monotonic() - planner_module.LAST_RATE_LIMIT < RATE_COOLDOWN_S
 
 
 def _canonical(item: Action) -> Action:
@@ -592,7 +604,8 @@ class Agent:
                                          work_app=self.work_app, recent=self._recent(),
                                          drawings=self.executor.drawings_digest(), waiting=self._waiting())
         self.prefetched = self._same_as_cached(built)
-        await self._warm_prefix(self.prefetched)
+        if not _cooling():
+            await self._warm_prefix(self.prefetched)
 
     def _same_as_cached(self, built: screen.ScreenContext) -> screen.ScreenContext:
         """The context the planner last cached, if the screen still looks the same (so its exact bytes go again and
@@ -721,7 +734,8 @@ class Agent:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
             return
-        wait = SPECULATE_MIN_GAP_S - (time.monotonic() - self.spec_started_at)
+        gap = COOLING_GAP_S if _cooling() else SPECULATE_MIN_GAP_S
+        wait = gap - (time.monotonic() - self.spec_started_at)
         if wait > 0:
             self.spec_latest = text
             if self.spec_timer is None or self.spec_timer.done():
@@ -744,7 +758,7 @@ class Agent:
             current = self.speculation
             overlap = self.spec_overlap
             if (not current.finished and not current.cancelled and _key(text).startswith(current.key)
-                    and time.monotonic() - current.started >= SPECULATE_OVERLAP_S
+                    and time.monotonic() - current.started >= SPECULATE_OVERLAP_S and not _cooling()
                     and (overlap is None or overlap.finished or overlap.cancelled)):
                 # the plan in flight is a while old: start one on the newer words alongside it; it goes on, its
                 # steps still start (both feed one queue, and no step runs twice)
@@ -1227,7 +1241,7 @@ class Agent:
                 # request is not done. Before, the round ended as "Done" after the lines that did parse.
                 outcome.check = "some plan lines could not be read: write them again as valid JSON"
             if outcome.check is None and not outcome.failed and outcome.actions == 0 and not outcome.said \
-                    and round_index > 0 and not asked_again:
+                    and (round_index > 0 or outcome.prose) and not asked_again:
                 # an empty answer in the middle of a task: ask once more rather than end it with an error
                 asked_again = True
                 outcome.check = "your last answer had no action and no done line: answer with the next action lines"
@@ -1490,6 +1504,8 @@ class Agent:
                     consumed_lines.append(line)
                     continue
                 if item is None:
+                    if line.strip():
+                        outcome.prose = True  # words outside the plan's lines: an answer that forgot the format
                     continue
                 consumed_lines.append(line)
                 if isinstance(item, Ignore):
