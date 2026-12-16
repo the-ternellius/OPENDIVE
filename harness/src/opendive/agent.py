@@ -645,6 +645,7 @@ class Agent:
         self.voice_early.clear()
         self.voice_typed = False
         self.executor.spotlight_live = False
+        self.executor.live_typed = ""
         self.live_follow = None
 
     def _final_form(self, item: Action) -> tuple[Action, StepResult | None]:

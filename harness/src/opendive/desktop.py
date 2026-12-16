@@ -87,6 +87,12 @@ KEYCODES = {
     "page_down": 121, "left": 123, "right": 124, "down": 125, "up": 126, "f1": 122, "f2": 120, "f3": 99,
     "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
 }  # fmt: skip
+MODIFIER_KEYCODES = {  # the left-hand keys, in the order they go down
+    Quartz.kCGEventFlagMaskControl: 59,
+    Quartz.kCGEventFlagMaskAlternate: 58,
+    Quartz.kCGEventFlagMaskShift: 56,
+    Quartz.kCGEventFlagMaskCommand: 55,
+}
 MODIFIERS = {
     "cmd": Quartz.kCGEventFlagMaskCommand,
     "command": Quartz.kCGEventFlagMaskCommand,
@@ -700,11 +706,30 @@ def press_keys(keys: list[str]) -> None:
             raise DesktopError(f"unknown key {key!r}")
     if not codes:
         raise DesktopError("a key line needs at least one non-modifier key")
-    for code in codes:
-        for down in (True, False):
-            event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
-            Quartz.CGEventSetFlags(event, flags)
-            _post(event)
+    # the modifiers go down and up as keys of their own, as on a real keyboard: apps that track them from those
+    # events (Blender, games, SDL and Qt apps) saw Cmd+V as a plain "v" when only the flags were set on the key
+    held = 0
+    masks = [mask for mask in MODIFIER_KEYCODES if flags & mask]
+    try:
+        for mask in masks:
+            held |= mask
+            _post_modifier(MODIFIER_KEYCODES[mask], held)
+        for code in codes:
+            for down in (True, False):
+                event = Quartz.CGEventCreateKeyboardEvent(None, code, down)
+                Quartz.CGEventSetFlags(event, flags)
+                _post(event)
+    finally:
+        for mask in reversed(masks):
+            held &= ~mask
+            _post_modifier(MODIFIER_KEYCODES[mask], held)
+
+
+def _post_modifier(code: int, flags: int) -> None:
+    event = Quartz.CGEventCreateKeyboardEvent(None, code, bool(flags))
+    Quartz.CGEventSetType(event, Quartz.kCGEventFlagsChanged)
+    Quartz.CGEventSetFlags(event, flags)
+    _post(event)
 
 
 def _utf16_len(text: str) -> int:

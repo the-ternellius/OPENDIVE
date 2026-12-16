@@ -317,14 +317,20 @@ async def test_safe_first_step_starts_while_the_user_is_still_talking():
         [['{"title":"Note"}', '{"do":"open_app","app":"Notes"}', '{"do":"type","text":"pizza"}', '{"done":"ok"}']]
     )
     await agent.speculate("write a note about pizza")
-    await asyncio.sleep(0.15)  # the model has written the first step while the user finishes the sentence
-    assert [what for _, what in desktop.log] == ["open Notes"]  # opening an app is safe to start early
+    for _ in range(100):  # the model writes the first step while the user finishes the sentence (slower under load)
+        if desktop.log:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    early = [what for _, what in desktop.log]
+    assert early[0] == "open Notes" and early in (["open Notes"], ["open Notes", "type pizza"])  # words may go live
     await agent.submit("Write a note about pizza.", "voice")
     await agent.running
     assert planner.calls == 1
-    assert [what for _, what in desktop.log] == ["open Notes", "type pizza"]  # not opened twice; typing waited
+    # not opened twice, typed once, and never a select-all: live words are replaced by difference, not by wiping
+    assert [what for _, what in desktop.log] == ["open Notes", "type pizza"]
     assert any(e["type"] == "speculation_used" for e in events)
-    assert [e for e in events if e["type"] == "metrics"][-1]["early_steps"] == 1
+    assert [e for e in events if e["type"] == "metrics"][-1]["early_steps"] == len(early)  # the open, and live words
 
 
 async def test_steps_that_change_content_never_start_early():
@@ -953,11 +959,11 @@ async def test_a_new_tab_opens_while_the_user_talks_and_the_words_follow_live():
     agent.spec_started_at = 0
     await agent.speculate("open a new tab and go to wikipedia")
     await asyncio.sleep(0.25)
-    assert [what for _, what in desktop.log] == ["key cmd+t", "key cmd+a", "type wikipedia"]  # no second tab
+    assert [what for _, what in desktop.log] == ["key cmd+t", "type wikipedia"]  # no second tab
     await agent.submit("open a new tab and go to wikipedia dot org", "voice")
     await agent.running
-    assert [what for _, what in desktop.log] == ["key cmd+t", "key cmd+a", "type wikipedia",
-                                                 "key cmd+a", "type wikipedia.org", "key enter"]  # replaced, then Enter
+    # the final words change the live ones by difference (no select-all that could wipe a field), then Enter
+    assert [what for _, what in desktop.log] == ["key cmd+t", "type wikipedia", "type .org", "key enter"]
     assert agent.voice_early == {} and not agent.voice_typed  # the request is over: nothing carries to the next
 
 
@@ -1272,3 +1278,17 @@ async def test_typing_where_no_field_takes_characters_pastes_instead():
     desktop.focused_takes_text = lambda: True
     result = await agent.executor.run(parse_item({"do": "type", "text": "hello"}), "Finder")
     assert result.detail.startswith("typed 5 characters") and pasted == ["print(123)"]
+
+
+async def test_live_words_are_replaced_by_difference_never_by_select_all():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    desktop.focused_takes_text = lambda: True
+    run = agent.executor.run
+    await run(parse_item({"do": "type", "text": "tele"}).__class__("type", {"text": "tele", "enter": False, "replace": True}), "Finder")
+    await run(parse_item({"do": "type", "text": "x"}).__class__("type", {"text": "telegram", "enter": False, "replace": True}), "Finder")
+    await run(parse_item({"do": "type", "text": "x"}).__class__("type", {"text": "telegraph", "enter": False, "replace": True}), "Finder")
+    log = [what for _, what in desktop.log]
+    assert "key cmd+a" not in log
+    assert log == ["type tele", "type gram", "key backspace", "type ph"]

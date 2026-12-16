@@ -344,6 +344,7 @@ class Executor:
         self.spotlight_live = False  # Spotlight was opened while the user was still talking
         self.refused_targets: set[str] = set()  # checked clicks refused once (the planner may insist after a look)
         self.scroll_inverted: dict[str, bool] = {}  # apps that read wheel lines the other way round (measured)
+        self.live_typed = ""  # what live typing (while the user spoke) has put in the field, to replace by difference
         self.player: Callable[[str, float, list[str], threading.Event], Awaitable[str]] | None = None  # set by Agent
         if user_mouse is not None:
             user_mouse.listeners.append(self._user_moved)
@@ -1220,8 +1221,23 @@ class Executor:
 
     async def do_type(self, a: dict) -> str:
         pace = self.settings.pace
-        if a.get("replace"):  # words typed live while the user spoke: these replace them
-            await asyncio.to_thread(self.desktop.press_keys, ["cmd", "a"])
+        if a.get("replace"):
+            # words typed live while the user spoke: change only what Pip itself typed, by the difference (keep the
+            # common start, erase the rest with backspace, type the new end). Selecting all first, as before, would
+            # have wiped a whole note or document when the field was not a fresh one.
+            old, wanted = self.live_typed, a["text"]
+            keep = 0
+            while keep < min(len(old), len(wanted)) and old[keep] == wanted[keep]:
+                keep += 1
+            for _ in range(len(old) - keep):
+                await asyncio.to_thread(self.desktop.press_keys, ["backspace"])
+            self.live_typed = wanted
+            a = {**a, "text": wanted[keep:]}
+            if not a["text"]:
+                if a["enter"]:
+                    await asyncio.to_thread(self.desktop.press_keys, ["enter"])
+                self.elements = []
+                return "the words were already typed while you spoke" + (" ; pressed Enter" if a["enter"] else "")
         takes = getattr(self.desktop, "focused_takes_text", None)
         field = None
         with contextlib.suppress(Exception):
