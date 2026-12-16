@@ -94,6 +94,7 @@ LONG_TASK_ROUND = 2  # this round (0-based) of a long task is planned by the str
 LONG_TASK_EVERY = 3  # ...every third round: flow, with a pause to think now and then (each such round thinks ~2-10 s)
 LONG_TASK_STRONG = os.environ.get("OPENDIVE_LONG_TASK_STRONG", "1") != "0"
 REFUSED_HINT = "nothing was clicked; look again"
+UNSEEN_TEXT = "no text field in focus"  # a type or paste whose landing place reports nothing
 PROGRESS_KEEP_S = 1800.0  # a checklist is offered to the next requests for this long (the work may continue)
 JOURNAL = os.environ.get("OPENDIVE_JOURNAL", "1") != "0"
 JOURNAL_DIR = Path.home() / "Library" / "Logs" / "OPENDIVE" / "tasks"
@@ -881,6 +882,7 @@ class Agent:
         frontmost = ctx.app_name
         strong = False  # the replan after a failed step goes to the stronger model
         started_task, idle_rounds, pushed_back = time.monotonic(), 0, False
+        verified_blind = False
         for round_index in range(self.settings.max_rounds):
             if time.monotonic() - started_task > MAX_TASK_S:
                 return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
@@ -916,6 +918,14 @@ class Agent:
                 return "Stopped: you declined a step"
             if self.steering and not outcome.failed:  # words came in while it finished: one more round for them
                 outcome.done, outcome.check = None, outcome.check or "the user added to the request"
+            if outcome.done is not None and not outcome.failed and not verified_blind and any(
+                    UNSEEN_TEXT in line for line in outcome.results):  # fmt: skip
+                # text went where no field reports it (an app's own console, a canvas): "done" is a guess until the
+                # screen is seen. A Blender console stuck on an unfinished block once swallowed a script, and the
+                # planner said done. One look, once per task.
+                verified_blind = True
+                outcome.done, outcome.check = None, ("look before done: the text went where no field reports it - "
+                                                     "check it took effect (output, errors, an unfinished block)")
             open_parts = self._open_parts(started_task)
             if outcome.done is not None and not outcome.failed and open_parts and not pushed_back:
                 # "done" with parts still open on its own checklist (Freefall verifies a done claim too): once per task

@@ -1428,3 +1428,14 @@ async def test_a_planned_wait_ends_once_the_screen_has_settled():
     started = time.monotonic()
     result = await agent.executor.run(parse_item({"do": "wait", "seconds": 2}), "Finder")
     assert result.ok and "settled" in result.detail and time.monotonic() - started < 1.0
+
+
+async def test_done_after_text_that_no_field_reports_waits_for_one_look():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Script"}', '{"do":"type","text":"print(1)","enter":true}', '{"done":"ran it"}'],
+        ['{"done":"the console printed 1"}'],
+    ])
+    desktop.focused_text = lambda: None  # an app that draws its own console
+    await agent.submit("run print(1) in the console", "typed")
+    await agent.running
+    assert planner.calls == 2  # done was held for one look at the screen
