@@ -20,4 +20,4 @@ The honest truth about Dexter: according to its authors, one VLA step takes 700 
 10. **Waiting for what the plan expects, not asking the model again.** `wait_for` returns within ~60 ms of a title, button or link appearing, so a multi-step plan runs in one model round instead of a "check" round per screen.
 11. **Web pages as elements.** Chromium browsers (Dia, Chrome, Arc, Brave, Edge) expose a page's links and buttons only to assistive apps that ask; OPENDIVE asks (`AXManualAccessibility`). "Open the setup guide" on GitHub went from 5.6 s and two model rounds (a screenshot click) to 0.36 s (the link pressed by name in 7 ms).
 
-Measured numbers for OPENDIVE and for Skydive are in [SKYDIVE_TIMING.md](SKYDIVE_TIMING.md).
+Measured numbers: [BENCHMARKS.md](BENCHMARKS.md) (reaction and whole-task flow, with others' published figures) and [SKYDIVE_TIMING.md](SKYDIVE_TIMING.md).
