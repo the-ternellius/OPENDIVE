@@ -2055,3 +2055,18 @@ def test_a_drag_meant_to_be_straight_is_made_exactly_straight():
     assert _straighten([(100, 100), (200, 140)])[1] is False  # a real slant stays
     assert _straighten([(100, 100), (103, 102)])[1] is False  # a nudge stays
     assert _straighten([(0, 0), (10, 1), (20, 0)])[1] is False  # a path is drawn as given
+
+
+async def test_a_request_repeated_while_pip_works_runs_once():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Reminders"}', '{"do":"type","text":"Test reminder","enter":true}', '{"done":"ok"}'],
+        ['{"do":"type","text":"buy milk","enter":true}', '{"done":"ok"}'],
+    ])
+    planner.delay_s = 0.15
+    await agent.submit("create a test reminder", "voice")
+    await asyncio.sleep(0.05)
+    await agent.submit("create a test reminder", "voice")  # said again: Pip seemed slow
+    await agent.submit("create a reminder buy milk", "voice")  # new words: a request of its own
+    await agent.running
+    assert planner.calls == 2
+    assert [w for _, w in desktop.log].count("type Test reminder") == 1

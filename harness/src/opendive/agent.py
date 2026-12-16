@@ -1142,8 +1142,10 @@ class Agent:
                     self.steer(task)  # "Pip, use the other window": the task goes on, adjusted
                     return
             elif self.busy():
-                # chatter while working must not cancel the task: decide about it afterwards
-                self.pending = (self.pending + [task])[-MAX_PENDING:]
+                # chatter while working must not cancel the task: decide about it afterwards. The user repeating
+                # the request because Pip was slow is not a second request (it made two identical reminders)
+                if not self._repeats(task, [self.current_request, *self.pending]):
+                    self.pending = (self.pending + [task])[-MAX_PENDING:]
                 return
         if self.busy() and source == "typed":
             self.steer(task)  # typing while it works adjusts the task (zicojiao's steering): stop is the stop button
@@ -1159,6 +1161,13 @@ class Agent:
             spec.cancel()
             spec = None
         self.running = asyncio.create_task(self._run_then_pending(task, source, spec))
+
+    @staticmethod
+    def _repeats(task: str, earlier: list[str]) -> bool:
+        """Is `task` the same request again (its words, near matches counted, are mostly in one already in hand)?
+        One that adds words (what the reminder should say) is a request of its own."""
+        words = _words_of(task)
+        return bool(words) and any(old and _share(words, old) >= 0.8 for old in earlier)
 
     def steer(self, text: str) -> None:
         """A correction for the running task. The step in progress finishes, the rest of its batch is dropped, and the
@@ -1181,7 +1190,11 @@ class Agent:
         if self.steering and not self.stop_requested:  # came in as the task ended: do them next
             self.pending, self.steering = [*self.steering, *self.pending], []
         while self.pending and not self.stop_requested:
-            await self.run(self.pending.pop(0), "voice")
+            nxt = self.pending.pop(0)
+            if self._repeats(nxt, [self.current_request]):
+                log.info("a repeat of the request just done: not run again")
+                continue
+            await self.run(nxt, "voice")
 
     # -- one task
 
