@@ -260,4 +260,5 @@ def results_message(results: list[str], context: str, progress: str | None = Non
     # as Skydive tells its model after each new picture: the steps may already have taken effect
     return (f"## Results so far\n{lines}\n\n{context}\n\nThe screenshot shows the screen after these steps: those "
             "marked ok may already have taken effect, so decide from this picture and do not repeat them blindly. "
-            "Continue the plan from the current state: start with the next action line.")
+            "Continue the plan from the current state.\n\nYour first line now is the next action ({\"do\":...}), or "
+            "done/check if there is nothing to do: no title, no say before it.")
