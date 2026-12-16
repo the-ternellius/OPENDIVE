@@ -160,6 +160,7 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     window_frame = getattr(desktop, "window_frame", None)
     f_frame = later(window_frame, pid) if with_image and pid is not None and window_frame is not None else None
     f_image = later(hand.frame_jpeg) if with_image and hand is not None else None
+    f_focus = later(getattr(desktop, "keyboard_focus", lambda: None))
     pool.shutdown(wait=False)
     elements = f_elements.result() if f_elements is not None else []
     width, height = desktop.main_display_size()
@@ -224,6 +225,15 @@ def build(desktop: Any, hand: Any | None, *, with_image: bool, work_app: str | N
     if recent:
         live.append("## Recent screen changes (oldest first)")
         live.extend(recent)
+    focus = f_focus.result() if f_focus is not None else None
+    if focus and (focus.get("app") or focus.get("text")):
+        # where typing goes now: a panel like Spotlight's is not in the window list, and its text is what an edit
+        # ("remove 'bot'") is about
+        where = focus.get("app") or "?"
+        what = focus.get("role") or "element"
+        label = f' "{focus["label"]}"' if focus.get("label") else ""
+        text = f', its text: "{focus["text"]}"' if focus.get("text") else ", empty"
+        live.append(f"Keyboard focus: {where} - {what}{label}{text}")
     live.append(f"Mouse at: {round(mouse[0])},{round(mouse[1])}")
     log.debug("context built in %.0f ms", (time.monotonic() - started) * 1000)
     scale = locals().get("scale")

@@ -1459,3 +1459,12 @@ async def test_a_pixel_click_that_would_land_in_another_app_is_held_back():
     assert not result.ok and "is on Claude, not Finder" in result.detail and desktop.log == []
     desktop.app_at = lambda x, y: "Finder"
     assert (await agent.executor.run(parse_item({"do": "click", "x": 418, "y": 147}), "Finder")).ok
+
+
+def test_the_look_says_where_the_keyboard_focus_is_and_what_it_holds():
+    from opendive import context
+
+    desktop = FakeDesktop()
+    desktop.keyboard_focus = lambda: {"app": "Spotlight", "role": "textfield", "label": None, "text": "telegram bot"}
+    ctx = context.build(desktop, None, with_image=False)
+    assert 'Keyboard focus: Spotlight - textfield, its text: "telegram bot"' in ctx.text

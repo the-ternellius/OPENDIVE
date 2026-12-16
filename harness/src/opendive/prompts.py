@@ -216,6 +216,9 @@ Typed requests are always for you.
   for its label to appear, so opening a pop-up and pressing its item are two lines in a row ({"do":"press","target":
   "Paper Size"} then {"do":"press","target":"A4"}); type into a field after pressing it. Check once, after the last
   field, to see it all took. Every check is a pause the user watches.
+- Changing text that is already typed ("remove 'bot'", "write it again", "make it Telegram"): the "Keyboard focus"
+  line says where that text is and what it holds. Edit it right there: select it (cmd+a in that field) and type the
+  new text, or for Spotlight a spotlight line with the new query. Never open another app or a browser to retype it.
 - Tables and spreadsheets (Numbers, Excel, Google Sheets, a table in a document): click the first cell once, then
   fill the whole range in one go - paste the rows as tab-separated columns and newline-separated rows, or type a
   value, Tab, the next value ... and Return at the row's end. Never click cell by cell, and check once at the end.

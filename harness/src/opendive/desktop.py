@@ -452,6 +452,23 @@ def focused_takes_text() -> bool | None:
     return False
 
 
+def keyboard_focus() -> dict | None:
+    """Where typing goes now: the app that owns the focused element (Spotlight's panel included, which is no
+    ordinary window), its role and the text it holds. A follow-up such as "remove 'bot'" or "write it again in
+    Spotlight" needs to know that the text sits in Spotlight's field, not in the browser behind it."""
+    from AppKit import NSRunningApplication
+
+    element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    if element is None:
+        return None
+    error, pid = AXUIElementGetPid(element, None)
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if error == 0 and pid else None
+    return {"app": str(app.localizedName()) if app is not None and app.localizedName() else None,
+            "role": short_role(str(_attr(element, "AXRole") or "")),
+            "label": _string(_attr(element, "AXTitle"), 80) or _string(_attr(element, "AXDescription"), 80),
+            "text": _string(_attr(element, "AXValue"), 300)}  # fmt: skip
+
+
 def focused_text() -> str | None:
     """The text of the focused field, if it exposes one."""
     element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
