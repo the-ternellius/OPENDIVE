@@ -165,6 +165,14 @@ class LinkServer:
         except Exception:  # noqa: BLE001
             return {"accessibility": None, "screen_recording": None}
 
+    async def debug_scroll_areas(self, app: str, clip: bool = True) -> None:
+        from opendive import desktop
+
+        pid = await asyncio.to_thread(desktop.running_pid, app) if app else None
+        areas = await asyncio.to_thread(desktop.scroll_areas, pid, 500, 12, bool(clip)) if pid else []
+        self.bus.emit("debug_scroll_areas", app=app, pid=pid, areas=[[round(v) for v in a] for a in areas],
+                      display=list(await asyncio.to_thread(desktop.main_display_size)))  # fmt: skip
+
     async def debug_context(self, save_image: bool = False) -> None:
         """What the planner would see right now: the digest text and the frame (saved next to the logs)."""
         from pathlib import Path
@@ -485,6 +493,8 @@ class LinkServer:
                 asyncio.create_task(self.test_hand(message))
             case "client_log":
                 log.info("app: %s", str(message.get("text", ""))[:500])
+            case "debug_scroll_areas":  # geometry only: where scroll steps would aim in an app's focused window
+                asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
             case "debug_context":
                 asyncio.create_task(self.debug_context(bool(message.get("save_image"))))
             case "debug_frames":

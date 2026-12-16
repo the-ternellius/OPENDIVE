@@ -1236,7 +1236,7 @@ class Executor:
         app = front.name if front is not None else ""
         before = await asyncio.to_thread(self._crop, area, point)
         inverted = self.scroll_inverted.get(app, False)
-        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"], inverted)
+        await asyncio.to_thread(self._wheel, a["direction"], a["amount"], inverted, point)
         self.elements = []
         if before is None:
             return "scrolled"
@@ -1244,6 +1244,8 @@ class Executor:
         after = await asyncio.to_thread(self._crop, area, point)
         vertical = a["direction"] in ("up", "down")
         moved = scroll_shift(before, after, vertical) if after is not None else None
+        log.info("scroll at %s in %s: content moved %s px", point and tuple(round(v) for v in point),
+                 area and tuple(round(v) for v in area), moved)  # fmt: skip
         if moved is None:
             return "scrolled"
         if moved == 0:
@@ -1256,8 +1258,14 @@ class Executor:
         # undo and go the way asked, and remember it for this app
         self.scroll_inverted[app] = not inverted
         log.info("%s scrolls the other way round: corrected and remembered", app or "this app")
-        await asyncio.to_thread(self.desktop.scroll, a["direction"], a["amount"] * 2, not inverted)
+        await asyncio.to_thread(self._wheel, a["direction"], a["amount"] * 2, not inverted, point)
         return f"scrolled {a['direction']} (this app reads the wheel the other way round: corrected)"
+
+    def _wheel(self, direction: str, amount: int, inverted: bool, point: tuple[float, float] | None) -> None:
+        if point is None:
+            self.desktop.scroll(direction, amount, inverted)
+        else:
+            self.desktop.scroll(direction, amount, inverted, at=point)
 
     async def _scroll_place(self, a: dict) -> tuple[tuple[float, float] | None, tuple | None]:
         """The point to scroll at and the scrolling part it is in (left, top, right, bottom points), from target, x/y

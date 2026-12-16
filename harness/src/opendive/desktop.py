@@ -611,27 +611,35 @@ def click(x: float, y: float, button: str = "left", count: int = 1) -> None:
             _post(event)
 
 
-def scroll(direction: str, amount: int, inverted: bool = False) -> None:
-    """Wheel lines at the pointer. `inverted`: the other way round, for an app that reads them so (the executor checks
-    which way the content really moved)."""
+def scroll(direction: str, amount: int, inverted: bool = False, at: tuple[float, float] | None = None) -> None:
+    """Wheel lines at `at` (or at the pointer). `inverted`: the other way round, for an app that reads them so (the
+    executor checks which way the content really moved)."""
     sign = -1 if inverted else 1
     dy = {"up": 3, "down": -3}.get(direction, 0) * sign
     dx = {"left": 3, "right": -3}.get(direction, 0) * sign
     for _ in range(amount):
-        _post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx))
+        event = Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitLine, 2, dy, dx)
+        if at is not None:  # the place goes with the event, so it never lands where the pointer was a moment ago
+            Quartz.CGEventSetLocation(event, at)
+        _post(event)
         time.sleep(0.004)
 
 
 SCROLL_ROLES = ("AXScrollArea", "AXWebArea")
 
 
-def scroll_areas(pid: int, limit: int = 500, depth: int = 12) -> list[tuple[float, float, float, float]]:
+def scroll_areas(pid: int, limit: int = 500, depth: int = 12, clip: bool = True) -> list[tuple[float, float, float, float]]:
     """The scrolling parts of the app's focused window (scroll areas and web pages), as (left, top, right, bottom)
     points, in tree order. A web page's own elements are not searched."""
     app = AXUIElementCreateApplication(pid)
     window = _attr(app, "AXFocusedWindow") or _attr(app, "AXMainWindow")
     if window is None:
         return []
+    # an area's frame can be its whole content (Safari's web page reports the document): keep the part in the window,
+    # or a scroll aimed at its middle lands far below the screen
+    w_origin, w_size = _point(_attr(window, "AXPosition")), _size(_attr(window, "AXSize"))
+    visible = (w_origin[0], w_origin[1], w_origin[0] + w_size[0], w_origin[1] + w_size[1]) if w_origin and w_size \
+        and clip else (-1e9, -1e9, 1e9, 1e9)
     found: list[tuple[float, float, float, float]] = []
     queue, seen = [(window, 0)], 0
     while queue and seen < limit:
@@ -640,8 +648,11 @@ def scroll_areas(pid: int, limit: int = 500, depth: int = 12) -> list[tuple[floa
         role = _attr(node, "AXRole")
         if role in SCROLL_ROLES:
             origin, size = _point(_attr(node, "AXPosition")), _size(_attr(node, "AXSize"))
-            if origin and size and size[0] >= 60 and size[1] >= 60:
-                found.append((origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]))
+            if origin and size:
+                x0, y0 = max(origin[0], visible[0]), max(origin[1], visible[1])
+                x1, y1 = min(origin[0] + size[0], visible[2]), min(origin[1] + size[1], visible[3])
+                if x1 - x0 >= 60 and y1 - y0 >= 60:
+                    found.append((x0, y0, x1, y1))
             if role == "AXWebArea":
                 continue
         if level < depth:

@@ -1190,8 +1190,9 @@ def _scroll_world(app_inverts: bool):
         def frame_pixels(self):
             return Frame(content[state["top"]: state["top"] + 600].copy(), time.monotonic(), 1, (0.0, 0.0, 300.0, 600.0))
 
-    def scroll(direction, amount, inverted=False):
+    def scroll(direction, amount, inverted=False, at=None):
         state["posted"].append((direction, amount, inverted))
+        state["at"] = at
         sign = 1 if direction == "down" else -1
         if app_inverts != inverted:
             sign = -sign
