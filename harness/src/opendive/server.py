@@ -166,6 +166,37 @@ class LinkServer:
         except Exception:  # noqa: BLE001
             return {"accessibility": None, "screen_recording": None}
 
+    async def debug_look_cost(self, sizes: list[int], repeats: int) -> None:
+        """How long the planner takes to its first token for one look, by the screenshot's longest side: the same
+        screen and request, sizes interleaved, a fresh nonce per request so no screenshot is served from the cache."""
+        import statistics
+        import uuid
+
+        from opendive import context as screen
+        from opendive.planner import StreamResult, Turn
+
+        agent = self.agent
+        ctx = await screen.build_async(agent.desktop, agent.hand, with_image=False)
+        frames = {size: (agent.hand.frame_jpeg(max_side=size) if agent.hand is not None else None) for size in sizes}
+        timings: dict[int, list[float]] = {size: [] for size in sizes}
+        for _ in range(repeats):
+            for size in sizes:
+                head = f"(look {uuid.uuid4().hex})\n{ctx.stable}\n"
+                tail = '## User request\nTyped (always meant for you):\nAnswer with exactly one line: {"done":"ok"}'
+                turn = Turn("user", head + tail, frames[size], head=len(head))
+                started = time.monotonic()
+                first = None
+                with contextlib.suppress(Exception):
+                    async for _chunk in agent.planner.stream([turn], agent.settings.model_speed, StreamResult()):
+                        if first is None:
+                            first = time.monotonic() - started
+                if first is not None:
+                    timings[size].append(first * 1000)
+        report = {size: {"median_ms": round(statistics.median(v)) if v else None, "runs": [round(x) for x in v],
+                         "jpeg_kb": round(len(frames[size] or b"") / 1024)} for size, v in timings.items()}  # fmt: skip
+        log.info("look cost by screenshot size: %s", report)
+        self.bus.emit("debug_look_cost", report=report)
+
     async def debug_scroll_areas(self, app: str, clip: bool = True) -> None:
         from opendive import desktop
 
@@ -494,6 +525,9 @@ class LinkServer:
                 asyncio.create_task(self.test_hand(message))
             case "client_log":
                 log.info("app: %s", str(message.get("text", ""))[:500])
+            case "debug_look_cost":  # the planner's first token by screenshot size (requests only; nothing on screen)
+                asyncio.create_task(self.debug_look_cost([int(v) for v in message.get("sizes", [1280, 1024, 768])],
+                                                         int(message.get("repeats", 4))))  # fmt: skip
             case "debug_scroll_areas":  # geometry only: where scroll steps would aim in an app's focused window
                 asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
             case "debug_context":
