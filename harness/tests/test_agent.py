@@ -2138,3 +2138,19 @@ async def test_a_checked_click_on_a_field_is_not_refused_for_its_value():
     desktop.role_at = lambda x, y: "AXButton"
     save = Action("click", {"x": 600, "y": 500, "button": "left", "count": 1, "target": "Save"})
     assert not (await executor.run(save, "Finder")).ok
+
+
+async def test_the_words_after_pips_question_are_its_answer():
+    agent, desktop, planner, events, _ = make([
+        ['{"say":"What should the text say?"}', '{"done":"Waiting for the text"}'],
+        ['{"do":"type","text":"Hello world"}', '{"done":"Added the text"}'],
+    ])
+    await agent.submit("add a text", "voice")
+    await agent.running
+    assert agent._open_question() is not None
+    await agent.submit("yes", "voice")  # a filler on its own would be dropped as chatter; here it is an answer
+    await agent.running
+    assert planner.calls == 2
+    last = planner.seen_turns[-1][-1].text
+    assert "You asked the user" in last and "add a text" in last
+    assert agent._open_question() is None  # answered: the next words are a request of their own again

@@ -64,6 +64,8 @@ CLOSING_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "w"), ("cmd", 
 STREAM_KINDS = frozenset({"key", "press", "click", "type", "paste", "spotlight", "scroll", "arrange_window", "menu"})
 UTTERANCE_GAP_S = 6.0
 LEAK_LOOKBACK = 30  # earlier requests whose text must not reappear in a new one unasked  # speech-time steps older than this belong to an earlier request
+ANSWER_WAIT_S = 90.0  # how long the user's next words count as the answer to a question Pip asked
+QUESTION_MARKS = ("?", "？", "؟")
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
 SPECULATE_MIN_GAP_S = 0.2
 # A plan takes ~0.6 s to its first step. Waiting for one before starting the next left each command acting 1-1.5 s
@@ -597,6 +599,10 @@ class Agent:
         self.stop_requested = False
         self.pending: list[str] = []
         self.last_reply_at: float | None = None
+        # a question Pip asked at the end of a request ("What should the text say?"), the request, and when: the
+        # user's next words are most likely the answer. Taken as a new request on their own, they read as chatter
+        # and were ignored ("Not for me?"), and Pip asked again
+        self.asked: tuple[str, str, float] | None = None
         self.progress: str | None = None  # the planner's checklist of the current (or last) long task
         self.progress_at = 0.0
         self.progress_app: str | None = None  # the app that checklist's work is in
@@ -709,6 +715,12 @@ class Agent:
             self.voice_focus_before = next((line.strip() for line in (ctx.live or "").splitlines()
                                             if line.startswith("Keyboard focus:")), "")  # fmt: skip
         tail += self._voice_done_block()
+        question = self._open_question()
+        if question is not None:
+            asked, request, ago = question
+            tail += (f'\n\nYou asked the user {ago:.0f} s ago: "{asked}" (about their request "{request}"). These '
+                     "words are most likely the answer: finish that request with it, and never ignore them as not "
+                     "meant for you. Only if they plainly ask for something else, do that instead.")
         if final and source == "voice":
             tail += "\n\nThe user has stopped talking: these words are the whole request, not a cut-off sentence."
         elif pause and source == "voice":
@@ -721,6 +733,13 @@ class Agent:
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
                      'Words to find go into it: {"do":"spotlight","query":"…"} (not the browser).')
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None, previews=ctx.previews)
+
+    def _open_question(self) -> tuple[str, str, float] | None:
+        if self.asked is None:
+            return None
+        asked, request, at = self.asked
+        ago = time.monotonic() - at
+        return (asked, request, ago) if ago <= ANSWER_WAIT_S else None
 
     def _open_parts(self, since: float) -> list[str]:
         """The [ ] lines of the checklist written during this task."""
@@ -860,7 +879,9 @@ class Agent:
             await self._maybe_plan(*latest)
 
     async def _start_speculation(self, text: str, pause: bool = False) -> None:
-        if addressing.judge(text) in (addressing.Verdict.NOT_FOR_ME, addressing.Verdict.STOP):
+        verdict = addressing.judge(text)
+        if verdict is addressing.Verdict.STOP or (verdict is addressing.Verdict.NOT_FOR_ME
+                                                  and self._open_question() is None):  # fmt: skip
             return
         if self.speculation is not None and pause and not self.speculation.pause:
             # the user stopped: plan these words as possibly whole, in place of the plan written for "still talking"
@@ -1136,6 +1157,8 @@ class Agent:
             self.speculation = None
         if source == "voice":
             verdict = addressing.judge(task)
+            if verdict is addressing.Verdict.NOT_FOR_ME and self._open_question() is not None:
+                verdict = addressing.Verdict.ASK_PLANNER  # "yes", "ok": the answer to Pip's own question
             self.bus.emit("heard", text=task, verdict=verdict.value)
             if verdict is addressing.Verdict.NOT_FOR_ME:
                 return
@@ -1372,6 +1395,11 @@ class Agent:
                 continue
             if outcome.done is not None and not outcome.failed:
                 self.last_reply_at = time.monotonic()
+                # the request ended on a question: in its done line, or in the last thing it said ("What should the
+                # text say?" then done "Waiting for the text")
+                asked = next((text.strip() for text in [outcome.done, *outcome.said[-1:]]
+                              if text and text.rstrip().endswith(QUESTION_MARKS)), None)  # fmt: skip
+                self.asked = (asked[:200], task[:200], time.monotonic()) if asked else None
                 record.succeeded = outcome.actions > 0
                 summary = outcome.done or "Done"
                 record.outcome = " / ".join([*outcome.said, summary])[:400]
