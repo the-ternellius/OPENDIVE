@@ -58,7 +58,8 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    said, only what its words already allow: open the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the
    address bar (["cmd","l"]), Spotlight ({"do":"spotlight","query":"","enter":false}), the words to type so far
    ({"do":"type","text":"…"}). End with {"check":"the request is not finished"}. The last command is never finished
-   while the user speaks; a send or a delete always waits for the final words. Each new plan is told what was
+   while the user speaks, unless the request says they paused; a send or a delete always waits for the final
+   words. Each new plan is told what was
    already done while the user spoke: go on from it, and when newer words change something done ("no, not
    Telegram, find a video"), fix it in place. Switching to a tab, an app or a window the user names is pressing it
    or opening it, never typing its name. On a type or spotlight step of the command still being said add

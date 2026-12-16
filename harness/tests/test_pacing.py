@@ -12,9 +12,8 @@ class Clock:
 
 
 @pytest.fixture
-def real_budget(monkeypatch):
-    monkeypatch.setattr(pacing, "BUDGET", 5.0)
-    monkeypatch.setattr(pacing, "REFILL_PER_S", 0.8)
+def real_budget():
+    yield
 
 
 def speak(pacer: pacing.Pacer, clock: Clock, words: list[str], wps: float, partials_per_word: int = 2) -> list[int]:
@@ -74,37 +73,35 @@ def test_plans_never_start_closer_than_min_gap(real_budget):
     pacer = pacing.Pacer(clock)
     pacer.planned("open safari")
     clock.now += 0.1
-    now, wait = pacer.decide("open safari, then open notes.", pause=True)
+    now, wait = pacer.decide("open safari, then open notes.")
     assert not now and wait == pytest.approx(pacing.MIN_GAP_S - 0.1)
+    assert pacer.decide("open safari, then open notes.", pause=True)[0]  # a pause is its own event
 
 
-def test_the_budget_runs_out_and_refills(real_budget):
+def test_many_plans_never_hold_back_a_pause(real_budget):
     clock = Clock()
     pacer = pacing.Pacer(clock)
-    text, plans = "a b", 0
-    for _ in range(30):
-        clock.now += pacing.MIN_GAP_S
+    text = "a b"
+    for _ in range(12):  # a long phrase planned every half second
+        clock.now += 0.5
         text += " c d e"
-        now, wait = pacer.decide(text, pause=True)
-        if not now:
-            break
+        assert pacer.decide(text)[0]
         pacer.planned(text)
-        plans += 1
-    assert 6 <= plans <= 12  # pauses every 0.35 s: the first plans go at once, then the budget says wait
-    assert 0.1 < wait < 1.5
-    clock.now += wait
-    assert pacer.decide(text, pause=True)[0]
+    assert pacer.decide(text, pause=True) == (True, None)  # the user stopped: plan now, same words or not
 
 
-def test_after_a_429_the_budget_refills_slower_and_plans_never_overlap(real_budget):
+def test_after_a_429_plans_wait_for_pauses_and_phrase_ends_and_never_overlap(real_budget):
     clock = Clock()
     limited = {"at": 0.0}
     pacer = pacing.Pacer(clock, last_rate_limit=lambda: limited["at"])
     assert pacer.may_overlap()
+    pacer.planned("open safari")
     limited["at"] = clock.now
+    clock.now += 0.5
     assert not pacer.may_overlap()
-    pacer.tokens = 0.0
-    assert pacer.wait_for_token() == pytest.approx(1 / pacing.COOLING_REFILL_PER_S, abs=0.02)
+    assert pacer.decide("open safari and then a new")[0] is False  # new words alone: wait
+    assert pacer.decide("open safari and then a new", pause=True)[0] is True
+    assert pacer.decide("open safari, then a new")[0] is True  # a phrase end
 
 
 def test_a_warm_up_only_when_the_cache_went_cold(real_budget):

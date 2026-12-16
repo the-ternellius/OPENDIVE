@@ -21,6 +21,8 @@ from opendive.planner import Turn
 
 LONG_TERM_FILE = Path.home() / ".opendive" / "memory.md"
 MAX_FACTS = 60
+LOG_TASKS = 30  # earlier tasks in the session log (older ones drop in blocks of LOG_BLOCK)
+LOG_BLOCK = 10
 KEEP_FULL_TASKS = 8  # at least the newest 8 tasks stay verbatim; older ones become one line each ...
 FOLD_BLOCK = 8  # ... folded 8 at a time, so the start of the conversation (a cached prompt prefix) rarely changes
 MAX_DIGEST_CHARS = 2500  # screen digests stored in history are trimmed to this
@@ -39,6 +41,17 @@ class TaskRecord:
         clock = time.strftime("%H:%M", time.localtime(self.started))
         where = f" (in {', '.join(self.apps[:3])})" if self.apps else ""
         return f"[{clock}] user: {self.request[:160]} -> {self.outcome[:200]}{where}"
+
+    def log_line(self) -> str:
+        """One entry of the session log: when, where, what was asked, what came of it, and the steps without their
+        content (what was typed or searched stays with that request)."""
+        clock = time.strftime("%H:%M", time.localtime(self.started))
+        first = next((t.text for t in self.turns if t.role == "user"), "")
+        where = _where(first).strip().strip("()") or (f"in {', '.join(self.apps[:3])}" if self.apps else "")
+        plans = [t.text for t in self.turns if t.role == "assistant"]
+        steps = [_step_gist(line) for plan in plans for line in _actions(plan)][:8]
+        did = f"; steps: {' · '.join(steps)}" if steps else ""
+        return f"[{clock}] {where} | user: {self.request[:160]} -> {self.outcome[:160]}{did}"
 
 
 RESULT_LINES_CHARS = 1500  # the step results of one round, as kept in history
@@ -60,7 +73,11 @@ def _compact(text: str) -> str:
         return f"## Results so far\n{lines}{_where(text)}"
     at = text.find("## User request")
     if at > 0:
-        return text[at:] + _where(text[:at])
+        request = text[at:]
+        for tail in ("\n\nWhile the user was speaking", "\n\nThe user has stopped talking", "\n\nThe user paused here",
+                     "\n\nSpotlight is open now"):
+            request = request.split(tail, 1)[0]
+        return request + _where(text[:at])
     return _trim(text)
 
 
@@ -82,20 +99,27 @@ class SessionMemory:
         self.tasks.append(record)
 
     def history(self) -> list[Turn]:
-        """Prior conversation to put before the new request (alternating user/assistant turns)."""
+        """Prior conversation to put before the new request: a session log with one line per earlier task (when,
+        where, what was asked, what came of it, its steps without their content), then the newest task as it went,
+        for follow-ups ("remove the last word", "write it again"). Earlier plans replayed verbatim were copied as
+        examples: their typed text and pictures reappeared in later, unrelated requests."""
         if not self.tasks:
             return []
-        folded = max(0, (len(self.tasks) - KEEP_FULL_TASKS) // FOLD_BLOCK * FOLD_BLOCK)
-        older, recent = self.tasks[:folded], self.tasks[folded:]
+        *older, newest = self.tasks
         turns: list[Turn] = []
         if older:
-            summary = "\n".join(record.one_line() for record in older)
-            turns += [Turn("user", f"## Earlier in this session (summary)\n{summary}"),
-                      Turn("assistant", '{"say":"Noted."}\n{"done":"noted"}')]  # fmt: skip
-        for record in recent:
-            if not record.turns or record.turns[-1].role != "assistant":
-                record.turns.append(Turn("assistant", f'{{"done":{_json(record.outcome)}}}'))
-            turns.extend(record.turns)
+            # blocks of LOG_BLOCK tasks: a full block never changes again, so the prompt cache keeps it; the oldest
+            # blocks drop whole once the log is longer than LOG_TASKS
+            start = max(0, (len(older) - LOG_TASKS + LOG_BLOCK - 1) // LOG_BLOCK * LOG_BLOCK)
+            for at in range(start, len(older), LOG_BLOCK):
+                lines = "\n".join(record.log_line() for record in older[at:at + LOG_BLOCK])
+                head = ("## Earlier in this session (oldest first; what was asked, where and what came of it. Its "
+                        "content belongs to those requests: reuse it only when the user points back)\n"
+                        if at == start else "## Earlier in this session, continued\n")  # fmt: skip
+                turns += [Turn("user", head + lines), Turn("assistant", '{"done":"noted"}')]
+        if not newest.turns or newest.turns[-1].role != "assistant":
+            newest.turns.append(Turn("assistant", f'{{"done":{_json(newest.outcome)}}}'))
+        turns.extend(newest.turns)
         return turns
 
     def clear(self) -> None:
@@ -160,7 +184,27 @@ def _without_typed_text(line: str) -> str:
         item["query"], changed = "…", True
     if item.get("do") == "open_url" and isinstance(item.get("url"), str) and ("?" in item["url"] or "#" in item["url"]):
         item["url"], changed = re.split(r"[?#]", item["url"], maxsplit=1)[0] + "?…", True
+    for key in ("target", "fallback"):
+        if isinstance(item.get(key), str) and len(item[key].split()) > 3:
+            item[key], changed = "…", True  # a control is named in a few words; more is content (a reminder, a chat)
     return json.dumps(item, ensure_ascii=False) if changed else line
+
+
+def _step_gist(line: str) -> str:
+    try:
+        item = json.loads(_without_typed_text(line))
+    except ValueError:
+        return "?"
+    if not isinstance(item, dict):
+        return "?"
+    kind = str(item.get("do", "?"))
+    handle = item.get("app") or item.get("keys") or item.get("target") or ""
+    if isinstance(handle, list):
+        handle = "+".join(str(k) for k in handle)
+    handle = str(handle)
+    if len(handle.split()) > 3:
+        handle = "…"  # a long target is content (a reminder's text, a chat's name), not a control
+    return f"{kind} {handle[:30]}".strip()
 
 
 def _title(plan: str) -> str | None:
@@ -171,7 +215,8 @@ def _title(plan: str) -> str | None:
             with contextlib.suppress(ValueError):
                 title = json.loads(line).get("title")
                 if isinstance(title, str) and title.strip():
-                    return " ".join(title.split())[:60]
+                    words = title.split()
+                    return " ".join(words if len(words) <= 3 else words[:2])[:40]  # the kind of task, not its topic
     return None
 
 

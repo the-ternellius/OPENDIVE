@@ -363,26 +363,16 @@ async def test_speculation_is_dropped_when_the_final_differs():
 
 
 async def test_a_phrase_cut_off_by_a_pause_joins_the_next_one():
-    agent, desktop, planner, events, _ = make([['{"title":"Video"}', '{"say":"Opening it"}', '{"done":"ok"}']])
-    await agent.submit("Nice, could you please open the", "voice")
-    assert agent.running is None and planner.calls == 0  # waits for the rest instead of guessing
-    assert any(e["type"] == "heard" and e["verdict"] == "waiting" for e in events)
+    agent, desktop, planner, events, _ = make([
+        ['{"ignore":"the request is cut off mid-sentence"}'],
+        ['{"title":"Video"}', '{"say":"Opening it"}', '{"done":"ok"}'],
+    ])
+    await agent.submit("Nice, could you please open the", "voice")  # no word list: the planner tells it is cut off
+    await agent.running
     await agent.submit("first video", "voice")
     await agent.running
-    assert planner.calls == 1
-    request = planner.seen_turns[0][-1].text
-    assert "Nice, could you please open the first video" in request
-
-
-async def test_a_cut_off_phrase_goes_alone_when_nothing_follows(monkeypatch):
-    import opendive.agent as agent_module
-
-    monkeypatch.setattr(agent_module, "FRAGMENT_WAIT_S", 0.05)
-    agent, desktop, planner, events, _ = make([['{"title":"Open"}', '{"say":"Which app?"}', '{"done":"asked"}']])
-    await agent.submit("could you open the", "voice")
-    await asyncio.sleep(0.15)
-    await agent.running
-    assert planner.calls == 1
+    assert planner.calls == 2
+    assert "Nice, could you please open the first video" in planner.seen_turns[1][-1].text
 
 
 async def test_partial_transcripts_are_planned_a_few_times_a_second_not_on_every_word():
@@ -1704,7 +1694,7 @@ async def test_every_way_of_opening_spotlight_is_one_step():
     assert calls == [""] and not any(w == "key cmd+space" for _, w in desktop.log)
 
 
-async def test_a_press_that_changes_nothing_on_screen_is_clicked_for_real_then_fails():
+async def test_a_press_that_changes_nothing_on_screen_is_reported_not_clicked_again():
     from opendive.plan import Action
 
     agent, desktop, *_ = make([])
@@ -1720,8 +1710,8 @@ async def test_a_press_that_changes_nothing_on_screen_is_clicked_for_real_then_f
     agent.executor.hand = StillScreen(desktop, changes=lambda n: False)
     agent.executor.reset([desktop.send])
     result = await agent.executor.run(Action("press", {"target": "Send", "count": 1}), "Finder")
-    assert not result.ok and "nothing on screen changed" in result.detail, result.detail  # the planner looks again
-    assert [what for _, what in desktop.log][-2:] == ["press Send", "click 130.0,112.0"]
+    assert result.ok and "nothing visible changed" in result.detail, result.detail  # the next look decides
+    assert [what for _, what in desktop.log] == ["press Send"]  # one step, one physical action
 
 
 async def test_an_ignore_written_while_the_user_talked_is_not_the_answer_to_the_final_words():
@@ -1900,3 +1890,58 @@ async def test_a_page_opens_in_the_browser_the_user_works_in_not_the_default_one
     agent.executor.work_app = "Safari"
     await agent.executor.run(Action("open_url", {"url": "https://example.com"}), "Notes")
     assert opened == ["Safari", "Safari"]
+
+
+async def test_a_pause_plans_the_same_words_again_and_its_whole_command_runs():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Reminders"}', '{"do":"type","text":"milk","enter":true}',
+         '{"check":"the request is not finished"}'],
+        ['{"do":"open_app","app":"Reminders"}', '{"do":"type","text":"milk","enter":true}', '{"done":"created"}'],
+    ])
+    await agent.speculate("create the reminder milk")
+    await asyncio.sleep(0.3)
+    assert [w for _, w in desktop.log] == ["open Reminders", "type milk"]  # still talking: no Enter yet
+    await agent.speculate("create the reminder milk", pause=True)
+    await asyncio.sleep(0.3)
+    assert planner.calls == 2 and "The user paused here" in planner.seen_turns[-1][-1].text
+    # the whole command during the pause: Enter now, and the words are not typed a second time
+    assert [w for _, w in desktop.log] == ["open Reminders", "type milk", "key enter"]
+
+
+async def test_a_plan_ending_not_finished_is_not_replayed_for_the_final_words():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Calendar"}', '{"check":"the request is not finished"}'],
+        ['{"do":"press","target":"Send"}', '{"done":"added on Friday"}'],
+    ])
+    await agent.speculate("put it on friday")
+    await asyncio.sleep(0.3)
+    await agent.submit("put it on friday", "voice")
+    await agent.running
+    assert planner.calls == 2 and "stopped talking" in planner.seen_turns[-1][-1].text  # planned afresh, one round
+
+
+def test_text_typed_in_earlier_tasks_is_not_in_history_but_the_newest_task_is():
+    from opendive.memory import SessionMemory, TaskRecord
+    from opendive.planner import Turn
+
+    memory = SessionMemory()
+    for index, words in enumerate(["a picture of a red fox", "buy milk tomorrow", "call Anna at five"]):
+        memory.add(TaskRecord(request=f"request {index}", turns=[
+            Turn("user", f'## Screen\nFrontmost app: Notes - window "Notes"\n\n## User request\nVoice: request {index}'),
+            Turn("assistant", f'{{"do":"type","text":"{words}","enter":true}}\n{{"done":"ok"}}'),
+        ], outcome="ok"))
+    kept = "\n".join(t.text for t in memory.history())
+    assert "red fox" not in kept and "buy milk" not in kept  # earlier content stays with its request
+    assert "call Anna at five" in kept  # the newest task as it went: "remove the last word" still works
+    assert "steps: type" in kept and 'Frontmost app: Notes - window "Notes"' in kept
+
+
+async def test_live_text_continued_with_only_its_rest_is_not_wiped():
+    from opendive.plan import Action
+
+    agent, desktop, *_ = make([])
+    agent.executor.live_typed = "buy"
+    await agent.executor.run(Action("type", {"text": " milk", "enter": False, "replace": True}), "Finder")
+    assert [w for _, w in desktop.log] == ["type  milk"] and agent.executor.live_typed == "buy milk"
+    await agent.executor.run(Action("type", {"text": "eggs", "enter": False, "replace": True}), "Finder")
+    assert agent.executor.live_typed == "eggs"  # a real correction still replaces

@@ -744,9 +744,9 @@ class Executor:
         element = await lookup
         if element is not None and element.center is not None:
             x, y = element.center
+            before = self._screen_mark(element)  # before Pip's own cursor flies in: it must not count as a change
             self._cursor(x, y, "click")
             real_click = getattr(self.desktop, "prefers_real_click", lambda e: False)
-            before = self._screen_mark(element)
             value_of = getattr(self.desktop, "current_value", None)
             value_before = None
             with contextlib.suppress(Exception):
@@ -767,22 +767,10 @@ class Executor:
                         return pressed + (f" (now {value_after})" if changed else "")
                 if before is None or await self._screen_changed(before):
                     return pressed
-                # the app took the press and nothing happened: a control with a similar name ("Chats" for "All
-                # chats"), or an app that ignores accessibility presses. What the user sees decides: the target's
-                # words on screen, else a real click on the element
-                seen = await asyncio.to_thread(self._text_target, a)
-                if seen is not None and (abs(seen[0] - x) > 12 or abs(seen[1] - y) > 12):
-                    detail = await asyncio.to_thread(self._click_text, a, *seen)
-                    return f"{pressed}, but nothing on screen changed; {detail}"
-                again = self._screen_mark(element)
-                await asyncio.to_thread(self.desktop.click, x, y, "left", 1)
-                if again is None or await self._screen_changed(again):
-                    return f"{pressed}, but nothing on screen changed; clicked it at {round(x)},{round(y)}, which did"
-                # pressed and clicked, and the screen stayed the same: most likely not the thing the user meant.
-                # Failing here makes the planner look again rather than report a done that did not happen
-                raise StepFailed(f'{pressed} and clicked it at {round(x)},{round(y)}, but nothing on screen changed: '
-                                 f'it is probably not "{a["target"]}" as the user sees it. Find it in the screenshot '
-                                 "and click it there (sx/sy)")
+                # one step, one physical action: a second click (to make sure) undid toggles and pressed already
+                # selected rows twice. Say what was seen and let the next look decide
+                return (f"{pressed}, but nothing visible changed: if it was not the control the user meant, find that "
+                        "in the screenshot and click it there (sx/sy)")
             await asyncio.to_thread(self.desktop.click, x, y, "left", a["count"])
             self.elements = []
             return f'clicked {element.short_role} "{element.label}" at {round(x)},{round(y)}'
@@ -1468,6 +1456,10 @@ class Executor:
             # common start, erase the rest with backspace, type the new end). Selecting all first, as before, would
             # have wiped a whole note or document when the field was not a fresh one.
             old, wanted = self.live_typed, a["text"]
+            if old and wanted[:1].isspace() and not wanted.lstrip().startswith(old.strip()[:1] or "\0"):
+                # " milk" after "buy": a continuation of what is there, not a replacement (a plan written after
+                # the first words were typed sometimes gives only the rest)
+                wanted = old.rstrip() + wanted
             keep = 0
             while keep < min(len(old), len(wanted)) and old[keep] == wanted[keep]:
                 keep += 1

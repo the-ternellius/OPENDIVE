@@ -24,12 +24,3 @@ def _fresh_text_reading(monkeypatch):
     from opendive import text_finder
 
     monkeypatch.setattr(text_finder, "_read_cached", lambda part, where: text_finder.read(part))
-
-
-@pytest.fixture(autouse=True)
-def _ample_request_budget(monkeypatch):
-    """Agent tests check what plans do; the request budget has its own tests (test_pacing.py)."""
-    from opendive import pacing
-
-    monkeypatch.setattr(pacing, "BUDGET", 1000.0)
-    monkeypatch.setattr(pacing, "REFILL_PER_S", 1000.0)

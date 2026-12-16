@@ -69,11 +69,12 @@ def test_the_same_screen_is_recognised_through_a_moved_cursor_but_not_a_new_wind
     assert reused.image == base.image and reused.stable == base.stable
 
 
-def test_old_tasks_are_folded_eight_at_a_time_so_the_prefix_stays_put():
+def test_the_session_log_grows_in_blocks_so_the_prefix_stays_put():
     memory = SessionMemory()
-    starts = []
-    for index in range(20):
+    firsts = []
+    for index in range(25):
         memory.add(TaskRecord(f"task {index}", [Turn("user", f"## User request\ntask {index}")], "ok"))
-        starts.append(memory.history()[0].text)
-    assert len(set(starts[:15])) == 1  # up to 15 tasks: nothing folded, the first turn never changes
-    assert len(set(starts[15:])) == 1 and "Earlier in this session" in starts[15]
+        firsts.append(memory.history()[0].text)
+    assert "task 0" in firsts[11] and "task 9" in firsts[11] and "task 10" not in firsts[11]
+    assert len(set(firsts[11:])) == 1  # once ten earlier tasks fill the first block, it never changes again
+    assert memory.history()[-1].text == '{"done":"ok"}' and "task 24" in memory.history()[-2].text  # newest as it went
