@@ -421,6 +421,15 @@ def _select(element: Any, start: int, length: int) -> bool:
 TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
 
 
+def focused_is_secure() -> bool:
+    """Whether the keyboard focus is in a password field (AXSecureTextField): nothing is ever typed or pasted there.
+    Safari's "Private Browsing Is Locked" screen once took a typed URL in its password field."""
+    element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    if element is None:
+        return False
+    return "AXSecureTextField" in (str(_attr(element, "AXRole") or ""), str(_attr(element, "AXSubrole") or ""))
+
+
 def focused_takes_text() -> bool | None:
     """Whether what has the keyboard focus takes typed text: True for a text field (or anything with a settable
     value), False when nothing in focus is reported or it is plainly no field (Blender draws its own console: typed

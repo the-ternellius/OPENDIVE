@@ -1277,7 +1277,17 @@ class Executor:
                              f'"{target[:80]}" is within {SNAP_PT} pt: nothing was clicked; look again')  # fmt: skip
         return x, y, ""  # nothing to check against (a canvas, a game), or the planner insisted after looking again
 
+    async def _refuse_password_field(self) -> None:
+        secure = getattr(self.desktop, "focused_is_secure", None)
+        is_secure = False
+        with contextlib.suppress(Exception):
+            is_secure = bool(await asyncio.to_thread(secure)) if secure is not None else False
+        if is_secure:
+            raise StepFailed("the keyboard focus is in a password field: nothing was typed. Pip never types or pastes "
+                             "into password fields; the user enters passwords themselves")  # fmt: skip
+
     async def do_type(self, a: dict) -> str:
+        await self._refuse_password_field()
         pace = self.settings.pace
         if a.get("replace"):
             # words typed live while the user spoke: change only what Pip itself typed, by the difference (keep the
@@ -1349,6 +1359,7 @@ class Executor:
         return "; the focused field does NOT show it: the caret was likely elsewhere - look before going on"
 
     async def do_paste(self, a: dict) -> str:
+        await self._refuse_password_field()
         await asyncio.to_thread(self.desktop.paste_text, a["text"])
         if a["enter"]:
             await asyncio.to_thread(self.desktop.press_keys, ["enter"])

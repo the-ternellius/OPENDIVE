@@ -1378,3 +1378,14 @@ async def test_the_keyboard_layout_and_status_icons_stay_untouched_unless_asked(
     assert not result.ok and "menu bar icon" in result.detail
     result = await agent.executor.run(parse_item({"do": "click", "x": 1194, "y": 16, "outside": True}), "Finder")
     assert result.ok  # the user asked about it
+
+
+async def test_nothing_is_ever_typed_or_pasted_into_a_password_field():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    desktop.focused_is_secure = lambda: True
+    for step in ({"do": "type", "text": "excalidraw.com", "enter": True}, {"do": "paste", "text": "hello"}):
+        result = await agent.executor.run(parse_item(step), "Finder")
+        assert not result.ok and "password field" in result.detail
+    assert desktop.log == []
