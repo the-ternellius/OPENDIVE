@@ -112,9 +112,9 @@ CLICKING_KINDS = frozenset({"pointer", "click"})  # steps that press at a place
 # steps that act on whatever app is in front: each is checked against the app the plan was made for first. Keys and
 # text once went to Safari during a Blender task (Cmd+N opened a Safari window): a keystroke lands in the front app,
 # not in the one the planner looked at.
-FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press"}
+FRONT_APP_KINDS = CLICKING_KINDS | {"paste", "key", "type", "menu", "press", "game"}
 SELF_APP_NAMES = frozenset({"OPENDIVE"})
-MOUSE_KINDS = frozenset({"pointer", "click", "scroll"})  # steps that move or use the mouse
+MOUSE_KINDS = frozenset({"pointer", "click", "scroll", "game"})  # steps that move or use the mouse
 
 
 class _OwnPids:
@@ -344,7 +344,8 @@ class Executor:
         if action.kind in FRONT_APP_KINDS and frontmost and not action.args.get("outside"):
             front = await asyncio.to_thread(self.desktop.frontmost_app)
             if front is not None and front.name != frontmost and front.name not in SELF_APP_NAMES:
-                done = {"type": "typed", "paste": "pasted", "key": "pressed", "menu": "chosen"}.get(action.kind, "clicked")
+                done = {"type": "typed", "paste": "pasted", "key": "pressed", "menu": "chosen",
+                        "game": "played"}.get(action.kind, "clicked")  # fmt: skip
                 return StepResult(False, f"{front.name} is in front, not {frontmost}: nothing was {done} (the screen "
                                          "is not the one this step was planned on)")  # fmt: skip
         if self.stopped.is_set():
@@ -552,6 +553,26 @@ class Executor:
         detail = await self.player(a["goal"], a["seconds"], a["keys"], self.stopped)
         self.elements = []
         return detail
+
+    async def do_game(self, a: dict) -> str:
+        """The game hand (opendive/game_hand.py): the Open-P2P policy plays the app in front from its live frames
+        until the time is up, the user takes the mouse or keyboard, Esc, or another app comes to the front."""
+        from opendive import game_hand
+
+        self.pointer_interrupted.clear()
+        self.bus.emit("cursor", action="idle")  # the real pointer is the game's: no overlay pointer chasing it
+        try:
+            report = await asyncio.to_thread(game_hand.play, a["seconds"], self.stopped, desktop=self.desktop,
+                                             hand=self.hand, user_mouse=self.user_mouse,
+                                             interrupted=self.pointer_interrupted if self.user_mouse else None)  # fmt: skip
+        except game_hand.GameHandUnavailable as error:
+            raise StepFailed(f"game hand: {error}") from error
+        self.elements = []
+        if self.stopped.is_set():
+            raise StepFailed("stopped")
+        if report.steps == 0:
+            raise StepFailed(f"the game hand did not play: {report.reason}" + (f" ({report.error})" if report.error else ""))
+        return report.summary()
 
     async def do_hold(self, a: dict) -> str:
         await asyncio.to_thread(self.desktop.hold_keys, a["keys"], a["seconds"], self.stopped)

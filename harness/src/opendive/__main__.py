@@ -6,6 +6,10 @@
   opendive run "task" --dry-run  plan only (nothing touches the screen): measures planner speed
   opendive dexter-server         start the Dexter-1 server on this Mac (MLX)
   opendive doctor                check permissions, planner credentials and the Dexter-1 server
+  opendive game --seconds 30     the game hand (Open-P2P) plays the game you switch to within 3 s, then a report
+  opendive game --bench 300      time the game hand's policy on a dummy frame (nothing is captured or pressed)
+  opendive game-hand-server      run the game hand's policy process in the foreground (torch, in its own env)
+  opendive game-hand-weights     convert (or --download) the Open-P2P checkpoint into ~/.opendive/models/open-p2p
 """
 
 from __future__ import annotations
@@ -192,6 +196,20 @@ def _dexter_server(port: int) -> int:
     return 0
 
 
+def _run_policy_env(module: str, args: list[str], extra: tuple[str, ...] = ()) -> int:
+    """Run one of opendive.p2p's torch modules in the game hand's own uv environment, in the foreground."""
+    from opendive import game_hand
+
+    try:
+        command = game_hand.server_command(*args, module=module, extra=extra)
+    except game_hand.GameHandUnavailable as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("starting:", " ".join(command), file=sys.stderr)
+    os.execvpe(command[0], command, game_hand.server_env())
+    return 0
+
+
 def _doctor(settings: Settings) -> int:
     ok = True
 
@@ -256,6 +274,21 @@ def main() -> None:
     p_bench.add_argument("--seconds", type=float, default=60)
     p_bench.add_argument("--clock", choices=("command", "paint", "flush"), default="command",
                          help="command: Nexting's timing; paint: Rikinshah787's; flush: AshtonVaughan's")
+    p_game = sub.add_parser("game", help="the game hand (Open-P2P) plays the game in front, then reports")
+    p_game.add_argument("--seconds", type=float, default=30.0)
+    p_game.add_argument("--countdown", type=float, default=3.0, help="seconds to switch to the game")
+    p_game.add_argument("--mouse-scale", type=float, help="policy pixels to points (default 1, or OPENDIVE_GAME_MOUSE_SCALE)")
+    p_game.add_argument("--any-app", action="store_true", help="play even if the app in front did not change")
+    p_game.add_argument("--bench", type=int, metavar="STEPS", help="only time the policy on a dummy frame")
+    p_game_server = sub.add_parser("game-hand-server", help="the game hand's policy process, in the foreground")
+    p_game_server.add_argument("--bench", type=int, metavar="STEPS", help="time the policy in its process, then exit")
+    p_game_server.add_argument("--idle-exit", type=float, default=0.0, help="exit after this long without a game")
+    p_game_server.add_argument("--dtype", choices=("bf16", "fp32"), default="bf16")
+    p_game_server.add_argument("--no-compile", action="store_true")
+    p_weights = sub.add_parser("game-hand-weights", help="the Open-P2P checkpoint -> ~/.opendive/models/open-p2p")
+    p_weights.add_argument("--checkpoint", help="the upstream .ckpt (default: the Hugging Face cache)")
+    p_weights.add_argument("--download", action="store_true", help="fetch the checkpoint from Hugging Face first (2.2 GB)")
+    p_weights.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -296,6 +329,31 @@ def main() -> None:
             from opendive import bench
 
             code = bench.run(args.seconds, args.clock)
+        case "game":
+            from opendive import game_hand
+
+            if args.bench:
+                try:
+                    print(game_hand.bench(args.bench))
+                    code = 0
+                except game_hand.GameHandUnavailable as error:
+                    print(f"game hand: {error}", file=sys.stderr)
+                    code = 1
+            else:
+                scale = args.mouse_scale if args.mouse_scale is not None else game_hand.MOUSE_SCALE
+                code = game_hand.cli(args.seconds, args.countdown, scale, args.any_app)
+        case "game-hand-server":
+            from opendive import p2p
+
+            server_args = ["--socket", str(p2p.SOCKET), "--weights", str(p2p.WEIGHTS), "--dtype", args.dtype]
+            server_args += ["--idle-exit", f"{args.idle_exit:g}"] if args.idle_exit else []
+            server_args += ["--bench", str(args.bench)] if args.bench else []
+            server_args += ["--no-compile"] if args.no_compile else []
+            code = _run_policy_env("opendive.p2p.server", server_args)
+        case "game-hand-weights":
+            weights_args = (["--checkpoint", args.checkpoint] if args.checkpoint else []) + \
+                (["--download"] if args.download else []) + (["--force"] if args.force else [])  # fmt: skip
+            code = _run_policy_env("opendive.p2p.convert", weights_args, ("huggingface_hub",) if args.download else ())
         case _:
             code = 2
     sys.exit(code)

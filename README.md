@@ -97,6 +97,6 @@ Risky steps wait for your confirmation, flagged by the planner and by an indepen
 
 ## Credits and license
 
-Dexter-1 is by Steelman Labs (Apache-2.0). OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Pip, the palette and the cursor are OPENDIVE's own.
+Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OPENDIVE's own re-implementation of its inference; its weights are downloaded separately. OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Pip, the palette and the cursor are OPENDIVE's own.
 
 OPENDIVE is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.
