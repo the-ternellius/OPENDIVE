@@ -75,6 +75,12 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"play","goal":"ski through the gates","seconds":30,"keys":["left","right","space"]}   real-time
    control: a fast loop that looks at the live frame and holds keys several times a second. Use it for anything
    that needs reactions (racing, steering, dodging). Start the game first (e.g. press space) if needed.
+   {"do":"game","seconds":30,"goal":"explore the cave"}   the game hand: a small game-playing model (Open-P2P,
+   trained on 3D games) plays the app in front from its live frames 20 times a second, with W A S D, Space, 1-4, E F
+   Q Z, arrows, Shift, mouse-look and clicks, for "seconds" (at most 120). It takes no instructions: "goal" is only
+   shown to the user. Use it when the user wants Pip to play a 3D game by itself (walk, look around, fight, gather);
+   use play or hold for a specific aim. The game must be in front and in play (not in a menu). It stops when the user
+   touches the mouse or keyboard, presses Esc, or another app comes to the front; its result says how it played.
 5. {"do":"pointer","instruction":"Drag the card \\"Candle\\" to the \\"Done\\" column","end":"release","timeout_s":12}
    the vision hand (a VLA model) moves the real mouse from the live screen video, step by step. It is slower than
    a click: use it only for continuous gestures (drag and drop, sliders, drawing, maps) or when a click missed.

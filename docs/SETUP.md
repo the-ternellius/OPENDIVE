@@ -52,6 +52,22 @@ It picks the language pack for your macOS languages (English + Russian + Ukraini
 
 `./scripts/setup-ane.sh` builds a small Core ML bridge and converts Dexter-1's vision tower for your display into `~/.opendive/ane` (a few minutes, once). The Dexter server then encodes frames on the Neural Engine, ~87 ms instead of ~200 ms on a base M3, which makes the first step of every pointer action about 25 % faster.
 
+## Game hand: Open-P2P (optional)
+
+```bash
+cd harness
+uv run opendive game-hand-weights --download   # once: the 150M checkpoint (2.2 GB, MIT) -> ~/.opendive/models/open-p2p
+uv run opendive game --bench 300               # the policy's step time on a dummy frame (nothing is pressed)
+uv run opendive game --seconds 30              # switch to the game within 3 s; it plays, then prints a report
+```
+
+The policy runs in its own process, in an environment uv builds on first use (torch 2.15, Python 3.12; about a minute,
+then 10-15 s to load and compile). The harness starts it when needed and it exits after 15 minutes without a game;
+`opendive game-hand-server` runs it in the foreground instead (log: `~/Library/Logs/OPENDIVE/game-hand-server.log`).
+The terminal (or OPENDIVE) needs Accessibility and Screen Recording. The game must be on the main display, in a
+window or full screen. Mouse moves are the policy's raw pixel deltas; `--mouse-scale` (or
+`OPENDIVE_GAME_MOUSE_SCALE`) scales them to the game's sensitivity.
+
 ## Settings window (menu bar → Settings…)
 
 In Pip's menu in the menu bar, choose **Settings…** (⌘,):

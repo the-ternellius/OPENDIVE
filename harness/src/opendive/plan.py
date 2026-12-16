@@ -15,6 +15,7 @@ from typing import Any
 MAX_WAIT_S = 10.0
 MAX_POINTER_TIMEOUT_S = 60.0
 MAX_REPEAT_S = 600.0
+MAX_GAME_S = 120.0  # one game hand step; the game hand itself caps any run at game_hand.MAX_SECONDS
 MAX_SCROLL = 30
 SHAPES = ("circle", "box", "arrow", "label", "underline", "highlight", "text", "line")
 COLORS = ("coral", "red", "yellow", "green", "blue", "purple", "teal", "white", "black")
@@ -223,6 +224,9 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
             keys = [k.lower() for k in raw.get("keys", ["left", "right", "up", "down", "space"]) if isinstance(k, str)]
             return {"goal": _text(raw, "goal", limit=300), "seconds": _number(raw, "seconds", 20, 1, 120),
                     "keys": keys or ["left", "right", "space"]}
+        case "game":  # the game hand (opendive/game_hand.py): a game-playing policy on the live frames
+            return {"goal": _text(raw, "goal", required=False, limit=300) or "",
+                    "seconds": _number(raw, "seconds", 30, 1, MAX_GAME_S)}  # fmt: skip
         case "hold":
             keys = [k.lower() for k in _str_list(raw, "keys")]
             return {"keys": keys, "seconds": _number(raw, "seconds", 0.5, 0.05, MAX_WAIT_S)}
@@ -323,6 +327,7 @@ ACTION_KINDS = (
     "focus_window",
     "arrange_window",
     "play",
+    "game",
     "hold",
     "annotate",
     "clear_annotations",
@@ -448,6 +453,8 @@ def describe(action: Action) -> str:
             return f"Wait for “{_short(what)}”"
         case "play":
             return f"Play: {_short(a['goal'])}"
+        case "game":
+            return f"Game hand: {_short(a['goal'])}" if a["goal"] else f"Game hand for {a['seconds']:g} s"
         case "annotate":
             return f"Mark {_short(a.get('target') or a.get('text') or 'area')}"
         case "clear_annotations":
