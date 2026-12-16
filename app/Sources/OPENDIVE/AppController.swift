@@ -295,6 +295,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             rebuildMenu()
         case "brains":
             if let current = event["current"] as? String { state.brain = current }
+            if let escalate = event["escalate"] as? [String: Any] {
+                if let current = escalate["current"] as? String { state.escalateModel = current }
+                state.escalateOptions = (escalate["options"] as? [[String: Any]] ?? []).compactMap { m in
+                    guard let id = m["id"] as? String else { return nil }
+                    return ModelOption(id: id, label: m["label"] as? String ?? id, note: m["note"] as? String ?? "")
+                }
+            }
             if let items = event["items"] as? [[String: Any]] {
                 state.brains = items.compactMap { item in
                     guard let id = item["id"] as? String, let label = item["label"] as? String else { return nil }
@@ -535,6 +542,9 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self?.defaults.set(action, forKey: "actionSpeed")
                 self?.link.send(["type": "settings", "model_speed": model, "action_speed": action])
                 self?.rebuildMenu()
+            },
+            setEscalate: { [weak self] model in
+                self?.link.send(["type": "settings", "escalate_model": model])
             },
             setDexter: { [weak self] url in
                 self?.link.send(["type": "configure", "dexter_url": url.trimmingCharacters(in: .whitespaces)])

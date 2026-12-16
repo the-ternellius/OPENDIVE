@@ -155,7 +155,7 @@ class AnthropicPlanner:
         self.name = f"anthropic:{settings.model}"
         # after a failed step the replan goes to a stronger model (slower to start, but a wrong replan costs a whole
         # extra round); OPENDIVE_ESCALATE_MODEL=off keeps every round on the chosen model
-        escalate = os.environ.get("OPENDIVE_ESCALATE_MODEL", ESCALATE_MODEL)
+        escalate = os.environ.get("OPENDIVE_ESCALATE_MODEL") or settings.escalate_model or ESCALATE_MODEL
         self.escalate_model = None if escalate in ("", "off", "0", settings.model) else escalate
 
     def system(self) -> list[dict]:

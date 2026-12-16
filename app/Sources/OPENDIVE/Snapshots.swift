@@ -122,6 +122,7 @@ extension Snapshots {
         state.vlaStatus = "ready"
         state.dexterURL = "ws://127.0.0.1:8765/ws"
         let actions = SettingsActions(useBrain: { _, _, _ in }, checkBrain: { _, _, _ in }, setSpeeds: { _, _ in },
+                                      setEscalate: { _ in },
                                       setDexter: { _ in }, setVoice: { _, _ in }, setShortcut: { _ in },
                                       setLiveKey: { _ in }, setLive: { _ in })
         let host = NSHostingView(rootView: SettingsView(state: state, actions: actions))

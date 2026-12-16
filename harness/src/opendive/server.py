@@ -11,6 +11,7 @@ All coordinates are global screen points, origin top-left of the main display.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import base64
 import contextlib
 import json
@@ -166,7 +167,7 @@ class LinkServer:
         except Exception:  # noqa: BLE001
             return {"accessibility": None, "screen_recording": None}
 
-    async def debug_look_cost(self, sizes: list[int], repeats: int) -> None:
+    async def debug_look_cost(self, sizes: list[int], repeats: int, strong: bool = False) -> None:
         """How long the planner takes to its first token for one look, by the screenshot's longest side: the same
         screen and request, sizes interleaved, a fresh nonce per request so no screenshot is served from the cache."""
         import statistics
@@ -186,14 +187,18 @@ class LinkServer:
                 turn = Turn("user", head + tail, frames[size], head=len(head))
                 started = time.monotonic()
                 first = None
-                with contextlib.suppress(Exception):
-                    async for _chunk in agent.planner.stream([turn], agent.settings.model_speed, StreamResult()):
+                try:
+                    async for _chunk in agent.planner.stream([turn], agent.settings.model_speed, StreamResult(),
+                                                             strong=strong):  # fmt: skip
                         if first is None:
                             first = time.monotonic() - started
+                except Exception as error:  # noqa: BLE001 - reported, so a refused model setting shows
+                    log.warning("look cost request failed: %s", error)
                 if first is not None:
                     timings[size].append(first * 1000)
         report = {size: {"median_ms": round(statistics.median(v)) if v else None, "runs": [round(x) for x in v],
                          "jpeg_kb": round(len(frames[size] or b"") / 1024)} for size, v in timings.items()}  # fmt: skip
+        report["model"] = getattr(agent.planner, "escalate_model", None) if strong else agent.settings.model
         log.info("look cost by screenshot size: %s", report)
         self.bus.emit("debug_look_cost", report=report)
 
@@ -413,8 +418,13 @@ class LinkServer:
 
     def apply_settings(self, message: dict) -> None:
         settings = self.settings.with_speeds(message.get("model_speed"), message.get("action_speed"))
+        escalate = message.get("escalate_model")
+        if escalate is not None:
+            if escalate not in {m.id for m in brains.ESCALATE_OPTIONS}:
+                raise ValueError(f"unknown model for hard steps {escalate!r}")
+            settings = replace(settings, escalate_model=escalate)
         brains.remember_settings(self.store, model_speed=message.get("model_speed"),
-                                 action_speed=message.get("action_speed"))  # fmt: skip
+                                 action_speed=message.get("action_speed"), escalate_model=escalate)  # fmt: skip
         self._use(settings)
         self.bus.emit("status", **self.status())
 
@@ -424,7 +434,8 @@ class LinkServer:
         self.settings = settings
         self.agent.settings = settings
         self.agent.executor.settings = settings
-        planner_keys = ("provider", "model", "model_fastest", "base_url", "api_key", "reasoning_effort", "vision", "effort")
+        planner_keys = ("provider", "model", "model_fastest", "base_url", "api_key", "reasoning_effort", "vision", "effort",
+                        "escalate_model")
         if not self.demo and any(getattr(old, k) != getattr(settings, k) for k in planner_keys):
             self.agent.planner = make_planner(settings)
             self.agent.prefetched = None
@@ -527,7 +538,7 @@ class LinkServer:
                 log.info("app: %s", str(message.get("text", ""))[:500])
             case "debug_look_cost":  # the planner's first token by screenshot size (requests only; nothing on screen)
                 asyncio.create_task(self.debug_look_cost([int(v) for v in message.get("sizes", [1280, 1024, 768])],
-                                                         int(message.get("repeats", 4))))  # fmt: skip
+                                                         int(message.get("repeats", 4)), bool(message.get("strong"))))
             case "debug_scroll_areas":  # geometry only: where scroll steps would aim in an app's focused window
                 asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
             case "debug_context":

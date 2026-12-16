@@ -190,10 +190,19 @@ def current_id(settings: Settings) -> str:
     return "claude" if settings.provider == "anthropic" else "custom"
 
 
+ESCALATE_OPTIONS = (
+    ModelOption("claude-sonnet-5-5", "Sonnet 5.5", "Answers at once (thinking off): hard steps without a pause."),
+    ModelOption("claude-opus-5-5", "Opus 5.5", "Thinks before it answers (2-30 s): the deepest, with a visible pause."),
+    ModelOption("off", "Off", "Every round on the main model."),
+)
+
+
 def apply(settings: Settings, store: Store) -> Settings:
     """Overlay the saved brain choice (if any) and other saved settings on env-based settings."""
     data = store.load()
     brain_id = data.get("brain")
+    if data.get("escalate_model"):
+        settings = replace(settings, escalate_model=data["escalate_model"])
     if "dexter_url" in data:
         url = data["dexter_url"]
         settings = replace(settings, dexter_url=url or None)
@@ -245,6 +254,8 @@ def describe(settings: Settings, store: Store) -> dict[str, Any]:
     """What the Settings window shows. Never includes key values."""
     models = store.load().get("models") or {}
     return {
+        "escalate": {"current": settings.escalate_model,
+                     "options": [{"id": m.id, "label": m.label, "note": m.note} for m in ESCALATE_OPTIONS]},
         "current": current_id(settings),
         "items": [
             {

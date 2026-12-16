@@ -53,6 +53,7 @@ struct SettingsActions {
     var useBrain: (_ id: String, _ model: String, _ key: String?) -> Void
     var checkBrain: (_ id: String, _ model: String, _ key: String?) -> Void
     var setSpeeds: (_ model: String, _ action: String) -> Void
+    var setEscalate: (_ model: String) -> Void
     var setDexter: (_ url: String) -> Void
     var setVoice: (_ locale: String?, _ speak: Bool) -> Void
     var setShortcut: (_ title: String) -> Void
@@ -133,6 +134,17 @@ struct SettingsView: View {
                         Button("Check") { actions.checkBrain(info.id, model, key.isEmpty ? nil : key) }
                         Spacer()
                         checkLabel(for: info.id)
+                    }
+                }
+                if !state.escalateOptions.isEmpty {
+                    Picker("For hard steps", selection: Binding(get: { state.escalateModel }, set: {
+                        state.escalateModel = $0
+                        actions.setEscalate($0)
+                    })) {
+                        ForEach(state.escalateOptions) { option in Text(option.label).tag(option.id) }
+                    }
+                    if let option = state.escalateOptions.first(where: { $0.id == state.escalateModel }) {
+                        Text(option.note).font(.callout).foregroundStyle(.secondary)
                     }
                 }
             } header: {
