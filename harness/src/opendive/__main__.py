@@ -291,11 +291,12 @@ def main() -> None:
     p_weights.add_argument("--force", action="store_true")
     args = parser.parse_args()
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        stream=sys.stderr,
-    )
+    from opendive import privacy
+
+    log_format = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format=log_format, stream=sys.stderr)
+    for handler in logging.getLogger().handlers:  # tracebacks included: a provider's error may quote the key
+        handler.setFormatter(privacy.RedactingFormatter(log_format))
     for noisy in ("httpx", "httpcore", "websockets", "anthropic", "openai"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 

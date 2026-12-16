@@ -17,6 +17,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from opendive import privacy
 from opendive.config import ModelSpeed, Settings
 from opendive.prompts import SYSTEM_PROMPT
 
@@ -39,7 +40,10 @@ def supports_fallbacks(model: str) -> bool:
 
 
 class PlannerError(RuntimeError):
-    pass
+    """A model call failed. Its message is shown and logged, so any key a provider quoted in it is hidden."""
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*(privacy.redact(arg) for arg in args))
 
 
 @dataclass

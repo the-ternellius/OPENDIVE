@@ -319,7 +319,7 @@ class LinkServer:
         try:
             self.bus.emit("debug_frame_share", **(await asyncio.to_thread(run)))
         except Exception as error:  # noqa: BLE001
-            self.bus.emit("debug_frame_share", ok=False, detail=f"{type(error).__name__}: {error}")
+            self.bus.emit("debug_frame_share", ok=False, detail=privacy.redact(f"{type(error).__name__}: {error}"))
 
     async def debug_reflex_stream(self, seconds: float) -> None:
         """Stream the front app's window as the reflex would, for a few seconds, and report the frame rate and how
@@ -360,7 +360,7 @@ class LinkServer:
         try:
             self.bus.emit("debug_reflex_stream", **(await asyncio.to_thread(run)))
         except Exception as error:  # noqa: BLE001
-            self.bus.emit("debug_reflex_stream", ok=False, detail=f"{type(error).__name__}: {error}")
+            self.bus.emit("debug_reflex_stream", ok=False, detail=privacy.redact(f"{type(error).__name__}: {error}"))
 
     async def debug_pointer_loop(self, message: dict) -> None:
         """Play one pointer instruction again and again through the executor for a while (a speed test of the hand
@@ -547,12 +547,12 @@ class LinkServer:
                 try:
                     self.apply_settings(message)
                 except ValueError as error:
-                    self.bus.emit("state", state="error", detail=f"bad settings: {error}")
+                    self.bus.emit("state", state="error", detail=privacy.redact(f"bad settings: {error}"))
             case "configure":
                 try:
                     await self.configure(message)
                 except ValueError as error:
-                    self.bus.emit("brain_check", brain=message.get("brain"), ok=False, detail=str(error))
+                    self.bus.emit("brain_check", brain=message.get("brain"), ok=False, detail=privacy.redact(error))
             case "check_brain":
                 asyncio.create_task(self.check_brain(message))
             case "test_hand":

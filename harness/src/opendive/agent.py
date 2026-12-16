@@ -1275,10 +1275,10 @@ class Agent:
         except asyncio.CancelledError:
             state, summary = "stopped", "Stopped"
         except PlannerError as error:
-            state, summary = "error", " ".join(str(error).split())[:280]
+            state, summary = "error", " ".join(privacy.redact(error).split())[:280]
         except Exception as error:
             log.exception("the task failed")
-            state, summary = "error", f"{type(error).__name__}: {error}"
+            state, summary = "error", privacy.redact(f"{type(error).__name__}: {error}")
         finally:
             if state != "ignored":
                 self.chatter_streak = 0
@@ -1563,7 +1563,7 @@ class Agent:
             try:
                 reply = await self.planner.quick(system, prompt, None, self.settings.model_speed)
             except Exception as error:  # noqa: BLE001
-                self.bus.emit("say", id="dictation-error", text=f"Dictation failed: {error}"[:200])
+                self.bus.emit("say", id="dictation-error", text=privacy.redact(f"Dictation failed: {error}")[:200])
                 return
             action = _first_json(reply) or {"text": reply.strip()}
             if action.get("end"):

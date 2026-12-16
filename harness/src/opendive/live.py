@@ -30,6 +30,7 @@ import time
 from typing import Any, Awaitable, Callable
 
 from opendive import context as screen
+from opendive import privacy
 from opendive.plan import Action, PlanError, Remember, parse_line
 from opendive.prompts import SYSTEM_PROMPT
 
@@ -312,7 +313,7 @@ class LiveMode:
                 raise
             except Exception as error:  # noqa: BLE001 - a dropped connection comes back
                 failures += 1
-                detail = " ".join(str(error).split())[:200]
+                detail = " ".join(privacy.redact(error).split())[:200]
                 log.warning("live session dropped (%d): %s", failures, detail)
                 if failures > len(RECONNECT_DELAYS):
                     self.on = False

@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from opendive import privacy
 from opendive.config import Settings
 
 log = logging.getLogger(__name__)
@@ -177,8 +178,11 @@ class Store:
     def key_for(self, brain: Brain) -> str | None:
         stored = self.keys.get(brain.id)
         if stored:
+            privacy.remember_secret(stored)
             return stored
-        return next((os.environ[name] for name in brain.key_env if os.environ.get(name)), None)
+        found = next((os.environ[name] for name in brain.key_env if os.environ.get(name)), None)
+        privacy.remember_secret(found)
+        return found
 
     def has_key(self, brain: Brain) -> bool:
         return bool(self.key_for(brain))
@@ -304,7 +308,7 @@ async def check(settings: Settings) -> tuple[bool, str]:
     except openai.APIConnectionError:
         return False, f"cannot reach {settings.base_url}"
     except openai.APIError as error:
-        return False, f"API error: {error}"
+        return False, privacy.redact(f"API error: {error}")
     if settings.model not in ids and f"{settings.model}:latest" not in ids:  # ollama tags plain names :latest
         sample = ", ".join(ids[:6]) or "none"
         return False, f"model {settings.model} not offered here (available: {sample})"
