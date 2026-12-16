@@ -90,8 +90,10 @@ WATCH_POLL_S = 1.0
 # after MAX_TASK_S (the user can stop it any time). settings.max_rounds stays an outer cap.
 MAX_IDLE_ROUNDS = 3
 MAX_TASK_S = float(os.environ.get("OPENDIVE_MAX_TASK_S", "900"))
-LONG_TASK_ROUND = 2  # from this round (0-based) on, a long task is planned by the stronger model
+LONG_TASK_ROUND = 2  # this round (0-based) of a long task is planned by the stronger model, and every few after it
+LONG_TASK_EVERY = 3  # ...every third round: flow, with a pause to think now and then (each such round thinks ~2-10 s)
 LONG_TASK_STRONG = os.environ.get("OPENDIVE_LONG_TASK_STRONG", "1") != "0"
+REFUSED_HINT = "nothing was clicked; look again"
 PROGRESS_KEEP_S = 1800.0  # a checklist is offered to the next requests for this long (the work may continue)
 JOURNAL = os.environ.get("OPENDIVE_JOURNAL", "1") != "0"
 JOURNAL_DIR = Path.home() / "Library" / "Logs" / "OPENDIVE" / "tasks"
@@ -188,6 +190,7 @@ class RoundOutcome:
     failed: bool = False
     declined: bool = False
     stopped: bool = False
+    refused: bool = False  # the failure was a guard holding a step back, not the step going wrong
     actions: int = 0
 
 
@@ -882,8 +885,10 @@ class Agent:
                 return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
             if idle_rounds >= MAX_IDLE_ROUNDS:
                 return f"Stopped: {MAX_IDLE_ROUNDS} rounds in a row got nothing done"
-            # a long task is planned by the stronger model from its third round on: the plan matters more than speed
-            strong = strong or (LONG_TASK_STRONG and round_index >= LONG_TASK_ROUND)
+            # a long task gets the stronger model in its third round and every third round after: the plan matters,
+            # but every round of it thinking (it cannot plan without) broke the flow into 10 s pauses
+            strong = strong or (LONG_TASK_STRONG and round_index >= LONG_TASK_ROUND
+                                and (round_index - LONG_TASK_ROUND) % LONG_TASK_EVERY == 0)  # fmt: skip
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
             self.executor.points_per_pixel = ctx.points_per_pixel
@@ -892,7 +897,7 @@ class Agent:
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
             self._log_round(round_index, outcome, strong, replay is not None)
             self._journal(task, round_index, outcome)
-            strong = outcome.failed
+            strong = outcome.failed and not outcome.refused
             idle_rounds = 0 if outcome.actions and not outcome.failed else idle_rounds + 1
             assistant = Turn("assistant", outcome.text or '{"done":""}')
             turns.append(assistant)
@@ -1251,6 +1256,9 @@ class Agent:
                     if not result.ok:
                         metrics.failures += 1
                         outcome.failed = True
+                        # a guard that held a step back ("nothing was clicked; look again") needs a fresh look, not
+                        # the slower, thinking model: the everyday planner sees the new screen and goes on
+                        outcome.refused = REFUSED_HINT in result.detail or "the screen is not the one" in result.detail
                         outcome.declined = result.declined
                         outcome.stopped = result.stopped
                         break

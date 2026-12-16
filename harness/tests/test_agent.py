@@ -766,7 +766,9 @@ async def test_a_long_task_keeps_going_past_six_rounds_with_its_checklist_and_a_
     assert summary == "Built it" and planner.calls == 10  # not cut off after 6 rounds
     follow = planner.seen_turns[1][-1].text
     assert "## Your progress checklist" in follow and "[ ] part 2" in follow
-    assert planner.strong[:2] == [False, False] and all(planner.strong[2:])  # round 3 on: the stronger model
+    # round 3, then every third round: the stronger model thinks now and then; the rest flows on the everyday one
+    assert planner.strong[:2] == [False, False]
+    assert planner.strong[2:] == [(i - 2) % 3 == 0 for i in range(2, len(planner.strong))]
 
 
 async def test_a_long_task_stops_when_rounds_get_nothing_done():
@@ -1352,3 +1354,14 @@ def test_typing_into_something_that_is_not_plainly_a_field_raises_no_false_alarm
     assert agent.executor._where_typed("Start") == ""
     desktop.focused_takes_text = lambda: True
     assert "does NOT show it" in agent.executor._where_typed("Start")
+
+
+async def test_a_click_a_guard_held_back_is_replanned_by_the_everyday_model():
+    agent, desktop, planner, events, _ = make([
+        ['{"title":"Send"}', '{"do":"click","x":10,"y":10,"target":"Send"}', '{"check":"sent?"}'],
+        ['{"title":"Send"}', '{"done":"looked again"}'],
+    ])
+    desktop.label_at = lambda x, y: "Cancel"
+    await agent.submit("click send", "typed")
+    await agent.running
+    assert planner.strong == [False, False]  # refused once: a fresh look, not the slow thinking model

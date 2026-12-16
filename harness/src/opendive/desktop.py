@@ -382,6 +382,11 @@ def label_at(x: float, y: float) -> str | None:
     error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
     if error != 0 or element is None:
         return None
+    if _attr(element, "AXRole") in ("AXWindow", "AXApplication"):
+        # the point hits the bare window: an app that draws its own interface (Blender, a game, a canvas) has no
+        # element there to check a click against. Its title is not what is under the point: a click aimed at
+        # Blender's console was refused as landing on "* Untitled - Blender", and the retry cost a 15 s replan.
+        return None
     parts = [_string(_attr(element, name), 200) for name in ("AXTitle", "AXDescription", "AXValue")]
     label = " ".join(part for part in parts if part)
     return label or None
