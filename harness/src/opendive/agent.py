@@ -90,8 +90,8 @@ WATCH_POLL_S = 1.0
 # after MAX_TASK_S (the user can stop it any time). settings.max_rounds stays an outer cap.
 MAX_IDLE_ROUNDS = 3
 MAX_TASK_S = float(os.environ.get("OPENDIVE_MAX_TASK_S", "900"))
-LONG_TASK_ROUND = 2  # this round (0-based) of a long task is planned by the stronger model, and every few after it
-LONG_TASK_EVERY = 3  # ...every third round: flow, with a pause to think now and then (each such round thinks ~2-10 s)
+LONG_TASK_ROUND = 2  # this round (0-based) of a long task is planned by the stronger model, once: it thinks before
+# answering (2-10 s, once 33 s in a table), so every third round, as before, broke the flow again and again
 LONG_TASK_STRONG = os.environ.get("OPENDIVE_LONG_TASK_STRONG", "1") != "0"
 REFUSED_HINT = "nothing was clicked; look again"
 UNSEEN_TEXT = "no text field in focus"  # a type or paste whose landing place reports nothing
@@ -893,8 +893,7 @@ class Agent:
             # only for work the planner itself called long by writing a checklist for it (a three-box flowchart
             # paid a 6.5 s thinking pause on its sixth round for nothing)
             long_task = self.progress is not None and self.progress_at >= started_task
-            strong = strong or (LONG_TASK_STRONG and long_task and round_index >= LONG_TASK_ROUND
-                                and (round_index - LONG_TASK_ROUND) % LONG_TASK_EVERY == 0)  # fmt: skip
+            strong = strong or (LONG_TASK_STRONG and long_task and round_index == LONG_TASK_ROUND)
             metrics.rounds = round_index + 1
             self.executor.reset(ctx.elements)
             self.executor.points_per_pixel = ctx.points_per_pixel

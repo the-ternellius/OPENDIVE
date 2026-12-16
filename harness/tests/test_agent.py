@@ -766,9 +766,9 @@ async def test_a_long_task_keeps_going_past_six_rounds_with_its_checklist_and_a_
     assert summary == "Built it" and planner.calls == 10  # not cut off after 6 rounds
     follow = planner.seen_turns[1][-1].text
     assert "## Your progress checklist" in follow and "[ ] part 2" in follow
-    # round 3, then every third round: the stronger model thinks now and then; the rest flows on the everyday one
+    # round 3 only: the stronger model thinks once; the rest flows on the everyday one
     assert planner.strong[:2] == [False, False]
-    assert planner.strong[2:] == [(i - 2) % 3 == 0 for i in range(2, len(planner.strong))]
+    assert planner.strong[2:] == [i == 2 for i in range(2, len(planner.strong))]
 
 
 async def test_a_long_task_stops_when_rounds_get_nothing_done():
