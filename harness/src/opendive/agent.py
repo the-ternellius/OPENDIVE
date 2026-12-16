@@ -44,6 +44,7 @@ from opendive.plan import (
 from opendive.planner import Planner, PlannerError, StreamResult, Turn
 from opendive.planner import PREFIX_CACHE
 from opendive.prompts import results_message, task_parts
+from opendive.safety import review_reason
 
 log = logging.getLogger(__name__)
 
@@ -56,9 +57,15 @@ EARLY_KINDS = frozenset({"open_app", "open_url", "focus_window"})  # safe to sta
 # while the user is still talking. What gets typed into what they open follows the words live (see early_form).
 EARLY_KEY_SETS = frozenset(frozenset(keys) for keys in (("cmd", "t"), ("cmd", "n"), ("cmd", "l"), ("cmd", "f"),
                                                          ("cmd", "shift", "n"), ("cmd", "space")))  # fmt: skip
+# Steps of a command the user has finished saying (later words began another) run while they talk, like a person
+# doing each thing as it is said. Steps that ask for a yes, quit or drag wait for the final words.
+STREAM_KINDS = frozenset({"key", "press", "click", "type", "paste", "spotlight", "scroll", "arrange_window", "menu"})
 UTTERANCE_GAP_S = 6.0  # speech-time steps older than this belong to an earlier request
 SPECULATE_MIN_WORDS = 2  # "open Spotlight" is enough to start opening it
-SPECULATE_MIN_GAP_S = 0.2  # partial transcripts arrive every ~100 ms: plan on the latest five times a second
+SPECULATE_MIN_GAP_S = 0.2
+# A plan takes ~0.6 s to its first step. Waiting for one before starting the next left each command acting 1-1.5 s
+# after it was said; a plan in flight this long gets a second one on the newer words alongside it (two at most).
+SPECULATE_OVERLAP_S = 0.3  # partial transcripts arrive every ~100 ms: plan on the latest five times a second
 SELF_APPS = frozenset({"OPENDIVE"})
 CHATTER_STREAK = 2  # after this many voice phrases in a row that were not for Pip...
 ACTIVE_WINDOW_S = 30.0  # ...plan ahead only at pauses, unless Pip was spoken to within this time or by name
@@ -234,7 +241,17 @@ def _after_anchor(text: str, anchor: str) -> str:
     if not matches:
         return ""
     tail = text[matches[-1].end():]
+    tail = re.split(r"[,.!?;:…。、，！？](?:\s|$)", tail.strip(), maxsplit=1)[0]  # a phrase ends: maybe a new command
     return tail.strip().strip(" ,.!?;:…").strip()
+
+
+def _anchor_fits(heard: str, item: Action) -> bool:
+    """A step's "follows" must sit right before its text in the words it was planned from: an anchor named a few
+    words too early ("then" in "then open Spotlight") would type the user's next command into the field."""
+    typed = (item.args.get("text") or item.args.get("query") or "").casefold().strip()
+    if not typed:  # no word of the text heard yet: the next words may as well be another command
+        return False
+    return _after_anchor(heard, item.args.get("follows", "")).casefold().startswith(typed)
 
 
 def _step_key(item: Action) -> str:
@@ -264,7 +281,10 @@ class Speculation:
         self.cancelled = False
         self.early: list[tuple[str, asyncio.Task]] = []  # action lines started before the final transcript
         self._early_closed = False
-        self._opened = False  # an early step opened something to type into (a tab, Spotlight, a field)
+        # an early step opened something to type into (a tab, Spotlight, a field), in this plan or an earlier one
+        self._opened = bool(agent.voice_early) or agent.executor.spotlight_live
+        self._held: tuple[str, Action] | None = None  # a step waiting to see whether its command is finished
+        self._began = False  # this plan's first early step started (the executor is reset once per plan)
         self._title: str | None = None
         self._splitter = LineSplitter()
         self.task = asyncio.create_task(self._pull(agent.planner, agent.settings.model_speed))
@@ -273,30 +293,83 @@ class Speculation:
         if self._early_closed or self.adopted or self.cancelled:
             return
         for line in self._splitter.feed(chunk):
-            try:
-                item = parse_line(line)
-            except PlanError:
-                self._early_closed = True
+            if not self._early_line(line):
                 return
-            if item is None or isinstance(item, Say):
-                continue
-            if isinstance(item, Title):
-                self._title = item.text
-                continue
-            early = (self.agent.early_form(item, self._opened)
-                     if isinstance(item, Action) and self._title is not None and not item.sensitive
-                     and not self.agent.busy() else None)  # fmt: skip
-            if early is not None:
-                previous = self.early[-1][1] if self.early else None
-                self.early.append((line, asyncio.create_task(self._run_early(early, previous))))
-                if _opening(early) or early.kind == "spotlight":
-                    self._opened = True
-                if early.kind in ("type", "spotlight"):  # the words so far are in: Enter and the rest wait
-                    self._early_closed = True
+
+    def _early_end(self) -> None:
+        """The plan ended: its last line may have had no newline, and a held step is the unfinished command's."""
+        if not (self._early_closed or self.adopted or self.cancelled):
+            for line in self._splitter.flush():
+                if not self._early_line(line):
                     return
-                continue
-            self._early_closed = True  # ignore, done, check or a step that must wait for the final words
+        self._close_early()
+
+    def _early_line(self, line: str) -> bool:
+        """Start what one plan line allows while the user talks; False once nothing more may start.
+
+        Words may hold several commands said in a row. A step followed by another step belongs to a command the user
+        has finished (the plan went on to the next), so it runs as planned, Enter included. The step right before the
+        "not finished" check belongs to the command still being said: it runs only in its safe form (an opening, or
+        the words so far without Enter). A step is therefore held until the next line shows which it is."""
+        try:
+            item = parse_line(line)
+        except PlanError:
+            self._close_early()
+            return False
+        if item is None or isinstance(item, Say):
+            return True
+        if isinstance(item, Title):
+            self._title = item.text
+            return True
+        if not isinstance(item, Action) or item.sensitive or self.agent.busy():
+            self._close_early()  # a check ("not finished"), done, ignore: what follows waits for the final words
+            return False
+        if self._held is not None:  # the plan went on: the held step's command is finished
+            held_line, held = self._held
+            self._held = None
+            if not self._start(held_line, held, review_reason(held, self.ctx.app_name) is None):
+                self._close_early()
+                return False
+        if _opening(item):
+            self._start(line, item, True)
+            return True
+        if item.kind in STREAM_KINDS:
+            self._held = (line, item)
+            return True
+        self._close_early()  # a quit, a drag, the vision hand: waits for the final words
+        return False
+
+    def _close_early(self) -> None:
+        if self._early_closed:
             return
+        self._early_closed = True
+        if self._held is not None:  # the command still being said: only its safe form, if it has one
+            line, item = self._held
+            self._held = None
+            early = self.agent.early_form(item, self._opened)
+            if early is not None:
+                # not the planned line itself (an Enter may be missing): the final plan still runs that line
+                same = early == item or not item.args.get("enter")  # it did all the line asks: no Enter dropped
+                self._queue(line if same else line + "\u0000safe form", early)
+
+    def _start(self, line: str, item: Action, full: bool) -> bool:
+        """Queue a step of a finished command as planned (full) or, failing review, stop; True if it was queued."""
+        if not full:
+            return False
+        if item.kind in ("type", "spotlight", "paste"):
+            self.agent.live_follow = None  # that field's words are settled: later words are other commands
+        self._queue(line, item)
+        return True
+
+    def _queue(self, line: str, item: Action) -> None:
+        # one queue for every plan of this utterance: two plans in flight never act at the same time
+        previous = self.agent.early_tail if self.agent.early_tail is not None and not self.agent.early_tail.done() \
+            else None
+        task = asyncio.create_task(self._run_early(item, previous))
+        self.agent.early_tail = task
+        self.early.append((line, task))
+        if _opening(item) or item.kind == "spotlight":
+            self._opened = True
 
     async def _run_early(self, item: Action, previous: asyncio.Task | None) -> Any:
         try:
@@ -304,24 +377,36 @@ class Speculation:
                 await previous
             if self.cancelled or self.agent.busy():
                 return None
-            if previous is None:
-                self.agent.executor.reset([])
+            if not self._began:
+                self._began = True
+                if previous is None:
+                    self.agent.executor.reset([])
                 if self._title:
                     self.agent.bus.emit("title", text=self._title)
-            if _opening(item) and _step_key(item) in self.agent.voice_early:
-                return StepResult(True, "done while you were speaking")  # an earlier partial already did it
-            if item.kind in ("type", "spotlight") and item.args.get("follows"):
+            item = self.agent.into_open_spotlight(item)
+            if item.kind == "spotlight" and not item.args.get("query") and self.agent.executor.spotlight_live:
+                return StepResult(True, "Spotlight is open already")  # opening it again would wipe the words in it
+            key = _step_key(Action(item.kind, {k: v for k, v in item.args.items() if k != "follows"}))
+            if key in self.agent.voice_claimed or (_opening(item) and _step_key(item) in self.agent.voice_early):
+                return StepResult(True, "done while you were speaking")  # an earlier plan already did it
+            self.agent.voice_claimed.add(key)
+            if item.kind in ("type", "spotlight") and item.args.get("follows") and _anchor_fits(self.text, item):
                 # from now on the words after `follows` go into the field as the user says them, with no model call
                 self.agent.live_follow = {"anchor": item.args["follows"], "kind": item.kind,
                                           "typed": item.args.get("text") or item.args.get("query") or ""}  # fmt: skip
             self.agent.bus.emit("early_step", label=item.label)
-            result = await self.agent.executor.run(item, None)
+            if item.kind in ("type", "spotlight", "paste"):
+                async with self.agent.live_lock:  # not interleaved with words typed live
+                    result = await self.agent.executor.run(item, None)
+            else:
+                result = await self.agent.executor.run(item, None)
             if result.ok:
                 self.agent.voice_at = time.monotonic()
+                self.agent.voice_did(item)
                 if _opening(item):
                     self.agent.voice_early[_step_key(item)] = self.agent.voice_at
-                else:  # live text: the final words replace it rather than add to it
-                    self.agent.voice_typed = True
+                elif item.kind in ("type", "spotlight") and not item.args.get("enter"):
+                    self.agent.voice_typed = True  # live text: the final words replace it rather than add to it
             return result
         except Exception:  # noqa: BLE001 - an early step is an optimisation; the adopted plan runs it again
             log.exception("early step failed: %s", privacy.shown(item.label, 80))
@@ -338,6 +423,8 @@ class Speculation:
         finally:
             self.finished = True
             self.new.set()
+            with contextlib.suppress(Exception):
+                self._early_end()
 
     async def replay(self, result: StreamResult) -> AsyncIterator[str]:
         index = 0
@@ -413,10 +500,15 @@ class Agent:
         self.speculation: Speculation | None = None
         self.voice_early: dict[str, float] = {}  # opening steps already run while the user spoke (step -> when)
         self.voice_typed = False  # words were typed live into what those steps opened
+        # what Pip did while the user spoke, in order (kind, label): the next plan goes on from it
+        self.voice_done: list[tuple[str, str]] = []
         self.voice_at = 0.0
         self.live_follow: dict | None = None  # live text: the words after an anchor in the request go into a field
         self.live_lock = asyncio.Lock()
         self.spec_next: str | None = None  # the newest words, waiting for the plan still being written
+        self.spec_overlap: Speculation | None = None  # an older plan still running alongside the newest one
+        self.early_tail: asyncio.Task | None = None  # the last speech-time step queued, by any plan
+        self.voice_claimed: set[str] = set()  # steps started while the user spoke (by key): never run twice
         self.steering: list[str] = []  # what the user said or typed to the task while it ran
         # instant intents: a local embedding model starts a safe first step from half a sentence (opendive/intents.py)
         self.instant = intents.Instant() if intents.ENABLED and settings.instant else None
@@ -495,6 +587,7 @@ class Agent:
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
                                 live=ctx.live, progress=self._open_progress())  # fmt: skip
+        tail += self._voice_done_block()
         if self.executor.spotlight_live and time.monotonic() - self.voice_at < UTTERANCE_GAP_S:
             # Spotlight is a panel the screenshot and the front app may not show: say it is open and waiting
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
@@ -596,7 +689,8 @@ class Agent:
             asyncio.create_task(self._instant_step(text))  # tens of ms, alongside the planner's speech-time plan
         if self.live_follow is not None and not self.busy():
             await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words
-            return  # the words go straight into the field; the final words get the whole plan, no model call now
+            # and the planner keeps listening: once the words move on to another command, its plan settles the
+            # field's text (ending the live words) and starts the next command while the user still talks
         if self.dictation is not None or self.busy() or len(_key(text).split()) < SPECULATE_MIN_WORDS:
             return
         if self.chatting() and not pause and addressing.judge(text) is not addressing.Verdict.FOR_ME:
@@ -622,7 +716,15 @@ class Agent:
             if self.speculation.key == _key(text):
                 return
             current = self.speculation
-            if not current.finished and not current.cancelled and _key(text).startswith(current.key):
+            overlap = self.spec_overlap
+            if (not current.finished and not current.cancelled and _key(text).startswith(current.key)
+                    and time.monotonic() - current.started >= SPECULATE_OVERLAP_S
+                    and (overlap is None or overlap.finished or overlap.cancelled)):
+                # the plan in flight is a while old: start one on the newer words alongside it; it goes on, its
+                # steps still start (both feed one queue, and no step runs twice)
+                self.spec_overlap = current
+                self.speculation = None
+            elif not current.finished and not current.cancelled and _key(text).startswith(current.key):
                 # the user goes on with the same sentence: let the plan being written finish (its first steps open
                 # things while the user talks), then plan again on the newest words. Cancelling it on every partial
                 # (~3 a second, while the model needs ~0.7 s to its first step) meant nothing ran before the end.
@@ -631,7 +733,8 @@ class Agent:
                     current.chained = True
                     asyncio.create_task(self._after_speculation(current))
                 return
-            self.speculation.cancel()
+            if self.speculation is not None:
+                self.speculation.cancel()
         if self.voice_at and time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
             self._voice_reset()  # a new request: what an earlier one opened is not this one's to skip
         if reflexes.match(addressing.strip_name(text)) is not None:
@@ -657,9 +760,37 @@ class Agent:
             return Action("type", {**item.args, "enter": False, "replace": True})
         return None
 
+    def into_open_spotlight(self, item: Action) -> Action:
+        """While the user speaks into a Spotlight opened for them, typing is its query: one plan typing the words into
+        "the field" after another put them in Spotlight would enter them twice."""
+        if item.kind == "type" and self.executor.spotlight_live:
+            args = {"query": item.args.get("text", ""), "enter": bool(item.args.get("enter")), "live": True}
+            if item.args.get("follows"):
+                args["follows"] = item.args["follows"]
+            return Action("spotlight", args, item.sensitive)
+        return item
+
+    def voice_did(self, item: Action) -> None:
+        """Note a step done while the user speaks. Live text replaces the note of the text it changed."""
+        live = item.kind in ("type", "spotlight") and not item.args.get("enter")
+        if live and self.voice_done and self.voice_done[-1][0] == f"live {item.kind}":
+            self.voice_done[-1] = (f"live {item.kind}", item.label)
+        else:
+            self.voice_done.append((f"live {item.kind}" if live else item.kind, item.label))
+
+    def _voice_done_block(self) -> str:
+        if not self.voice_done or time.monotonic() - self.voice_at > UTTERANCE_GAP_S:
+            return ""
+        steps = "; ".join(f"{n}. {label}" for n, (_, label) in enumerate(self.voice_done[-12:], 1))
+        return ("\n\nWhile the user was speaking you already did, in order (it is on the screen now): " + steps
+                + ". Go on from there: plan only what comes after, never these again. If the newer words change one "
+                "(\"no, not Telegram, …\"), fix it in place: a new spotlight query, or new text in the same field.")
+
     def _voice_reset(self) -> None:
         self.voice_early.clear()
         self.voice_typed = False
+        self.voice_done = []
+        self.voice_claimed = set()
         self.executor.spotlight_live = False
         self.executor.live_typed = ""
         self.live_follow = None
@@ -715,6 +846,8 @@ class Agent:
     async def _after_speculation(self, spec: Speculation) -> None:
         with contextlib.suppress(Exception):
             await spec.task
+            for _, step in list(spec.early):  # the next plan is told what these did, so it does not redo them
+                await step
         text, self.spec_next = self.spec_next, None
         if text and self.speculation is spec and not self.busy():
             await self._start_speculation(text)
@@ -739,8 +872,12 @@ class Agent:
                 result = await self.executor.run(action, None)
                 if result.ok:
                     self.voice_typed, self.voice_at = True, time.monotonic()
+                    self.voice_did(action)
 
     def _take_speculation(self, final_text: str) -> Speculation | None:
+        older, self.spec_overlap = self.spec_overlap, None
+        if older is not None and older is not self.speculation:
+            older.cancel()  # its steps that ran are known; the final plan does the rest
         spec, self.speculation = self.speculation, None
         if spec is None:
             return None

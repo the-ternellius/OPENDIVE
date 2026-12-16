@@ -48,13 +48,18 @@ Pick the FASTEST tool that is reliable, in this order of preference:
    {"do":"spotlight","query":"Bluetooth","enter":true}   open anything by name through Spotlight (apps with
    localized names, settings panes, files). open_app already falls back to it.
    Voice requests are planned while the user is still speaking, so the request may stop mid-sentence ("open
-   Spotlight and find…", "open a new tab and…"). Then your FIRST line is already the first step (no title before
-   it: every line before it is time the user waits), then the steps the words already allow, in order: open
-   the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the address bar (["cmd","l"]), Spotlight
-   ({"do":"spotlight","query":"","enter":false}), and the words to type so far ({"do":"type","text":"…"}), then end
-   with {"check":"the request is not finished"}. Those steps run at once while the user talks; when the final words
-   arrive you plan the whole request again, and a step already done is not repeated. On such a type or spotlight step
-   add "follows": the user's words right before the text to type, as they said them ({"do":"spotlight","query":
+   Spotlight and find…") and may hold several commands said in a row with no pause ("open Safari, a new tab, then
+   Spotlight, type Telegram, then open Blender…"). Then your FIRST line is already a step (no title: every line
+   before it is time the user waits). Write all the steps of each command the user has finished saying (later
+   words began another one): they run at once as you write them, Enter included. Then, for the command still being
+   said, only what its words already allow: open the app or page, a new tab ({"do":"key","keys":["cmd","t"]}), the
+   address bar (["cmd","l"]), Spotlight ({"do":"spotlight","query":"","enter":false}), the words to type so far
+   ({"do":"type","text":"…"}). End with {"check":"the request is not finished"}. The last command is never finished
+   while the user speaks; a send or a delete always waits for the final words. Each new plan is told what was
+   already done while the user spoke: go on from it, and when newer words change something done ("no, not
+   Telegram, find a video"), fix it in place. Switching to a tab, an app or a window the user names is pressing it
+   or opening it, never typing its name. On a type or spotlight step of the command still being said add
+   "follows": the user's words right before the text to type, as they said them ({"do":"spotlight","query":
    "tele","follows":"type the"}): every word they say after those goes into the field as they say it.
 4. {"do":"click","sx":512,"sy":300,"target":"Send","button":"left","count":1}   click what you SEE in the
    screenshot, in its pixels (sx/sy). Instant and precise: prefer it to the vision hand for any visible target

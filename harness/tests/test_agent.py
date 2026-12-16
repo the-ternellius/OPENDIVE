@@ -1043,11 +1043,12 @@ def test_the_words_after_an_anchor_are_found_in_any_language():
     assert _after_anchor("type the a, then type the b", "type the") == "b"  # the latest place
 
 
-async def test_spotlight_text_follows_the_words_without_another_model_call():
+async def test_spotlight_text_follows_the_words_without_waiting_for_a_model_call():
+    final = ['{"do":"spotlight","query":"telegram app","enter":true}', '{"done":"ok"}']
     agent, desktop, planner, events, _ = make([
         ['{"title":"Find"}', '{"do":"spotlight","query":"tele","follows":"type the","enter":false}',
          '{"check":"not finished"}'],
-        ['{"title":"Find"}', '{"do":"spotlight","query":"telegram app","enter":true}', '{"done":"ok"}'],
+        final, final,  # the planner keeps listening while the words go live (a plan that ends there has no Enter)
     ])
     calls = []
     desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: calls.append(
@@ -1058,7 +1059,6 @@ async def test_spotlight_text_follows_the_words_without_another_model_call():
     await agent.speculate("open the spotlight and type the telegram")
     await agent.speculate("open the spotlight and type the telegram app")
     assert calls[-1] == ("telegram app", False, True)  # into the open Spotlight, as the words come
-    assert planner.calls == 1  # no model call for the live words
     await agent.submit("open the spotlight and type the telegram app", "voice")
     await agent.running
     assert calls[-1] == ("telegram app", True, True)  # Enter only now
@@ -1539,3 +1539,96 @@ def test_instant_is_a_setting_off_by_default(tmp_path):
     brains.remember_settings(store, instant=True)
     assert brains.apply(Settings(), store).instant is True
     assert brains.describe(Settings(instant=True), store)["instant"] is True
+
+
+async def test_a_speech_time_plan_without_a_title_still_starts_its_first_step():
+    agent, desktop, *_ = make([['{"do":"key","keys":["cmd","t"]}', '{"check":"the request is not finished"}']])
+    await agent.speculate("open a new tab and")
+    await asyncio.sleep(0.2)
+    assert [what for _, what in desktop.log] == ["key cmd+t"]  # the first line is the first step: it runs at once
+
+
+async def test_commands_said_in_a_row_run_while_the_user_still_talks():
+    agent, desktop, planner, events, _ = make([[
+        '{"do":"open_app","app":"Safari"}', '{"do":"key","keys":["cmd","t"]}',
+        '{"do":"type","text":"weather","enter":true}',  # finished: the plan went on to the next command
+        '{"do":"open_app","app":"Blender"}',
+        '{"do":"type","text":"cube","follows":"and type","enter":true}',  # still being said: no Enter yet
+        '{"check":"the request is not finished"}']])
+    await agent.speculate("open Safari, a new tab, search weather, then open Blender and type cube")
+    for _ in range(200):
+        if len(desktop.log) >= 6:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.1)
+    log = [what for _, what in desktop.log]
+    assert log[:4] == ["open Safari", "key cmd+t", "type weather", "key enter"]  # Enter: that command is finished
+    assert log[4:] == ["open Blender", "type cube"]  # the last command: its words, no Enter
+    labels = [label for _, label in agent.voice_done]
+    assert len(labels) == 5 and "Blender" in labels[3]
+
+
+async def test_the_next_plan_is_told_what_was_done_while_the_user_spoke():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"spotlight","query":"telegram","follows":"type","enter":false}', '{"check":"not finished"}'],
+        ['{"do":"spotlight","query":"video","enter":false}', '{"check":"not finished"}'],
+    ])
+    desktop.spotlight = lambda query, enter=True, chunk=20, wait=3.0, already_open=False: desktop._record(
+        f"spotlight {query}")
+    await agent.speculate("open spotlight and type telegram")
+    await asyncio.sleep(0.2)
+    agent.spec_started_at = 0
+    await agent.speculate("open spotlight and type telegram, no, not telegram, find a video")
+    await asyncio.sleep(0.3)
+    told = planner.seen_turns[-1][-1].text
+    assert "already did" in told and "telegram" in told.lower()  # the correction is planned from what is on screen
+    assert [what for _, what in desktop.log][-1] == "spotlight video"
+
+
+async def test_a_step_that_needs_a_yes_waits_for_the_final_words():
+    agent, desktop, *_ = make([['{"do":"open_app","app":"Notes"}', '{"do":"key","keys":["cmd","backspace"]}',
+                                '{"do":"open_app","app":"Blender"}', '{"check":"the request is not finished"}']])
+    await agent.speculate("open notes, delete the line, then open blender")
+    await asyncio.sleep(0.2)
+    assert [what for _, what in desktop.log] == ["open Notes"]  # a delete never runs while the user talks
+
+
+def test_live_words_stop_where_the_recognizer_ends_a_phrase():
+    from opendive.agent import _after_anchor
+
+    assert _after_anchor("введи туда Telegram, найди мне файл", "введи туда") == "Telegram"
+    assert _after_anchor("go to wikipedia.org and", "go to") == "wikipedia.org and"  # a dot inside a word stays
+
+
+def test_live_words_start_only_where_the_anchor_sits_right_before_the_text():
+    from opendive.agent import _anchor_fits
+    from opendive.plan import Action
+
+    def step(query, follows):
+        return Action("spotlight", {"query": query, "follows": follows, "enter": False})
+
+    assert not _anchor_fits("open Safari, a new tab, then open Spotlight and type", step("", "and type"))  # wait
+    assert _anchor_fits("open Spotlight and type Telegram, then", step("Telegram", "type"))
+    assert not _anchor_fits("open a new tab, then open", step("", "then"))  # "open" would go into the field
+    assert not _anchor_fits("open Spotlight and type", step("", "open Spotlight and"))
+
+
+async def test_a_second_plan_starts_on_newer_words_while_the_first_is_still_written():
+    agent, desktop, planner, events, _ = make([
+        ['{"do":"open_app","app":"Safari"}', '{"do":"key","keys":["cmd","t"]}', '{"check":"not finished"}'],
+        ['{"do":"open_app","app":"Safari"}', '{"do":"key","keys":["cmd","t"]}', '{"do":"open_app","app":"Blender"}',
+         '{"check":"not finished"}'],
+    ])
+    planner.delay_s = 0.15
+    await agent.speculate("open safari, a new tab")
+    await asyncio.sleep(0.35)
+    agent.spec_started_at = 0
+    await agent.speculate("open safari, a new tab, then open blender")
+    await asyncio.sleep(0.05)
+    assert planner.calls == 2  # not waiting for the first plan to end
+    for _ in range(200):
+        if "open Blender" in [what for _, what in desktop.log]:
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)
+    assert [what for _, what in desktop.log] == ["open Safari", "key cmd+t", "open Blender"]  # each step once
