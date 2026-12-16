@@ -393,6 +393,14 @@ def label_at(x: float, y: float) -> str | None:
     return label or None
 
 
+def role_at(x: float, y: float) -> str | None:
+    """The accessibility role of whatever is under a screen point (AXButton, AXTextField, ...)."""
+    error, element = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), float(x), float(y), None)
+    if error != 0 or element is None:
+        return None
+    return _string(_attr(element, "AXRole"))
+
+
 def app_at(x: float, y: float) -> str | None:
     """The app that owns whatever is under a screen point, by accessibility hit-testing (the same routing a click
     takes): the front app's own menu bar items belong to it; the Dock, status items and other windows do not."""
@@ -1075,6 +1083,29 @@ def focus_window(title: str | None, app: str | None = None) -> str:
     return f'{app_name} - "{window_title}"'
 
 
+def _dock_item(pid: int) -> Any:
+    """The app's icon in the Dock (every running regular app has one), as an accessibility element."""
+    running = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    name = str(running.localizedName() or "") if running is not None else ""
+    dock = next((app for app in NSWorkspace.sharedWorkspace().runningApplications()
+                 if app.bundleIdentifier() == "com.apple.dock"), None)  # fmt: skip
+    if not name or dock is None:
+        return None
+    for group in _attr(app_element(int(dock.processIdentifier())), "AXChildren") or []:
+        for item in _attr(group, "AXChildren") or []:
+            if _string(_attr(item, "AXTitle")) == name:
+                return item
+    return None
+
+
+def _press_dock(pid: int) -> bool:
+    """What the user does when an app will not come forward: click its Dock icon. The Dock may switch apps when a
+    background process may not, and it opens a window for an app that has none (Calendar was running windowless,
+    and Pip waited 2.5 s for it, failed, and had to click the Dock on the next round)."""
+    item = _dock_item(pid)
+    return item is not None and AXUIElementPerformAction(item, "AXPress") == 0
+
+
 def _activate(pid: int) -> None:
     """Bring an app forward from a background process.
 
@@ -1093,6 +1124,9 @@ def _activate(pid: int) -> None:
         log.debug("AXFrontmost failed for pid %s", pid)
     if _wait_front(lambda front: front.pid == pid, 0.3):
         return
+    with contextlib.suppress(Exception):
+        if _press_dock(pid) and _wait_front(lambda front: front.pid == pid, 0.6):
+            return
     bundle = running.bundleURL()
     if bundle is not None:
         subprocess.run(["open", "-a", str(bundle.path())], capture_output=True, timeout=10, check=False)
@@ -1276,9 +1310,14 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
     assert app is not None
     window = focused_window(app.pid)
     deadline = time.monotonic() + timeout_s
+    reopened = pid is None  # a running app in front with no window: its Dock icon opens one, as for the user
     while window is None and time.monotonic() < deadline:  # a freshly launched app needs a moment for a window
         time.sleep(0.03)
         window = focused_window(app.pid)
+        if window is None and not reopened and time.monotonic() > deadline - timeout_s + 0.3:
+            reopened = True
+            with contextlib.suppress(Exception):
+                _press_dock(app.pid)
     return app
 
 

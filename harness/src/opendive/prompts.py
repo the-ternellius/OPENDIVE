@@ -1,5 +1,7 @@
 """The planner's system prompt. Keep it byte-stable: it is the cached prefix of every request."""
 
+from datetime import datetime
+
 SYSTEM_PROMPT = """\
 You are OPENDIVE, a computer-use agent that operates the user's Mac live, as fast as a skilled human or faster.
 The user speaks or types a request. You see a description of the screen (frontmost app, focused window, its
@@ -32,6 +34,9 @@ Pick the FASTEST tool that is reliable, in this order of preference:
 2. {"do":"key","keys":["cmd","n"]}                 keyboard shortcut; keys pressed together
    {"do":"menu","path":["File","Export…"]}         choose a menu bar item of the frontmost app by its titles
    {"do":"type","text":"Hello","enter":false}      type into the focused field; "enter":true presses Return after
+   A field that takes a whole phrase (a quick-add or quick-event field; its example reads like "Film at 7pm on
+   Friday") gets the request's whole item in one go, its day and time included: the app fills in the date. Fill
+   separate date and time fields only where there is no such field. Days and times count from "Now" in the request.
 3. {"do":"press","target":"Send","role":"button","fallback":"Click the \\"Send\\" button in the toolbar"}
    click a control by its visible label or accessibility name (from the element list). It is pressed through the
    accessibility API without moving the mouse. Apps without an accessibility tree (Blender, games, canvases, many
@@ -285,7 +290,9 @@ def task_parts(task: str, context: str, *, source: str = "typed", since_reply_s:
     head = "\n\n".join(part for part in [memory, context] if part)
     if progress:  # the checklist of the work this request may continue ("now give him a hat")
         live = f"{live.strip(chr(10))}\n\n## Work in progress (your checklist from an earlier request)\n{progress}"
-    tail = "\n\n".join(part for part in [live.strip("\n"), f"## User request\n{heard}:\n{task}"] if part)
+    now = datetime.now().strftime("%A %d %B %Y, %H:%M")  # "on Friday", "tomorrow at 4" need today's date
+    tail = "\n\n".join(part for part in [live.strip("\n"), f"## Now\n{now}", f"## User request\n{heard}:\n{task}"]
+                       if part)
     return (head + "\n\n" if head else ""), tail
 
 
