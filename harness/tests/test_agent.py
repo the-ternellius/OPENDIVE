@@ -1244,3 +1244,31 @@ async def test_a_scroll_at_a_point_scrolls_the_part_under_it():
     state["top"] = 0
     result = await agent.executor.run(parse_item({"do": "scroll", "direction": "up", "x": 60, "y": 200}), "Finder")
     assert result.detail.startswith("nothing moved")
+
+
+def test_the_docks_invisible_full_screen_window_does_not_cover_apps():
+    from opendive.executor import _top_window_at
+
+    def window(owner, layer, x, y, w, h):
+        return {"owner": owner, "layer": layer, "alpha": 1.0, "x": x, "y": y, "w": w, "h": h}
+
+    windows = [window("OPENDIVE", 25, 0, 0, 1512, 982), window("Dock", 20, 0, 0, 1512, 982),
+               window("Blender", 0, 0, 33, 1512, 872)]
+    assert _top_window_at(windows, 400, 66, (1512, 982))["owner"] == "Blender"
+    menu = window("Blender", 101, 380, 50, 200, 300)  # a real popup over the point still counts
+    assert _top_window_at([window("Notes", 101, 380, 50, 200, 300), *windows], 400, 66, (1512, 982))["owner"] == "Notes"
+    assert _top_window_at([menu, *windows], 400, 66, (1512, 982)) is menu
+
+
+async def test_typing_where_no_field_takes_characters_pastes_instead():
+    from opendive.plan import parse_item
+
+    agent, desktop, *_ = make([])
+    pasted = []
+    desktop.focused_takes_text = lambda: False  # Blender's console: no AX text field in focus
+    desktop.paste_text = lambda text: pasted.append(text)
+    result = await agent.executor.run(parse_item({"do": "type", "text": "print(123)", "enter": True}), "Finder")
+    assert result.ok and pasted == ["print(123)"] and "pasted 10 characters and pressed Enter" in result.detail
+    desktop.focused_takes_text = lambda: True
+    result = await agent.executor.run(parse_item({"do": "type", "text": "hello"}), "Finder")
+    assert result.detail.startswith("typed 5 characters") and pasted == ["print(123)"]

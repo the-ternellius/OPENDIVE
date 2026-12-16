@@ -289,6 +289,21 @@ def _inside(window: dict, x: float, y: float) -> bool:
     return window["x"] <= x < window["x"] + window["w"] and window["y"] <= y < window["y"] + window["h"]
 
 
+def _top_window_at(windows: list[dict], x: float, y: float, display: tuple[float, float]) -> dict | None:
+    """The window the user sees at (x, y): the frontmost one there, not counting OPENDIVE's own and the invisible
+    system layers that span the whole display (the Dock keeps a transparent full-screen window above every app, which
+    made every app look covered). A menu, popover or notification over the point still counts."""
+    width, height = display
+    for window in windows:  # front to back
+        if window["owner"] in SELF_APP_NAMES or window["alpha"] <= 0.01 or not _inside(window, x, y):
+            continue
+        spans = window["x"] <= 0 and window["y"] <= 0 and window["w"] >= width - 1 and window["h"] >= height - 1
+        if window["layer"] > 0 and spans:
+            continue
+        return window
+    return None
+
+
 class Executor:
     def __init__(
         self,
@@ -637,7 +652,18 @@ class Executor:
         return detail
 
     async def do_press(self, a: dict) -> str:
-        element = await self._find(a["target"], a.get("role"))
+        # the accessibility tree first; when it has nothing at once, the screen's text is read while it is still
+        # watched (an app without a tree, like Blender or a game, waited the whole lookup time for nothing first)
+        lookup = asyncio.create_task(self._find(a["target"], a.get("role")))
+        await asyncio.wait({lookup}, timeout=0.15)
+        text_read = not lookup.done()
+        if text_read:
+            seen = await asyncio.to_thread(self._text_target, a)
+            if seen is not None and not (lookup.done() and lookup.result() is not None):
+                lookup.cancel()
+                self.elements = []
+                return await asyncio.to_thread(self._click_text, a, *seen)
+        element = await lookup
         if element is not None and element.center is not None:
             x, y = element.center
             self._cursor(x, y, "click")
@@ -652,10 +678,10 @@ class Executor:
         if element is not None and await asyncio.to_thread(self.desktop.press, element):
             self.elements = []
             return f'pressed {element.short_role} "{element.label}" via accessibility'
-        by_text = await asyncio.to_thread(self._press_by_text, a)
-        if by_text is not None:
+        seen = None if text_read else await asyncio.to_thread(self._text_target, a)
+        if seen is not None:
             self.elements = []
-            return by_text
+            return await asyncio.to_thread(self._click_text, a, *seen)
         if self.hand is not None:
             instruction = a.get("fallback") or f'Click the "{a["target"]}" {a.get("role") or "button"}'
             detail = await self._pointer(instruction, 12.0, "release")
@@ -680,18 +706,30 @@ class Executor:
         """Where target's words show in the step app's front window: (frame, (app, window), matches), or None when
         there is no frame or no window to read."""
         if not TEXT_FINDER or self.hand is None or not hasattr(self.hand, "frame_pixels"):
+            log.info("text search: no live frames to read")
             return None
         where = self._text_region()
         frame = self.hand.frame_pixels() if where is not None else None
         if frame is None:
+            log.info("text search: %s", "no window of the step's app" if where is None else "no frame")
             return None
         from opendive import text_finder
 
-        return frame, where, text_finder.find_on_screen(frame, target, where[1], whole_line_only)
+        started = time.monotonic()
+        matches = text_finder.find_on_screen(frame, target, where[1], whole_line_only)
+        log.info("text search: %d match(es) in a %dx%d px frame (window %s) in %d ms", len(matches),
+                 frame.pixels.shape[1], frame.pixels.shape[0], tuple(round(v) for v in where[1]),
+                 (time.monotonic() - started) * 1000)  # fmt: skip
+        return frame, where, matches
 
     def _press_by_text(self, a: dict) -> str | None:
         """Press a label that is not in the accessibility tree but is shown on screen (Blender, games, canvases):
         read the app's window and click the words, if they show in exactly one place and nothing covers them."""
+        seen = self._text_target(a)
+        return self._click_text(a, *seen) if seen is not None else None
+
+    def _text_target(self, a: dict) -> tuple[float, float, str] | None:
+        """Where the label shows on screen (points) and how it reads, if in exactly one place and not covered."""
         try:
             found = self._text_matches(a["target"], whole_line_only=False)
         except Exception:  # noqa: BLE001 - reading text is a shortcut; the vision hand is the fallback
@@ -706,13 +744,16 @@ class Executor:
                          len(matches))  # fmt: skip
             return None
         x, y = frame.to_points(*matches[0].center)
-        top = next((w for w in _windows_with_layers() if w["owner"] not in SELF_APP_NAMES and w["alpha"] > 0.01
-                    and _inside(w, x, y)), None)  # fmt: skip
+        top = _top_window_at(_windows_with_layers(), x, y, self.desktop.main_display_size())
         if top is None or top["owner"] != app:  # what is under the words must be the app's own window
+            log.info("text search: the words are under %s, not %s: not clicked", top and top["owner"], app)
             return None
+        return x, y, matches[0].text
+
+    def _click_text(self, a: dict, x: float, y: float, text: str) -> str:
         self._cursor(x, y, "click")
         self.desktop.click(x, y, "left", a.get("count", 1))
-        return f'clicked "{matches[0].text}" at {round(x)},{round(y)} (read on screen: not in the accessibility tree)'
+        return f'clicked "{text}" at {round(x)},{round(y)} (read on screen: not in the accessibility tree)'
 
     async def do_wait_for(self, a: dict) -> str:
         """Wait for something the plan expects (a title, an element, an app in front) instead of a check round."""
@@ -1181,6 +1222,19 @@ class Executor:
         pace = self.settings.pace
         if a.get("replace"):  # words typed live while the user spoke: these replace them
             await asyncio.to_thread(self.desktop.press_keys, ["cmd", "a"])
+        takes = getattr(self.desktop, "focused_takes_text", None)
+        field = None
+        with contextlib.suppress(Exception):
+            field = await asyncio.to_thread(takes) if takes is not None else None
+        if field is False and len(a["text"]) > 1:
+            # no text field in focus: an app that draws its own (Blender's console) takes no typed characters, but a
+            # paste lands. The planner once spent a minute (and switched the keyboard layout) finding that out.
+            await asyncio.to_thread(self.desktop.paste_text, a["text"])
+            if a["enter"]:
+                await asyncio.to_thread(self.desktop.press_keys, ["enter"])
+            self.elements = []
+            return (f"pasted {len(a['text'])} characters" + (" and pressed Enter" if a["enter"] else "")
+                    + " (no text field in focus takes typed characters here, so it was pasted)")  # fmt: skip
         await asyncio.to_thread(self.desktop.type_text, a["text"], pace.type_chunk, pace.type_gap_s)
         landed = await asyncio.to_thread(self._where_typed, a["text"])  # before Enter: a sent message clears its field
         if a["enter"]:

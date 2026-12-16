@@ -30,6 +30,7 @@ from ApplicationServices import (
     AXUIElementCopyMultipleAttributeValues,
     AXUIElementCreateApplication,
     AXUIElementCreateSystemWide,
+    AXUIElementIsAttributeSettable,
     AXUIElementGetPid,
     AXUIElementPerformAction,
     AXUIElementSetAttributeValue,
@@ -404,6 +405,30 @@ def _select(element: Any, start: int, length: int) -> bool:
 
     value = AXValueCreate(kAXValueCFRangeType, CFRangeMake(start, length))
     return AXUIElementSetAttributeValue(element, "AXSelectedTextRange", value) == 0
+
+
+TEXT_ROLES = frozenset({"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"})
+
+
+def focused_takes_text() -> bool | None:
+    """Whether what has the keyboard focus takes typed text: True for a text field (or anything with a settable
+    value), False when nothing in focus is reported or it is plainly no field (Blender draws its own console: typed
+    characters never reach it, while a paste does), None for web content that may hold an editable part."""
+    element = _attr(AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    if element is None:
+        return False
+    role = _attr(element, "AXRole")
+    if role in TEXT_ROLES:
+        return True
+    try:
+        error, settable = AXUIElementIsAttributeSettable(element, "AXValue", None)
+        if error == 0 and settable:
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    if role in ("AXWebArea", "AXGroup", "AXScrollArea"):
+        return None
+    return False
 
 
 def focused_text() -> str | None:
