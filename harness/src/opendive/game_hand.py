@@ -505,9 +505,73 @@ def windows_by_pid() -> list[dict]:
     return out
 
 
-def game_window(pid: int, display: Rect, windows: Callable[[], list[dict]] = windows_by_pid) -> Rect | None:
+WEB_AREA_DEPTH = 9  # how deep in a window to look for its web page (Safari's sits at about 7)
+WEB_AREA_NODES = 600
+
+
+def page_area(pid: int) -> Rect | None:
+    """The web page in the app's focused window (its largest AXWebArea), or None for an app without one. A game in a
+    browser is played on the page: the policy sees the game, not the tabs and the address bar, and the pointer never
+    wanders onto them (a click there could leave the game)."""
+    from opendive import desktop
+
+    app = desktop.AXUIElementCreateApplication(pid)
+    window = desktop._attr(app, "AXFocusedWindow") or desktop._attr(app, "AXMainWindow")  # noqa: SLF001
+    if window is None:
+        return None
+    best: tuple[float, Rect] | None = None
+    queue, seen = [(window, 0)], 0
+    while queue and seen < WEB_AREA_NODES:
+        node, depth = queue.pop(0)
+        seen += 1
+        if desktop._attr(node, "AXRole") == "AXWebArea":  # noqa: SLF001
+            origin = desktop._point(desktop._attr(node, "AXPosition"))  # noqa: SLF001
+            size = desktop._size(desktop._attr(node, "AXSize"))  # noqa: SLF001
+            if origin and size and size[0] >= MIN_WINDOW_PT and size[1] >= MIN_WINDOW_PT:
+                if best is None or size[0] * size[1] > best[0]:
+                    best = (size[0] * size[1], (origin[0], origin[1], origin[0] + size[0], origin[1] + size[1]))
+            continue  # never into the page itself: its elements are the site's
+        if depth < WEB_AREA_DEPTH:
+            queue.extend((child, depth + 1) for child in (desktop._attr(node, "AXChildren") or []))  # noqa: SLF001
+    return best[1] if best else None
+
+
+class PageCache:
+    """page_area at most every `every` seconds: asking a browser for its tree takes it a moment, and a game runs in
+    it."""
+
+    def __init__(self, find: Callable[[int], Rect | None] = page_area, every: float = 5.0) -> None:
+        self.find, self.every = find, every
+        self.at, self.value = -1e9, None
+
+    def __call__(self, pid: int) -> Rect | None:
+        if time.monotonic() - self.at >= self.every:
+            self.at = time.monotonic()
+            self.value = self.find(pid)
+        return self.value
+
+
+def game_window(pid: int, display: Rect, windows: Callable[[], list[dict]] = windows_by_pid,
+                page: Callable[[int], Rect | None] | None = None) -> Rect | None:  # fmt: skip
     """The part of the app's front window the game shows in, on the main display (x0, y0, x1, y1 points): the
-    window without its title bar, or the whole window when it fills the display; None when it has none there."""
+    window without its title bar, or the whole window when it fills the display; with `page` (a browser), only the
+    web page in it. None when it has none there."""
+    area = _window_area(pid, display, windows)
+    if area is None or page is None:
+        return area
+    try:
+        web = page(pid)
+    except Exception:  # noqa: BLE001 - no page found: the window it is
+        web = None
+    if web is None:
+        return area
+    x0, y0, x1, y1 = max(area[0], web[0]), max(area[1], web[1]), min(area[2], web[2]), min(area[3], web[3])
+    if x1 - x0 < MIN_WINDOW_PT or y1 - y0 < MIN_WINDOW_PT:
+        return area
+    return (x0, y0, x1, y1)
+
+
+def _window_area(pid: int, display: Rect, windows: Callable[[], list[dict]]) -> Rect | None:
     dx0, dy0, dx1, dy1 = display
     for w in windows():  # front to back
         if w["pid"] != pid or w["layer"] != 0 or w["alpha"] <= 0.01:
@@ -850,11 +914,12 @@ def _session(app: Any, desktop: Any, hand: Any, user_mouse: Any, interrupted: th
              mouse_scale: float, policy: PolicyClient) -> Iterator[GameHand]:  # fmt: skip
     width, height = desktop.main_display_size()
     display = (0.0, 0.0, float(width), float(height))
-    window = game_window(app.pid, display)
+    page = PageCache()
+    window = game_window(app.pid, display, page=page)
     if window is None:
         raise GameHandUnavailable(f"{app.name} has no window on the main display to play in")
     keys = UserKeys()
-    watch = FrontWatch(app, desktop.frontmost_app, lambda: game_window(app.pid, display))
+    watch = FrontWatch(app, desktop.frontmost_app, lambda: game_window(app.pid, display, page=page))
     with frame_source(hand, display) as frames:
         keys.start()
         watch.start()

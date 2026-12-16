@@ -588,7 +588,7 @@ def test_the_game_step_in_a_plan():
     assert item.kind == "game" and item.args == {"goal": "chop a tree", "seconds": 120.0}
     assert item.label == "Game hand: chop a tree"
     bare = parse_line('{"do":"game"}')
-    assert bare.args == {"goal": "", "seconds": 30.0} and bare.label == "Game hand for 30 s"
+    assert bare.args == {"goal": "", "seconds": 60.0} and bare.label == "Game hand for 60 s"
 
 
 def test_the_game_step_needs_the_real_desktop():
@@ -630,3 +630,13 @@ async def test_the_executor_runs_the_game_hand_and_reports(monkeypatch):
     monkeypatch.setattr(game_hand, "play", lambda *a, **k: game_hand.Report(reason="you used the mouse"))
     with pytest.raises(StepFailed, match="did not play: you used the mouse"):
         await executor.do_game({"goal": "", "seconds": 3.0})
+
+
+def test_a_browser_game_is_played_on_the_page_only():
+    display = (0.0, 0.0, 1512.0, 982.0)
+    browser = [{"pid": 42, "owner": "Safari", "layer": 0, "alpha": 1.0, "x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0}]
+    page = lambda pid: (0.0, 88.0, 1512.0, 982.0)  # noqa: E731 - under the tabs and the address bar
+    assert game_window(42, display, lambda: browser, page=page) == (0.0, 88.0, 1512.0, 982.0)
+    assert game_window(42, display, lambda: browser, page=lambda pid: None) == display  # not a browser
+    tiny = lambda pid: (10.0, 10.0, 40.0, 40.0)  # noqa: E731 - a stray web view is not the game
+    assert game_window(42, display, lambda: browser, page=tiny) == display

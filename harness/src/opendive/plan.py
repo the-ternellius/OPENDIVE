@@ -226,7 +226,7 @@ def _validate(kind: str, raw: dict) -> dict[str, Any]:
                     "keys": keys or ["left", "right", "space"]}
         case "game":  # the game hand (opendive/game_hand.py): a game-playing policy on the live frames
             return {"goal": _text(raw, "goal", required=False, limit=300) or "",
-                    "seconds": _number(raw, "seconds", 30, 1, MAX_GAME_S)}  # fmt: skip
+                    "seconds": _number(raw, "seconds", 60, 1, MAX_GAME_S)}  # fmt: skip
         case "hold":
             keys = [k.lower() for k in _str_list(raw, "keys")]
             return {"keys": keys, "seconds": _number(raw, "seconds", 0.5, 0.05, MAX_WAIT_S)}
