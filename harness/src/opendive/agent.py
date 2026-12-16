@@ -1261,7 +1261,8 @@ class Agent:
                         outcome.failed = True
                         # a guard that held a step back ("nothing was clicked; look again") needs a fresh look, not
                         # the slower, thinking model: the everyday planner sees the new screen and goes on
-                        outcome.refused = REFUSED_HINT in result.detail or "the screen is not the one" in result.detail
+                        outcome.refused = (REFUSED_HINT in result.detail or "the screen is not the one" in result.detail
+                                           or item.kind == "wait_for")  # a wait that did not see it: look, not think
                         outcome.declined = result.declined
                         outcome.stopped = result.stopped
                         break

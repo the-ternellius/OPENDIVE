@@ -821,7 +821,13 @@ class Executor:
         if a.get("title"):
             title = self.desktop.window_title(front.pid) if front is not None else ""
             if norm(a["title"]) not in norm(title):
-                return False, f'the window is "{title}"'
+                # a panel or a second window of the app counts too (TextEdit's Fonts panel is not its front window)
+                others = []
+                with contextlib.suppress(Exception):
+                    others = [w.title for w in getattr(self.desktop, "list_windows", lambda: [])()
+                              if front is not None and w.app == front.name and w.on_screen]  # fmt: skip
+                if not any(norm(a["title"]) in norm(t) for t in others):
+                    return False, f'the window is "{title}"'
         if a.get("element") or a.get("gone"):
             elements = self.desktop.snapshot(front.pid) if front is not None else []
             if a.get("element") and self.desktop.find(a["element"], a.get("role"), elements) is None \
