@@ -153,6 +153,7 @@ class LinkServer:
             "permissions": self.permissions(),
             "live": self.live.on,
             "live_key": self.live_has_key(),
+            "pid": os.getpid(),  # the app ignores keys this process posts (Pip's own Esc is not the user's stop)
         }
 
     def permissions(self) -> dict[str, bool | None]:

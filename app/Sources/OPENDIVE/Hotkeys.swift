@@ -60,10 +60,15 @@ final class HotKeys {
 final class DoubleEscape {
     private var last = Date.distantPast
     private var monitors: [Any] = []
+    /// The harness's process: Esc it presses itself (leaving a text box in a drawing app) is not the user's stop.
+    var harnessPid: Int64 = -1
 
     init(onDouble: @escaping () -> Void) {
         let check: (NSEvent) -> Void = { [weak self] event in
             guard event.keyCode == UInt16(kVK_Escape), let self else { return }
+            if let source = event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID), source == self.harnessPid {
+                return
+            }
             let now = Date()
             if now.timeIntervalSince(self.last) < 1.0 {
                 self.last = .distantPast

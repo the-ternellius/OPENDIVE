@@ -286,6 +286,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             if let brain = event["brain"] as? String { state.brain = brain }
             if let url = event["dexter_url"] as? String { state.dexterURL = url }
             if let hasKey = event["live_key"] as? Bool { state.liveHasKey = hasKey }
+            if let pid = event["pid"] as? Int { doubleEscape?.harnessPid = Int64(pid) }
             if let on = event["live"] as? Bool, on != state.live { setLive(on: on) }
             if let permissions = event["permissions"] as? [String: Any] {
                 state.screenRecordingOK = permissions["screen_recording"] as? Bool
