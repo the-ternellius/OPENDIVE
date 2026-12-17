@@ -387,7 +387,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             }
             state.title = event["text"] as? String ?? ""
             if !state.busy { state.phase = .thinking }
+        case "heard":
+            // the words were for Pip (named, the answer to its question, or for the planner to read): show it heard
+            if let verdict = event["verdict"] as? String, verdict == "for_me" || verdict == "ask_planner" {
+                state.noticedAt = Date()
+            }
         case "say_partial", "say":
+            state.talkingAt = Date()
             let text = event["text"] as? String ?? ""
             let id = event["id"] as? String ?? UUID().uuidString
             var anchor: CGPoint?

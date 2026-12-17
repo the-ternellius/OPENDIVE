@@ -223,7 +223,7 @@ struct TopView: View {
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else {
                 ZStack(alignment: .topLeading) {
-                    MeterMascot(meter: state.meter, phase: state.phase, size: 46)
+                    LivelyMascot(state: state, meter: state.meter, size: 46)
                         .onTapGesture { actions.toggleMute() }
                     if hovering {
                         Button(action: actions.hide) {
@@ -299,5 +299,58 @@ struct MeterDots: View {
 
     var body: some View {
         LevelDots(level: muted ? 0 : meter.level)
+    }
+}
+
+
+/// The widget's Pip, alive: rings go out from it while you talk, it hops with a glint when it understands the words
+/// were for it, and it bobs while it answers.
+struct LivelyMascot: View {
+    @ObservedObject var state: AppState
+    @ObservedObject var meter: AudioMeter
+    var size: CGFloat
+
+    private var active: Bool {
+        let recent = { (date: Date?) in date.map { Date().timeIntervalSince($0) < 2.5 } ?? false }
+        return state.phase == .listening || recent(state.noticedAt) || recent(state.talkingAt)
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !active)) { timeline in
+            let now = timeline.date
+            let accent = PipTheme.current.accent
+            let noticed = state.noticedAt.map { now.timeIntervalSince($0) } ?? 99
+            let talking = state.talkingAt.map { now.timeIntervalSince($0) } ?? 99
+            let hop = noticed < 0.7 ? sin(min(1, noticed / 0.7) * .pi) * size * 0.16 : 0
+            let pop = noticed < 0.5 ? 1 + sin(min(1, noticed / 0.5) * .pi) * 0.12 : 1
+            let bob = talking < 1.6 ? sin(now.timeIntervalSinceReferenceDate * 14) * size * 0.025 : 0
+            let level = min(1, meter.level * 1.4)
+            ZStack {
+                if state.phase == .listening && level > 0.04 {
+                    // the voice, as rings leaving Pip
+                    ForEach(0..<3, id: \.self) { i in
+                        let p = (now.timeIntervalSinceReferenceDate * 0.9 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+                        Circle()
+                            .stroke(accent.opacity((1 - p) * 0.55 * level), lineWidth: 1.5)
+                            .frame(width: size * (0.9 + p * 0.9), height: size * (0.9 + p * 0.9))
+                    }
+                }
+                if noticed < 0.9 {
+                    // the glint of "that's for me"
+                    let p = noticed / 0.9
+                    ForEach(0..<6, id: \.self) { i in
+                        let angle = Double(i) / 6 * 2 * .pi - .pi / 2
+                        Capsule().fill(accent.opacity(1 - p))
+                            .frame(width: 2.5, height: size * 0.16)
+                            .offset(y: -size * (0.55 + p * 0.35))
+                            .rotationEffect(.radians(angle))
+                    }
+                }
+                PipMascot(phase: state.phase, level: meter.level, size: size)
+                    .scaleEffect(pop)
+                    .offset(y: -hop + bob)
+            }
+            .frame(width: size, height: size)
+        }
     }
 }

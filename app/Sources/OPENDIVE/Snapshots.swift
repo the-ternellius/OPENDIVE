@@ -123,6 +123,20 @@ enum Snapshots {
         write(appIcon(scale: 1), to: folder.appendingPathComponent("app-icon.png"))
         writeSettings(to: folder.appendingPathComponent("settings.png"))
         OnboardingFilm.stills(to: folder)
+        // the widget's Pip, alive: listening with rings, the "that's for me" hop, answering
+        let lively = HStack(spacing: 40) {
+            ForEach(0..<3, id: \.self) { i in
+                let state = AppState()
+                let _ = { state.phase = i == 0 ? .listening : (i == 1 ? .listening : .acting)
+                          state.meter.level = i == 0 ? 0.6 : 0.1
+                          if i == 1 { state.noticedAt = Date().addingTimeInterval(-0.3) }
+                          if i == 2 { state.talkingAt = Date() } }()
+                LivelyMascot(state: state, meter: state.meter, size: 46).frame(width: 120, height: 120)
+            }
+        }
+        .padding(20)
+        .background(Color(white: 0.12))
+        write(render(lively), to: folder.appendingPathComponent("pip-lively.png"))
     }
 }
 

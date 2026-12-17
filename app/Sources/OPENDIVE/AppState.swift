@@ -86,6 +86,8 @@ final class AppState: ObservableObject {
     @Published var brains: [BrainInfo] = BrainInfo.defaults
     @Published var brain = "claude"
     @Published var brainChecks: [String: BrainCheck] = [:]
+    @Published var noticedAt: Date?  // Pip just understood the words were for it: a hop and a glint
+    @Published var talkingAt: Date?  // Pip is answering: it bobs as it speaks
     @Published var onboarding = false  // the setup window is open: speech goes to its voice check, not to tasks
     @Published var onboardingHeard = ""
     @Published var dexterURL = ""
