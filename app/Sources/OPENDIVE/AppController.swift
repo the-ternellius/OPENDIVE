@@ -59,7 +59,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         if OnboardingModel.needed && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() {
             defaults.set(true, forKey: OnboardingModel.doneKey)  // set up before the assistant existed: don't nag
         }
-        if OnboardingModel.needed {
+        if CommandLine.arguments.contains("--onboarding") {
+            onboardingWindow.show(from: .wake)  // `open OPENDIVE.app --args --onboarding`: setup again, on demand
+        } else if OnboardingModel.needed {
             onboardingWindow.show()  // it asks for each permission with a reason instead of all prompts at once
         } else {
             requestPermissions()
