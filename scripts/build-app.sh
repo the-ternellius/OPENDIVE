@@ -48,8 +48,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>dev.opendive.app</string>
-  <key>CFBundleName</key><string>OPENDIVE</string>
-  <key>CFBundleDisplayName</key><string>OPENDIVE</string>
+  <key>CFBundleName</key><string>OpenPeeP</string>
+  <key>CFBundleDisplayName</key><string>OpenPeeP</string>
   <key>CFBundleExecutable</key><string>OPENDIVE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
@@ -57,8 +57,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>OPENDIVE listens to your voice instructions while it is open.</string>
-  <key>NSSpeechRecognitionUsageDescription</key><string>OPENDIVE turns your voice into instructions, on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Peep listens to your voice instructions while it is open.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Peep turns your voice into instructions, on this Mac.</string>
   <key>OPENDIVEHarnessPath</key><string>$ROOT/harness</string>
 </dict>
 </plist>

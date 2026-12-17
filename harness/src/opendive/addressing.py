@@ -1,4 +1,4 @@
-"""Is this utterance for OPENDIVE or for someone else (a stream chat, a call, a colleague)?
+"""Is this utterance for OpenPeeP or for someone else (a stream chat, a call, a colleague)?
 
 Skydive hears raw audio and decides inside the model. OPENDIVE hears a transcript, so it decides in two layers:
 1. here, instantly: the assistant's name (persona.py; Peep unless the user picked another) means "for me"; talking to
@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from enum import Enum
 
-_PROJECT = ["опендайв", "опен дайв", "open ?dive", "оупендайв"]
+_PROJECT = ["open ?peep", "опен ?пип", "опендайв", "опен дайв", "open ?dive", "оупендайв"]  # the project, then its old name
 _PEEP = ["peep", "pip", "пип"]  # how recognizers write the default name, Peep (it was Pip before)
 NAMES = r"(?:" + "|".join(_PEEP + _PROJECT) + ")"
 

@@ -1,8 +1,11 @@
 <p align="center">
-  <img src="docs/pip-states.png" alt="Peep, the OPENDIVE mascot, in six states: idle, listening, thinking, working, review, done" width="760">
+  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><img src="docs/media/openpeep-preview.gif" alt="OpenPeeP at work: Peep ticks off a reminder, books a meeting in Calendar, opens Google, writes 2026 and 2027 in Excalidraw and joins them with an arrow, then: Meet Peep" width="760"></a>
+</p>
+<p align="center">
+  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><b>▶ Watch the full demo</b></a> (1:46, real speed, with sound) · <a href="docs/media/openpeep-demo.mp4">MP4</a>
 </p>
 
-<h1 align="center">OPENDIVE</h1>
+<h1 align="center">OpenPeeP</h1>
 
 <p align="center">
   <b>Talk to your Mac. Peep does the clicking.</b><br>
@@ -17,17 +20,39 @@
 </p>
 
 <p align="center">
-  <a href="https://the-ternellius.github.io/OPENDIVE/"><b>Website</b></a> ·
+  <a href="https://the-ternellius.github.io/OpenPeeP/"><b>Website</b></a> ·
   <a href="docs/FEATURES.md">Features</a> ·
   <a href="docs/SPEED.md">How it's fast</a> ·
   <a href="docs/SETUP.md">Setup</a> ·
   <a href="docs/ARCHITECTURE.md">Architecture</a>
 </p>
 
-Say what you want in your own words. OPENDIVE plans it with a streaming LLM, runs each step the moment it is written, and shows its work where it happens: its own cursor, captions next to the spot it touched, and marks drawn over any app. The hands are the open [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) VLA model by Steelman Labs, and most steps don't even need it.
+Say what you want in your own words. OpenPeeP plans it with a streaming LLM, runs each step the moment it is written, and shows its work where it happens: its own cursor, captions next to the spot it touched, and marks drawn over any app. The hands are the open [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) VLA model by Steelman Labs, and most steps don't even need it.
+
+## Peep in 20 seconds
+
+<p align="center">
+  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/peep-reminders.jpg" alt="Clip: Peep creates the reminder the user asks for, then ticks it off when told to" width="300"></a>
+  &nbsp;
+  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/peep-any-app.jpg" alt="Clip: one voice, any app: Reminders, Calendar, Safari and Excalidraw" width="300"></a>
+</p>
+<p align="center">Real recordings at real speed, captions in the user's own words. Play them on <a href="https://the-ternellius.github.io/OpenPeeP/#clips">the website</a> or as files: <a href="docs/media/peep-reminders.mp4">reminders</a>, <a href="docs/media/peep-any-app.mp4">any app</a>.</p>
 
 <p align="center">
   <img src="docs/overlay.png" alt="The overlay: Peep's coral cursor, a circled element with a label, and a caption streaming in next to the cursor" width="760">
+</p>
+
+## A new look
+
+<p align="center">
+  <img src="docs/onboarding-wake.jpg" alt="Setup's first screen: Peep rises out of a wave of light in a night sea, says Hi, I'm Peep, and its cursor flies a glass word into the sentence Just say it and I'll …" width="760">
+</p>
+
+Setup is a short dive: a night sea drawn on the GPU, liquid glass, and a light of its own on every screen. Peep comes in three looks, Classic, Arctic Dot and Screen Ninja, and the name is yours to change.
+
+<p align="center">
+  <img src="docs/pip-states.png" alt="Peep, the OpenPeeP mascot, in six states: idle, listening, thinking, working, review, done" width="760"><br>
+  <img src="docs/pip-looks.png" alt="The Arctic Dot and Screen Ninja looks in the same six states" width="760">
 </p>
 
 ## Highlights
@@ -64,7 +89,7 @@ ant auth login       # or ANTHROPIC_API_KEY in ~/.opendive/env
 open build/OPENDIVE.app
 ```
 
-Allow OPENDIVE in System Settings → Privacy & Security: Accessibility, Screen Recording, Microphone and Speech Recognition. The Dexter-1 server is optional: without it, OPENDIVE uses fast paths only. The full guide, settings and environment variables are in [docs/SETUP.md](docs/SETUP.md).
+Allow OpenPeeP in System Settings → Privacy & Security: Accessibility, Screen Recording, Microphone and Speech Recognition. The Dexter-1 server is optional: without it, OpenPeeP uses fast paths only. The full guide, settings and environment variables are in [docs/SETUP.md](docs/SETUP.md).
 
 ## Brains
 
@@ -97,6 +122,6 @@ Risky steps wait for your confirmation, flagged by the planner and by an indepen
 
 ## Credits and license
 
-Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OPENDIVE's own re-implementation of its inference; its weights are downloaded separately. OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Peep, the palette and the cursor are OPENDIVE's own.
+Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OpenPeeP's own re-implementation of its inference; its weights are downloaded separately. OpenPeeP is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Peep, the palette and the cursor are OpenPeeP's own.
 
-OPENDIVE is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.
+OpenPeeP is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.

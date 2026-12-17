@@ -1,4 +1,4 @@
-# OPENDIVE architecture
+# OpenPeeP architecture
 
 ```
  OPENDIVE.app (Swift)                         harness (Python, `opendive serve`)                Dexter-1 server
@@ -18,7 +18,7 @@
 
 - **Addressing** (`addressing.py` + the planner's `{"ignore"}` line): the mic is always on. Talking to "chat", "guys" or
   "ребята" is dropped instantly; the mascot's name ("Peep, …") always counts; everything else is decided by the planner
-  in the same call that plans, using the session so far and how long ago OPENDIVE last spoke. Chatter while a task
+  in the same call that plans, using the session so far and how long ago OpenPeeP last spoke. Chatter while a task
   runs is queued and judged afterwards, never cancelling the task.
 - **Memory** (`memory.py`): every request carries the session as text turns (the last 8 tasks verbatim, older ones as
   one-line summaries) plus long-term facts from `~/.opendive/memory.md` (`{"remember": …}` lines).

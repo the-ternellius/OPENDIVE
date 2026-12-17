@@ -112,7 +112,7 @@ control at human-like reaction speed, i.e. a closed loop, not plan-then-check.
 - Window switching goes through the app's Window menu; apps are opened through Spotlight (per the user's
   observation); talking to an audience is not treated as a request.
 
-## OPENDIVE, measured (2026-12-14, MacBook with Apple M3, 16 GB; brain: Claude Haiku 5.5)
+## OpenPeeP, measured (2026-12-14, MacBook with Apple M3, 16 GB; brain: Claude Haiku 5.5)
 
 | Task | First action | Done |
 |---|---|---|
@@ -135,12 +135,12 @@ Dexter-1 0.8B on this M3 (MLX, bf16), one step at the trained resolution (prefix
 `mx.compile` brings it to ~954 ms with identical outputs; fp16 gives no gain. The step is compute-bound (~1 TFLOP), so a
 base M3 cannot reach the ~133 ms the model was trained for; Pro/Max/M5 GPUs or a remote GPU can. The pointer head is a
 next waypoint (≈ half the remaining distance per step), not a final target, so a single forward pass cannot replace
-the closed loop. Hence OPENDIVE clicks visible targets from the planner's own screenshot coordinates (hardware
+the closed loop. Hence OpenPeeP clicks visible targets from the planner's own screenshot coordinates (hardware
 independent) and keeps Dexter for continuous gestures.
 
-## OPENDIVE targets
+## OpenPeeP targets
 
-| Step | Skydive (measured) | OPENDIVE path |
+| Step | Skydive (measured) | OpenPeeP path |
 |---|---|---|
 | one-step command ("open Telegram") | n/a | reflex, no model: ~0.1 s |
 | end of speech → title | 4.5 s | silence 0.75 s + planner TTFT (first JSONL line) |

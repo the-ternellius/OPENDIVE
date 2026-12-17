@@ -20,7 +20,7 @@ cd harness && uv run opendive dexter-server   # the first run downloads the Dext
 open build/OPENDIVE.app
 ```
 
-The app starts the harness by itself (`uv run opendive serve`). Allow **OPENDIVE** in System Settings → Privacy & Security under Accessibility, Screen Recording, Microphone and Speech Recognition. To check that everything is ready:
+The app starts the harness by itself (`uv run opendive serve`). Allow **OpenPeeP** in System Settings → Privacy & Security under Accessibility, Screen Recording, Microphone and Speech Recognition. To check that everything is ready:
 
 ```bash
 cd harness && uv run opendive doctor
@@ -46,7 +46,7 @@ cd harness && uv run opendive run "Open Safari and search for the weather in Mos
 ./scripts/setup-asr.sh
 ```
 
-It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Peep listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OPENDIVE uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
+It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Peep listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OpenPeeP uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
 
 ## Dexter's frame encoder on the Neural Engine (optional)
 
@@ -64,7 +64,7 @@ uv run opendive game --seconds 30              # switch to the game within 3 s; 
 The policy runs in its own process, in an environment uv builds on first use (torch 2.15, Python 3.12; about a minute,
 then 10-15 s to load and compile). The harness starts it when needed and it exits after 15 minutes without a game;
 `opendive game-hand-server` runs it in the foreground instead (log: `~/Library/Logs/OPENDIVE/game-hand-server.log`).
-The terminal (or OPENDIVE) needs Accessibility and Screen Recording. The game must be on the main display, in a
+The terminal (or OpenPeeP) needs Accessibility and Screen Recording. The game must be on the main display, in a
 window or full screen. Mouse moves are the policy's raw pixel deltas; `--mouse-scale` (or
 `OPENDIVE_GAME_MOUSE_SCALE`) scales them to the game's sensitivity.
 

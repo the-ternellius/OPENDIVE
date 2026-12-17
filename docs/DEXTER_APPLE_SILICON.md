@@ -48,9 +48,9 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | Run | Clicks / min | Avg. reaction | Accuracy |
 |---|---|---|---|
 | ChatGPT Computer Use (OpenAI's video) | 12 | 4,656 ms | — |
-| OPENDIVE, before the frame-cache fix | 6 | 1,201 ms | 6 of 84 clicks hit: a jumped square changed ≤8 patches, so the old frame was reused |
-| **OPENDIVE, hand alone** | **55** | **1,061 ms** | 55 of 56 |
-| OPENDIVE, hand alone, client clock 2x (Action speed: Fast) | 72 | 819 ms | 36 of 37 (30 s run) |
+| OpenPeeP, before the frame-cache fix | 6 | 1,201 ms | 6 of 84 clicks hit: a jumped square changed ≤8 patches, so the old frame was reused |
+| **OpenPeeP, hand alone** | **55** | **1,061 ms** | 55 of 56 |
+| OpenPeeP, hand alone, client clock 2x (Action speed: Fast) | 72 | 819 ms | 36 of 37 (30 s run) |
 | same, clock 3x | 60 | 979 ms | 30 of 31: the client asks faster than the model answers |
 | hand alone, clock 2x, frames without the cursor (60 s) | 66 | 894 ms | 66 of 67; all 124 steps re-encoded the frame: the page's "Clicks / min" counter changes every step |
 | the whole of Peep from a typed request, before pointer "repeat_s" | 0 | — | Claude listed 28 pixel clicks from one screenshot; the square had moved |
@@ -111,7 +111,7 @@ Web replica (13x13, Safari) on the same quiet Mac: **1,407 hits, 36 ms average, 
 Like for like, on the quiet Mac, the native test run with each project's own clock (16x16, 60 s, the average after
 three warm-up hits, as Nexting reports it):
 
-| Clock | OPENDIVE | Hits / min | Theirs |
+| Clock | OpenPeeP | Hits / min | Theirs |
 |---|---|---|---|
 | from the paint (Rikinshah787's src/bench.rs) | **27.0 ms** (median 23.4) | 1,760, 1 miss | Rikinshah787 reflex: 42 ms (on an M5) |
 | from the draw command (Nexting's blue-grid method) | **31.3 ms** (median 30.5) | 1,787, 1 miss | Nexting Realtime: 26.4 ms (Mac not given); Cua Driver: 118 ms |
@@ -130,8 +130,8 @@ Timed AshtonVaughan/Skydive's way (`--clock flush`: each square drawn and flushe
 clock starting after the flush, no continuous repaint), on the same Mac at 120 Hz: **16.5-16.8 ms** on average
 (median 15.9), 3,238-3,270 hits a minute, 0 misses, 88-90% of reactions in 2 screen frames. They publish 12.87 ms on
 an M6 at 75 Hz, "frame-bound": one 13.3 ms frame. The pipeline is the same length on both Macs. From the flush to
-the frame is ~10 ms, then ~0.7 ms in OPENDIVE and ~4 ms for the window server to hand the click to the window. At
-75 Hz that fits in one frame; at 120 Hz it needs two (16.7 ms), which is where OPENDIVE is. The click's route
+the frame is ~10 ms, then ~0.7 ms in OpenPeeP and ~4 ms for the window server to hand the click to the window. At
+75 Hz that fits in one frame; at 120 Hz it needs two (16.7 ms), which is where OpenPeeP is. The click's route
 measured the same through the session's event stream and the system's input stream (16.6 and 16.5 ms); posted
 straight to the app it never reached the test window's handler. Only the test window instead of the whole display
 made a change reach this process 1.5 ms sooner (13.4 vs 14.9 ms from flush to frame), part of it the smaller copy.
@@ -141,11 +141,11 @@ Where that floor comes from, measured on 3,033 flush-timed reactions with every 
   frame time was at least 8.32 ms (median 9.95), and squares flushed 7-8 ms before a refresh waited for the
   next one too. macOS composes the new window contents at one refresh and shows them at the next, and
   ScreenCaptureKit's frame comes with the second.
-- After that frame's timestamp: 1.1 ms to OPENDIVE's capture callback, 0.7 ms in OPENDIVE, 4.2 ms for the window server
+- After that frame's timestamp: 1.1 ms to OpenPeeP's capture callback, 0.7 ms in OpenPeeP, 4.2 ms for the window server
   to hand the click to the window (5.9 ms in all).
 
 So on this Mac (M3, built-in 120 Hz display, macOS 26) a flush-timed reaction takes at least ~14 ms whatever an agent
-does, and OPENDIVE averages 16.6. One refresh (8.3 ms) cannot be reached here. AshtonVaughan's 12.87 ms on an M6 with a
+does, and OpenPeeP averages 16.6. One refresh (8.3 ms) cannot be reached here. AshtonVaughan's 12.87 ms on an M6 with a
 75 Hz display is less than one of its refreshes (13.3 ms), so their Mac or macOS delivers frames sooner than this one.
 Only running both agents on the same Mac compares them.
 
@@ -168,29 +168,29 @@ Nexting-ai/open-skydive):
 - Their presentation times lie on a 13.33 ms grid, so their run was on a 75 Hz display. This Mac's is 120 Hz.
 - Median times per link:
 
-  | Link | Nexting Realtime (75 Hz) | OPENDIVE (120 Hz) |
+  | Link | Nexting Realtime (75 Hz) | OpenPeeP (120 Hz) |
   |---|---|---|
   | draw command to the agent having the frame | 21.1 ms | 19.8 ms |
   | deciding | 0.8 ms | 0.7 ms |
   | sending the click to the window receiving it | 1.9 ms | 4.4 ms |
   | reaction | median 24.4, mean 26.4 | median 25.0, mean 26.8-28.3 over runs |
 
-- The click's 4.4 ms here is the window server. A posted click got its event timestamp 3.1 ms after OPENDIVE sent it,
+- The click's 4.4 ms here is the window server. A posted click got its event timestamp 3.1 ms after OpenPeeP sent it,
   then took 1.1 ms in the window. The timestamps cluster 4.4-5.4 ms after a refresh, whenever the click was sent.
-  OPENDIVE clicks right after seeing a frame, which is when the window server, at 55-65% CPU from the other open apps,
+  OpenPeeP clicks right after seeing a frame, which is when the window server, at 55-65% CPU from the other open apps,
   is composing the next one.
 - Posting the click straight to the test window's process (CGEventPostToPid, even with the window number set)
   never reached its handler.
 - No event tap delays it: the session's taps are listen-only, and SmoothScroll's active taps sit at the HID level
   and do not take clicks.
 
-On both published timings OPENDIVE now sits at its Mac's floor: 2 frames at 120 Hz on AshtonVaughan's, 3 frames
+On both published timings OpenPeeP now sits at its Mac's floor: 2 frames at 120 Hz on AshtonVaughan's, 3 frames
 (~73% of reactions) on Nexting's, whose window repaints on a timer before the square can show. The remaining
 differences between projects are the Mac and its display rate. A ranking needs each agent run on the same Mac.
 
 The screen link is not ours and moves with the rest of the Mac: in runs minutes apart it was 19.3 ms or 27-28 ms
-(reactions then took 4 frames, ~33 ms), with OPENDIVE's code unchanged. The window server ran at 55-65% CPU from the
-other open apps; OPENDIVE's 120 fps capture accounted for about 3 points of it (measured by pausing the capture).
+(reactions then took 4 frames, ~33 ms), with OpenPeeP's code unchanged. The window server ran at 55-65% CPU from the
+other open apps; OpenPeeP's 120 fps capture accounted for about 3 points of it (measured by pausing the capture).
 
 That limit also explains a regression to 42 ms in five runs between: the window server and the test window waited on
 swapped-out memory (screen link 28-34 ms, click delivery 5-9 ms instead of 19 and 3). In the last run 68% of reactions
@@ -198,7 +198,7 @@ took 3 frames of the 120 Hz screen and 31% took 4. With the hand's view of just 
 run): 2,013 hits, 0 misses, 27.9 ms. The first run right after the server restarted missed instead: the model
 pressed 28 times on an empty cell and the reflex refused to learn it; the next window-view run was clean.
 
-In that last run OPENDIVE's own links were 4.5 ms in all (frame delivery 0.5, the reflex 1.5, click delivery 2.5); the
+In that last run OpenPeeP's own links were 4.5 ms in all (frame delivery 0.5, the reflex 1.5, click delivery 2.5); the
 other 20.4 ms ran from the test window's draw command until the frame left the screen's compositor.
 
 A test window that repainted on the display link (vsync) instead of a 120 Hz timer made the from-the-paint clock worse
@@ -214,13 +214,13 @@ Published results of others on this test (average reaction):
 |---|---|---|---|
 | Nexting Realtime (Nexting-ai/open-skydive) | colour search only, no model | 26 ms | ~2,237 |
 | Rikinshah787/open-skydive reflex (M5) | colour blob, no model | 42 ms | 1,442 |
-| **OPENDIVE (MacBook Pro 14", M3), native test as Rikinshah787 measures** | **a model finds the target once, the reflex repeats it by its look** | **28 ms** | **1,904** |
-| OPENDIVE, web replica in Safari | same | 36 ms | 1,407 |
+| **OpenPeeP (MacBook Pro 14", M3), native test as Rikinshah787 measures** | **a model finds the target once, the reflex repeats it by its look** | **28 ms** | **1,904** |
+| OpenPeeP, web replica in Safari | same | 36 ms | 1,407 |
 | Cua Driver (in Nexting's runs) | — | 118 ms | 507 |
 | Skydive Fastest / Default | a model | 178 / 276 ms | 322 / 210 |
 | ChatGPT Computer Use | a model per click | 4,656 ms | 12 |
 
-So, measured each project's own way, OPENDIVE is second: behind Nexting's colour search (26.4 vs 31.3 ms from the
+So, measured each project's own way, OpenPeeP is second: behind Nexting's colour search (26.4 vs 31.3 ms from the
 draw command), ahead of Rikinshah787's colour reflex (42 vs 27.0 ms from the paint, theirs on a faster M5) and of Cua
 Driver (118 ms), and the fastest of the agents that find their target with a model: about 6x Skydive Fastest. On a 60 Hz screen, waiting for the
 next refresh and the capture's own frame of delay take about 25 ms of every reaction before any code runs; a 120 Hz

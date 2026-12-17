@@ -2,7 +2,7 @@
 
 # How it's fast
 
-Skydive is fast because it doesn't loop "screenshot → think → click → screenshot". OPENDIVE works the same way and adds its own tricks:
+Skydive is fast because it doesn't loop "screenshot → think → click → screenshot". OpenPeeP works the same way and adds its own tricks:
 
 1. **A pipelined plan.** The planner writes the plan as JSONL, one action per line, and each line runs as soon as it is complete. The first action starts while the model is still writing the rest.
 2. **Reflexes without a model.** Commands such as "open Telegram", "search for the weather in Moscow", "go to github.com" or "scroll down" are recognized locally and run in tens of milliseconds, with no LLM call at all.
@@ -18,6 +18,6 @@ The honest truth about Dexter: according to its authors, one VLA step takes 700 
 
 9. **A live log of the screen instead of a video.** A background watcher (four looks a second, a few ms each) records which app came forward, which windows opened or closed and what page or document a window now shows. The planner gets the log with every request, so it knows what happened between requests, including what the user did.
 10. **Waiting for what the plan expects, not asking the model again.** `wait_for` returns within ~60 ms of a title, button or link appearing, so a multi-step plan runs in one model round instead of a "check" round per screen.
-11. **Web pages as elements.** Chromium browsers (Dia, Chrome, Arc, Brave, Edge) expose a page's links and buttons only to assistive apps that ask; OPENDIVE asks (`AXManualAccessibility`). "Open the setup guide" on GitHub went from 5.6 s and two model rounds (a screenshot click) to 0.36 s (the link pressed by name in 7 ms).
+11. **Web pages as elements.** Chromium browsers (Dia, Chrome, Arc, Brave, Edge) expose a page's links and buttons only to assistive apps that ask; OpenPeeP asks (`AXManualAccessibility`). "Open the setup guide" on GitHub went from 5.6 s and two model rounds (a screenshot click) to 0.36 s (the link pressed by name in 7 ms).
 
 Measured numbers: [BENCHMARKS.md](BENCHMARKS.md) (reaction and whole-task flow, with others' published figures) and [SKYDIVE_TIMING.md](SKYDIVE_TIMING.md).

@@ -272,6 +272,7 @@ def main() -> None:
     sub.add_parser("doctor")
     p_bench = sub.add_parser("bench", help="the reaction test: a 16x16 grid, the blue square clicked again and again")
     p_bench.add_argument("--seconds", type=float, default=60)
+    p_bench.add_argument("--record", metavar="FILE.mov", help="film the run (a .mov under ~/Movies)")
     p_bench.add_argument("--clock", choices=("command", "paint", "flush"), default="command",
                          help="command: Nexting's timing; paint: Rikinshah787's; flush: AshtonVaughan's")
     p_game = sub.add_parser("game", help="the game hand (Open-P2P) plays the game in front, then reports")
@@ -329,7 +330,7 @@ def main() -> None:
         case "bench":
             from opendive import bench
 
-            code = bench.run(args.seconds, args.clock)
+            code = bench.run(args.seconds, args.clock, record=args.record)
         case "game":
             from opendive import game_hand
 

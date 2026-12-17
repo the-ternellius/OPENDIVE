@@ -32,11 +32,13 @@ async def _front(ws) -> str:
             return next((line for line in event["text"].splitlines() if line.startswith("Frontmost app")), "")
 
 
-async def _drive(seconds: float) -> str:
+async def _drive(seconds: float, record: str | None = None) -> str:
     from websockets.asyncio.client import connect
 
     async with connect(HARNESS, max_size=2**24) as ws:
         await ws.recv()
+        if record:  # a film of the run: the app's recorder, from the window's first frame to its result
+            await ws.send(json.dumps({"type": "debug_record", "seconds": seconds + 14, "path": record}))
         await ws.send(json.dumps({"type": "prewarm"}))
         front = ""
         for _ in range(100):  # until the test window is in front and has started (its title counts hits)
@@ -71,7 +73,7 @@ def _key_pressed_since(started: float) -> bool:
     return since < time.monotonic() - started
 
 
-def run(seconds: float = 60, clock: str = "command", python: str = sys.executable) -> int:
+def run(seconds: float = 60, clock: str = "command", python: str = sys.executable, record: str | None = None) -> int:
     print(f"OPENDIVE reaction test: {seconds:g} s, clock from the {clock}. Hands off the mouse and keyboard; a key "
           "press stops it.", flush=True)  # fmt: skip
     before = RESULT.stat().st_mtime if RESULT.exists() else 0.0
@@ -80,7 +82,7 @@ def run(seconds: float = 60, clock: str = "command", python: str = sys.executabl
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)  # fmt: skip
     started = time.monotonic()
     loop = asyncio.new_event_loop()
-    driving = loop.create_task(_drive(seconds))
+    driving = loop.create_task(_drive(seconds, record))
     try:
         while not driving.done():
             loop.run_until_complete(asyncio.wait([driving], timeout=0.2))

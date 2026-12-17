@@ -8,7 +8,7 @@ computer-use commands and their results going back and forth), built on Google's
 - the screen goes in as JPEG frames, at most one a second and only when something changed (plus an occasional
   key frame so the session never sits idle);
 - the model answers by voice (24 kHz PCM back to the app) and with a transcript shown in Pip's caption;
-- it acts through four tools: `act` runs OPENDIVE action lines through the same executor and safety review as the
+- it acts through four tools: `act` runs OpenPeeP action lines through the same executor and safety review as the
   planner (sends still get the countdown, deletes and payments a confirmation), `look` reads the screen's
   accessibility digest, `task` hands longer work to the regular planner (Claude) and reports back, `stop` stops.
 
@@ -58,7 +58,7 @@ LOOK_LIMIT = 6000  # characters of the screen digest returned by `look`
 # The advisor (after Rikinshah787's live advisor): Gemini Live is quick but a weak planner. When it is plainly stuck
 # (a click refused because the point was on something else, presses that change nothing, the same step failing
 # again) the planner's stronger model looks at the screen, the request and the last steps and names the next ones.
-ADVICE_AUTO_PER_REQUEST = 2  # consults OPENDIVE starts by itself, per user request
+ADVICE_AUTO_PER_REQUEST = 2  # consults OpenPeeP starts by itself, per user request
 ADVICE_THINK_PER_REQUEST = 1  # consults the live model asks for with `think`
 ADVICE_STEPS = 3  # action lines the advisor may hand back
 ADVICE_TIMEOUT_S = 20.0
@@ -76,7 +76,7 @@ def _section(title: str, until: str) -> str:
 def instruction() -> str:
     """The live model's system instruction: the assistant's role and the action-line reference shared with the planner."""
     return f"""\
-You are {persona.name()}, the voice of OPENDIVE, a computer-use agent on the user's Mac. You hear the user live and see their
+You are {persona.name()}, the voice of OpenPeeP, a computer-use agent on the user's Mac. You hear the user live and see their
 screen (frames arrive about once a second while it changes). Talk like a quick, helpful colleague: short sentences,
 in the language the user speaks. Act at once when the request is clear; do not narrate every step.
 
@@ -86,11 +86,11 @@ You change things on the computer only through tools:
 - look(): the accessibility digest of the screen (frontmost app, window, elements with their names and frames,
   open windows). Use it before pressing things by name when the frame is not enough.
 - task(request): hands a long multi-step job (many screens, research, writing, anything you cannot finish in a
-  few act calls) to OPENDIVE's planner. It works on its own; you are told when it is done.
+  few act calls) to OpenPeeP's planner. It works on its own; you are told when it is done.
 - stop(): stops whatever is running, at once. Use it whenever the user says stop, wait, cancel.
 - think(question): asks a stronger model, which sees the screen, the request and your last steps, what to do next.
   Use it when you cannot tell what to click, a step failed and you do not know why, or the request needs planning.
-  It returns up to three action lines (run them with act) or says the request looks finished. When OPENDIVE sees
+  It returns up to three action lines (run them with act) or says the request looks finished. When OpenPeeP sees
   you stuck it asks by itself and adds the answer to act's result as ADVISOR: follow it.
 
 Steps that send, post, delete, buy, pay or sign are shown to the user for confirmation automatically: add
@@ -118,12 +118,12 @@ def _schema(properties: dict[str, str], required: list[str]) -> dict[str, Any]:
 
 TOOLS = [{"functionDeclarations": [
     {"name": "act",
-     "description": "Run OPENDIVE action lines on the Mac now and return each step's result.",
+     "description": "Run OpenPeeP action lines on the Mac now and return each step's result.",
      "parameters": _schema({"steps": "JSON Lines: one action object per line, e.g. {\"do\":\"open_app\",\"app\":\"Notes\"}"},
                            ["steps"])},
     {"name": "look", "description": "Read the screen's accessibility digest: frontmost app, window, elements."},
     {"name": "task",
-     "description": "Hand a long multi-step job to OPENDIVE's planner; it reports back when done.",
+     "description": "Hand a long multi-step job to OpenPeeP's planner; it reports back when done.",
      "parameters": _schema({"request": "The job, in the user's words plus anything you know that helps."},
                            ["request"])},
     {"name": "stop", "description": "Stop every action and task that is running."},
@@ -651,4 +651,4 @@ class LiveMode:
             summary = task.result() or "done"
         if self.on and self.ready.is_set():
             asyncio.create_task(self._send({"clientContent": {"turns": [{"role": "user", "parts": [
-                {"text": f"(OPENDIVE planner report) The task finished: {summary}"}]}], "turnComplete": True}}))
+                {"text": f"(OpenPeeP planner report) The task finished: {summary}"}]}], "turnComplete": True}}))

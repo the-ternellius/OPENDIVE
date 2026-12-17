@@ -227,6 +227,29 @@ class LinkServer:
                  for e in elements if pattern is None or pattern.search(f"{e.label} {e.value or ''}")][:40]
         self.bus.emit("debug_elements", app=app, pid=pid, count=len(elements), roles=roles, elements=shown)
 
+    async def debug_record(self, seconds: float, path: str) -> None:
+        """Record the screen for `seconds` (with clicks shown) into `path`, under ~/Movies or ~/Library/Logs only.
+
+        The harness runs under the app, which holds the Screen Recording permission, so the system recorder works
+        here without asking anyone else for it. It is only ever started by an explicit debug request.
+        """
+        from pathlib import Path
+
+        target = Path(path).expanduser().resolve()
+        allowed = [Path.home() / "Movies", Path.home() / "Library" / "Logs" / "OPENDIVE"]
+        if not any(target.is_relative_to(root) for root in allowed) or target.suffix != ".mov":
+            self.bus.emit("debug_record", ok=False, detail="a .mov under ~/Movies or ~/Library/Logs/OPENDIVE only")
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        seconds = max(1.0, min(seconds, 600.0))
+        process = await asyncio.create_subprocess_exec(
+            "/usr/sbin/screencapture", "-v", "-V", f"{seconds:.0f}", "-k", "-x", str(target),
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+        self.bus.emit("debug_record", ok=True, started=True, path=str(target))
+        _, err = await process.communicate()
+        self.bus.emit("debug_record", ok=process.returncode == 0 and target.exists(), path=str(target),
+                      detail=(err or b"").decode(errors="replace")[-300:])
+
     async def debug_context(self, save_image: bool = False) -> None:
         """What the planner would see right now: the digest text and the frame (saved next to the logs)."""
         from pathlib import Path
@@ -570,6 +593,8 @@ class LinkServer:
                                                          int(message.get("repeats", 4)), bool(message.get("strong"))))
             case "debug_scroll_areas":  # geometry only: where scroll steps would aim in an app's focused window
                 asyncio.create_task(self.debug_scroll_areas(str(message.get("app", "")), message.get("clip", True)))
+            case "debug_record":  # a screen recording for a benchmark film (asked for by `opendive bench --record`)
+                asyncio.create_task(self.debug_record(float(message.get("seconds", 60)), str(message.get("path", ""))))
             case "debug_context":
                 asyncio.create_task(self.debug_context(bool(message.get("save_image"))))
             case "debug_elements":  # an app's elements, read in the background (labels the planner would see)

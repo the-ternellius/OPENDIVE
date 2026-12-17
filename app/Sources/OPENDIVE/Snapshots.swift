@@ -28,6 +28,35 @@ enum Snapshots {
         return render(icon, scale: scale)
     }
 
+    /// The link preview (1200 × 630): the night sea with its wave, Peep rising out of it, the name and the line.
+    static func socialCard() -> some View {
+        ZStack(alignment: .leading) {
+            DeepSeaView(time: 6, camera: SeaCamera(x: 0.58, y: 0.06, zoom: 1.05, turn: 0.0,
+                                                   focus: [-0.42, 0.0, 0.42, 0.34], calm: 0.85),
+                        accent: PipTheme.classic.accent)
+            Circle()
+                .fill(RadialGradient(colors: [PipTheme.classic.accent.opacity(0.45), .clear], center: .center,
+                                     startRadius: 0, endRadius: 190))
+                .frame(width: 380, height: 380)
+                .position(x: 905, y: 300)
+                .blendMode(.plusLighter)
+            PipMascot(phase: .done, size: 300, animated: false, time: 0.4, theme: .classic)
+                .position(x: 905, y: 300)
+            VStack(alignment: .leading, spacing: 18) {
+                Text("OpenPeeP").font(.system(size: 92, weight: .regular, design: .serif)).foregroundStyle(.white)
+                Text("Talk to your Mac.\nPeep does the clicking")
+                    .font(.system(size: 40, weight: .regular, design: .serif)).foregroundStyle(.white.opacity(0.92))
+                    .lineSpacing(4)
+                Text("Open-source voice computer use for macOS")
+                    .font(.system(size: 22, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+                    .padding(.top, 14)
+            }
+            .padding(.leading, 84)
+        }
+        .frame(width: 1200, height: 630)
+        .environment(\.colorScheme, .dark)
+    }
+
     static func menuBarIcon() -> NSImage? {
         let image = render(PipMascot(phase: .listening, size: 18, animated: false, time: 0.3), scale: 2)
         image?.size = NSSize(width: 18, height: 18)
@@ -121,6 +150,7 @@ enum Snapshots {
         .background(Color(white: 0.85))
         write(render(overlay), to: folder.appendingPathComponent("overlay.png"))
         write(appIcon(scale: 1), to: folder.appendingPathComponent("app-icon.png"))
+        write(render(socialCard(), scale: 1), to: folder.appendingPathComponent("og.png"))
         writeSettings(to: folder.appendingPathComponent("settings.png"))
         OnboardingFilm.stills(to: folder)
         // the widget's Pip, alive: listening with rings, the "that's for me" hop, answering

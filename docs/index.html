@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OPENDIVE: open-source voice computer use for macOS</title>
-  <meta name="description" content="Talk to your Mac and Peep does the clicking. OPENDIVE is a free, open-source voice agent for macOS that opens apps, clicks, types and answers in captions, inspired by ChatGPT's Skydive mode.">
-  <link rel="canonical" href="https://the-ternellius.github.io/OPENDIVE/">
+  <title>OpenPeeP: open-source voice computer use for macOS</title>
+  <meta name="description" content="Talk to your Mac and Peep does the clicking. OpenPeeP is a free, open-source voice agent for macOS that opens apps, clicks, types and answers in captions, inspired by ChatGPT's Skydive mode.">
+  <link rel="canonical" href="https://the-ternellius.github.io/OpenPeeP/">
   <!-- Google Search Console: paste the google-site-verification meta tag on the next line -->
 
   <meta property="og:type" content="website">
-  <meta property="og:site_name" content="OPENDIVE">
-  <meta property="og:title" content="OPENDIVE: talk to your Mac, Peep does the clicking">
+  <meta property="og:site_name" content="OpenPeeP">
+  <meta property="og:title" content="OpenPeeP: talk to your Mac, Peep does the clicking">
   <meta property="og:description" content="Free, open-source voice computer use for macOS. Simple commands finish in about half a second.">
-  <meta property="og:url" content="https://the-ternellius.github.io/OPENDIVE/">
-  <meta property="og:image" content="https://the-ternellius.github.io/OPENDIVE/og.png">
+  <meta property="og:url" content="https://the-ternellius.github.io/OpenPeeP/">
+  <meta property="og:image" content="https://the-ternellius.github.io/OpenPeeP/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Peep, a coral droplet diver in a mask, next to the words: OPENDIVE. Talk to your Mac. Peep does the clicking.">
+  <meta property="og:image:alt" content="Peep, a coral droplet diver in a mask, next to the words: OpenPeeP. Talk to your Mac. Peep does the clicking.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="theme-color" content="#D6F5F2">
   <link rel="icon" type="image/png" href="favicon.png">
@@ -25,14 +25,14 @@
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
-    "name": "OPENDIVE",
+    "name": "OpenPeeP",
     "description": "Open-source voice computer use for macOS: talk, and Peep opens apps, clicks, types and answers in captions.",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "macOS 14 or later",
-    "url": "https://the-ternellius.github.io/OPENDIVE/",
-    "downloadUrl": "https://github.com/the-ternellius/OPENDIVE",
+    "url": "https://the-ternellius.github.io/OpenPeeP/",
+    "downloadUrl": "https://github.com/the-ternellius/OpenPeeP",
     "license": "https://www.apache.org/licenses/LICENSE-2.0",
-    "image": "https://the-ternellius.github.io/OPENDIVE/og.png",
+    "image": "https://the-ternellius.github.io/OpenPeeP/og.jpg",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
@@ -183,7 +183,13 @@
       .pip img, .bubble { animation: none; }
       .button { transition: none; }
     }
-  </style>
+  
+    .film { display: block; width: 100%; max-width: 1040px; margin: 28px auto 0; border-radius: 18px;
+            box-shadow: 0 24px 60px rgba(4, 16, 34, .45); background: #06182B; }
+    .clips { display: flex; gap: 28px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
+    .clips video { width: min(320px, 44vw); aspect-ratio: 9 / 16; border-radius: 22px; background: #06182B;
+                   box-shadow: 0 20px 50px rgba(4, 16, 34, .45); }
+</style>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -191,19 +197,20 @@
   <header class="surface">
     <div class="wrap">
       <nav aria-label="Main">
-        <a class="brand" href="./"><img src="favicon.png" alt="" width="36" height="36">OPENDIVE</a>
+        <a class="brand" href="./"><img src="favicon.png" alt="" width="36" height="36">OpenPeeP</a>
+        <a class="link" href="#demo">Demo</a>
         <a class="link" href="#how">How it works</a>
         <a class="link" href="#speed">Speed</a>
         <a class="link" href="#setup">Set it up</a>
-        <a class="button secondary" href="https://github.com/the-ternellius/OPENDIVE">GitHub</a>
+        <a class="button secondary" href="https://github.com/the-ternellius/OpenPeeP">GitHub</a>
       </nav>
 
       <div class="hero">
         <div>
           <h1>Talk to your Mac.<br>Peep does the clicking.</h1>
-          <p class="lede">OPENDIVE is open-source voice computer use for macOS. Say what you want in your own words, and Peep opens apps, clicks, types and answers in captions right where he’s working.</p>
+          <p class="lede">OpenPeeP is open-source voice computer use for macOS. Say what you want in your own words, and Peep opens apps, clicks, types and answers in captions right where he’s working.</p>
           <div class="actions">
-            <a class="button primary" href="https://github.com/the-ternellius/OPENDIVE">
+            <a class="button primary" href="https://github.com/the-ternellius/OpenPeeP">
               <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
               View on GitHub
             </a>
@@ -224,6 +231,32 @@
   </header>
 
   <main id="main">
+    <section id="demo">
+      <div class="wrap">
+        <h2>Watch Peep work</h2>
+        <p class="intro">One recording, real speed, real models: reminders, Calendar, Safari, an image, Excalidraw. Then the new look.</p>
+        <video class="film" controls preload="metadata" playsinline poster="media/openpeep-demo.jpg">
+          <source src="media/openpeep-demo.mp4" type="video/mp4">
+          <a href="media/openpeep-demo.mp4">Download the demo (MP4)</a>
+        </video>
+      </div>
+    </section>
+
+    <section id="clips">
+      <div class="wrap">
+        <h2>Peep in 20 seconds</h2>
+        <p class="intro">Short clips with the user’s own words as captions. Waits are sped up and marked on screen; everything else is real time.</p>
+        <div class="clips">
+          <video controls preload="metadata" playsinline poster="media/peep-reminders.jpg" aria-label="Peep creates a reminder, then ticks it off">
+            <source src="media/peep-reminders.mp4" type="video/mp4">
+          </video>
+          <video controls preload="metadata" playsinline poster="media/peep-any-app.jpg" aria-label="One voice, any app: Reminders, Calendar, Safari, Excalidraw">
+            <source src="media/peep-any-app.mp4" type="video/mp4">
+          </video>
+        </div>
+      </div>
+    </section>
+
     <section id="how">
       <div class="wrap">
         <h2>You say it. Peep does it.</h2>
@@ -259,7 +292,7 @@
           <li><q>Open Calculator and compute 56 × 78</q><span class="secs">1.91<small>s</small></span><span class="how">Opens the app and types with real key codes.</span><span class="bar" style="--s: 1.91"><span></span></span></li>
           <li><q>Find the USD to RUB rate, compute $250, tell me</q><span class="secs">4.94<small>s</small></span><span class="how">Browser, reading and Calculator in three rounds.</span><span class="bar" style="--s: 4.94"><span></span></span></li>
         </ul>
-        <p class="note">How Peep gets this fast: <a href="https://github.com/the-ternellius/OPENDIVE/blob/main/docs/SPEED.md">the harness tricks</a>.</p>
+        <p class="note">How Peep gets this fast: <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SPEED.md">the harness tricks</a>.</p>
       </div>
     </section>
 
@@ -281,7 +314,7 @@
             <img src="top-widget.png" alt="Peep's widget under the menu bar: listening, the current task title, the Talk or type field, and a review card asking before a Send click" width="1040" height="1504" loading="lazy">
           </figure>
           <figure class="screen" style="margin:0">
-            <img src="settings.png" alt="OPENDIVE settings: brain choice, model, API key, model and action speed, Dexter-1 server, voice language and shortcut" width="1040" height="1836" loading="lazy">
+            <img src="settings.png" alt="OpenPeeP settings: brain choice, model, API key, model and action speed, Dexter-1 server, voice language and shortcut" width="1040" height="1836" loading="lazy">
           </figure>
         </div>
       </div>
@@ -293,12 +326,12 @@
         <p class="intro">You need macOS 14 or later, Xcode Command Line Tools and <a href="https://docs.astral.sh/uv/" style="color:var(--teal)">uv</a>.</p>
         <div class="terminal">
           <header><i></i><i></i><i></i><button class="copy" type="button" data-copy="setup-commands">Copy</button></header>
-<pre id="setup-commands"><span class="dim">$</span> git clone https://github.com/the-ternellius/OPENDIVE.git && cd OPENDIVE
+<pre id="setup-commands"><span class="dim">$</span> git clone https://github.com/the-ternellius/OpenPeeP.git && cd OpenPeeP
 <span class="dim">$</span> ./scripts/setup.sh
 <span class="dim">$</span> ant auth login     <span class="dim"># or ANTHROPIC_API_KEY in ~/.opendive/env</span>
 <span class="dim">$</span> open build/OPENDIVE.app</pre>
         </div>
-        <p class="after">Then allow OPENDIVE under System Settings, Privacy &amp; Security: Accessibility, Screen Recording, Microphone and Speech Recognition. Settings, brains and environment variables are in the <a href="https://github.com/the-ternellius/OPENDIVE/blob/main/docs/SETUP.md">setup guide</a>.</p>
+        <p class="after">Then allow OpenPeeP under System Settings, Privacy &amp; Security: Accessibility, Screen Recording, Microphone and Speech Recognition. Settings, brains and environment variables are in the <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SETUP.md">setup guide</a>.</p>
       </div>
     </section>
   </main>
@@ -307,9 +340,9 @@
     <div class="wrap">
       <img src="pip.png" alt="" width="56" height="56">
       <div>
-        <p>OPENDIVE is open source under the <a href="https://github.com/the-ternellius/OPENDIVE/blob/main/LICENSE">Apache License 2.0</a>. Dexter-1 is by Steelman Labs.</p>
+        <p>OpenPeeP is open source under the <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/LICENSE">Apache License 2.0</a>. Dexter-1 is by Steelman Labs.</p>
         <p>Not affiliated with OpenAI. “Skydive” and “ChatGPT” are OpenAI product names, mentioned for comparison.</p>
-        <p><a href="https://github.com/the-ternellius/OPENDIVE">Source code on GitHub</a></p>
+        <p><a href="https://github.com/the-ternellius/OpenPeeP">Source code on GitHub</a></p>
       </div>
     </div>
   </footer>

@@ -1,4 +1,4 @@
-# Components that can make OPENDIVE faster (survey, 2026-12-14)
+# Components that can make OpenPeeP faster (survey, 2026-12-14)
 
 A ranked shortlist from a web survey. Numbers marked (vendor) are self-reported; "unverified" means only a
 secondary source was found. Check licenses before shipping anything.
@@ -13,7 +13,7 @@ Dexter-1 predicts every ~133 ms on a 4090, but MLX on a Mac is 700 ms+ per round
 ([WaveCut/Dexterity](https://huggingface.co/WaveCut/Dexterity)). Realistic options: a remote GPU, or fewer / cached
 visual tokens.
 
-## 1. Fast planners (plug into OPENDIVE's `openai` or `anthropic` provider)
+## 1. Fast planners (plug into OpenPeeP's `openai` or `anthropic` provider)
 
 | Option | Why | Notes |
 |---|---|---|
@@ -24,12 +24,12 @@ visual tokens.
 
 ## 2. Small local models
 
-| Model | Use in OPENDIVE | Numbers / license |
+| Model | Use in OpenPeeP | Numbers / license |
 |---|---|---|
 | **Holo3.1 0.8B / 4B** (H Company) | one-shot click-point grounder when AX fails and a drag/VLA is not needed; Dexter-1 is fine-tuned from the 0.8B | Apache-2.0; MLX and Ollama builds exist ([0.8B](https://huggingface.co/Hcompany/Holo-3.1-0.8B), [blog](https://huggingface.co/blog/hcompany/holo31)) |
 | LFM3-VL-2B (Liquid) | grounder plus tool caller under 2B | ScreenSpot-Pro 55.5 (vendor); LFM license, free under $10M revenue ([card](https://huggingface.co/LiquidAI/LFM3-VL-2B)) |
 | Qwen3.5-0.8B / 2B | base for fine-tuning your own heads | ScreenSpot-Pro 46.5 / 54.5; Apache-2.0 ([card](https://huggingface.co/Qwen/Qwen3.5-2B)) |
-| **FunctionGemma 270M** | fine-tune on OPENDIVE's JSONL actions as an instant local router for trivial commands (beyond the regex reflexes) | fine-tuning lifted Google's Mobile Actions eval from 58% to 85% ([card](https://ai.google.dev/gemma/docs/functiongemma/model_card)) |
+| **FunctionGemma 270M** | fine-tune on OpenPeeP's JSONL actions as an instant local router for trivial commands (beyond the regex reflexes) | fine-tuning lifted Google's Mobile Actions eval from 58% to 85% ([card](https://ai.google.dev/gemma/docs/functiongemma/model_card)) |
 | LFM3-1.7B | small tool caller, BFCL v4 71.4 (vendor) | LFM license ([card](https://huggingface.co/LiquidAI/LFM3-1.7B)) |
 | OmniParser v2 detector | set-of-marks boxes for canvas / non-AX apps | icon_detect_v3 is MIT ([card](https://huggingface.co/microsoft/omniparser-v2.0)) |
 
@@ -38,7 +38,7 @@ Avoid for a product: UI-Venus (research only), xLAM-2 (non-commercial), GTA1 (we
 ## 3. Apple on-device
 
 - **SpeechAnalyzer / SpeechTranscriber** (macOS 26): WER 2.1% clean / 4.6% noisy vs 9.0% / 16.3% for
-  SFSpeechRecognizer, the API OPENDIVE uses today ([Inscribe benchmark](https://get-inscribe.com/blog/apple-speech-api-benchmark.html)). Best
+  SFSpeechRecognizer, the API OpenPeeP uses today ([Inscribe benchmark](https://get-inscribe.com/blog/apple-speech-api-benchmark.html)). Best
   zero-dependency upgrade for voice; streaming latency is unpublished, so measure it.
 - **Foundation Models framework** (~3B on device): guided generation and tools, good as a local router or screen-text
   summarizer, not as the planner. Prewarm and reuse sessions: schema compilation can take 20 s+ the first time
@@ -68,7 +68,7 @@ Avoid for a product: UI-Venus (research only), xLAM-2 (non-commercial), GTA1 (we
 5. **Visual KV / image caching**: vllm-mlx content-hash cache (repeat image query 21.7 s → 0.78 s on an M4 Max)
    ([repo](https://github.com/waybarrios/vllm-mlx)).
 
-## What OPENDIVE already does from this list
+## What OpenPeeP already does from this list
 
 Streaming JSONL plans executed line by line, regex reflexes with no model, AX press before VLA, unicode typing,
 hot Dexter session, prompt-cache prewarm, speculative planning on partial transcripts, action chunking in the game
