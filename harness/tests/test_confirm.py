@@ -63,3 +63,43 @@ async def test_a_delete_never_goes_by_itself(monkeypatch):
     assert not waiting.done()
     link.pending["s1"].set_result(True)
     assert await waiting is True
+
+
+async def test_last_ui_disconnect_during_send_cancels_the_countdown(monkeypatch):
+    link, events = make_server(monkeypatch, countdown=0.1)
+    link.clients.clear()
+    link.status = lambda: {}
+    link.settings = link.store = None
+    monkeypatch.setattr(server_module.brains, "describe", lambda *_: {})
+
+    class Client:
+        async def send(self, data):
+            pass
+
+        async def __aiter__(self):
+            self.review = asyncio.create_task(link.confirm("s1", "Send", "it would send"))
+            await asyncio.sleep(0.01)
+            assert "s1" in link.pending
+            return
+            yield
+
+    client = Client()
+    await link.handle(client)
+    assert await client.review is False
+    assert not link.pending and not link.clients and not link.bus.queues
+
+
+async def test_failed_hello_does_not_leave_a_subscriber(monkeypatch):
+    import pytest
+
+    link, _ = make_server(monkeypatch)
+    link.clients.clear()
+    link.status = lambda: {}
+
+    class Client:
+        async def send(self, data):
+            raise OSError("disconnected")
+
+    with pytest.raises(OSError):
+        await link.handle(Client())
+    assert not link.clients and not link.bus.queues

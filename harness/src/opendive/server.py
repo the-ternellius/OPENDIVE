@@ -109,8 +109,10 @@ class LinkServer:
                 try:
                     return await asyncio.wait_for(asyncio.shield(future), countdown)
                 except TimeoutError:
+                    if future.done():
+                        return future.result()
                     if step_id not in self.held:
-                        return True  # nobody objected in time: send
+                        return bool(self.clients)  # nobody objected in time: send
             return await asyncio.wait_for(future, CONFIRM_TIMEOUT_S)
         except TimeoutError:
             return False
@@ -622,15 +624,16 @@ class LinkServer:
     async def handle(self, connection: ServerConnection) -> None:
         self.clients.add(connection)
         queue = self.bus.subscribe()
-        await connection.send(encode({"type": "hello", "version": __version__, **self.status()}))
-        await connection.send(encode({"type": "brains", **brains.describe(self.settings, self.store)}))
 
         async def forward() -> None:
             while True:
                 await connection.send(encode(await queue.get()))
 
-        sender = asyncio.create_task(forward())
+        sender = None
         try:
+            await connection.send(encode({"type": "hello", "version": __version__, **self.status()}))
+            await connection.send(encode({"type": "brains", **brains.describe(self.settings, self.store)}))
+            sender = asyncio.create_task(forward())
             async for raw in connection:
                 try:
                     message = json.loads(raw)
@@ -641,9 +644,17 @@ class LinkServer:
         except websockets.ConnectionClosed:
             pass
         finally:
-            sender.cancel()
             self.bus.unsubscribe(queue)
             self.clients.discard(connection)
+            if not self.clients:
+                # The review card disappeared. A reconnect must never inherit an unreviewed countdown.
+                for future in self.pending.values():
+                    if not future.done():
+                        future.set_result(False)
+            if sender is not None:
+                sender.cancel()
+                with contextlib.suppress(asyncio.CancelledError, websockets.ConnectionClosed):
+                    await sender
 
     async def serve_forever(self) -> None:
         async with serve(self.handle, self.settings.host, self.settings.port, max_size=2**22) as server:

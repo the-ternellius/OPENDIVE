@@ -2238,3 +2238,104 @@ async def test_after_setup_or_the_shortcut_the_next_words_are_for_pip():
     await agent.running
     told = planner.seen_turns[3][-1].text
     assert "never ignore them" not in told  # later words are judged as usual
+
+
+def test_long_session_keeps_aligned_log_and_releases_old_plans():
+    from opendive.memory import SessionMemory, TaskRecord
+    from opendive.planner import Turn
+
+    memory = SessionMemory()
+    for i in range(1, 1501):
+        memory.add(TaskRecord(f"task-{i:04d}", [Turn("user", f"## User request\ntask-{i:04d}", b"jpeg"),
+                                               Turn("assistant", '{"done":"ok"}')], "ok"))
+        history = memory.history()
+        text = "\n".join(t.text for t in history)
+        start = max(0, (i - 31 + 9) // 10 * 10)
+        assert f"task-{start+1:04d}" in text and f"task-{start:04d}" not in text
+        assert text.count("task-") == i - start
+        assert len(memory.tasks) <= 31 and not any(task.turns for task in memory.tasks[:-1])
+        assert all(t.image is None for t in history)
+    assert memory.tasks[-30].request == "task-1471"
+    memory.clear()
+    assert memory.history() == []
+
+
+async def test_long_task_retains_original_request_corrections_and_current_checklist():
+    from opendive.context import ScreenContext
+    from opendive.executor import StepResult
+
+    rounds = [[f'{{"progress":"[ ] batch-{i}"}}', '{"do":"key","keys":["cmd","n"]}', '{"check":"continue"}']
+              for i in range(79)]
+    rounds.append(['{"progress":"[x] finished"}', '{"done":"done"}'])
+    agent, _, planner, events, _ = make(rounds)
+    agent.settings = replace(agent.settings, max_rounds=80)
+    planner.delay_s = 0
+
+    async def screen(*args, **kwargs):
+        return ScreenContext(f"Frontmost app: Finder\nstale-screen-{planner.calls:03d}", b"picture", app_name="Finder")
+
+    async def step(*args):
+        if planner.calls in (2, 6, 70):
+            agent.steer(f"correction-{planner.calls:03d}")
+        return StepResult(True, "ok")
+
+    agent._context, agent.executor.run = screen, step
+    assert await agent.run("build project Zeta") == "done"
+    for n, turns in enumerate(planner.seen_turns):
+        assert sum(t.image is not None for t in turns) <= 3
+        assert all(t.role == ("assistant" if k % 2 else "user") for k, t in enumerate(turns))
+        text = "\n".join(t.text for t in turns)
+        assert "build project Zeta" in text
+        if n:
+            assert f"batch-{n-1}" in turns[-1].text
+        if n >= 3:
+            assert "stale-screen-000" not in text
+        for at in (2, 6, 70):
+            assert text.count(f"correction-{at:03d}") == int(n >= at)
+    history = "\n".join(t.text for t in agent.memory.history())
+    assert "build project Zeta" in history and "correction-002" in history and "stale-screen" not in history
+
+
+def test_only_explicit_same_app_continuations_revive_an_old_checklist():
+    agent, *_ = make([])
+    agent.progress, agent.progress_app = "[ ] final layer", "Notes"
+    agent.progress_at = time.monotonic() - 6 * 3600
+    assert agent._open_progress("Notes", "Continue.") == agent.progress
+    assert agent._open_progress("Notes", "Продолжи") == agent.progress
+    assert agent._open_progress("Notes", "do something else") is None
+    assert agent._open_progress("Mail", "continue") is None
+    assert agent._open_progress(None, "resume") is None
+    agent.progress_at -= 3 * 3600
+    assert agent._open_progress("Notes", "resume") is None
+
+
+async def test_resume_after_history_rollover_keeps_goal_and_corrections_through_multiple_folds():
+    from opendive.context import ScreenContext
+    from opendive.memory import TaskRecord
+
+    rounds = [['{"progress":"[ ] finish the caption"}', '{"do":"key","keys":["cmd","n"]}', '{"check":"continue"}'],
+              ['{"done":"waiting"}']]
+    rounds.extend([['{"do":"key","keys":["cmd","n"]}', '{"check":"continue"}'] for _ in range(7)])
+    rounds.append(['{"progress":"[x] finished"}', '{"done":"finished"}'])
+    agent, _, planner, _, _ = make(rounds)
+    planner.delay_s = 0
+    agent.settings = replace(agent.settings, max_rounds=2)
+
+    async def screen(*args, **kwargs):
+        return ScreenContext("Frontmost app: Finder", b"picture", app_name="Finder")
+
+    agent._context = screen
+    agent.steer("Only edit the copy")
+    await agent.run("Caption project Zinnia")
+    assert agent.progress_goal == "Caption project Zinnia"
+    for i in range(40):
+        agent.memory.add(TaskRecord(f"unrelated {i}", [], "ok"))
+    agent.progress_at -= 6 * 3600
+    assert "Zinnia" not in agent._first_turn("continue", await screen(), "voice").text
+    assert "Zinnia" not in agent._first_turn("other", await screen(), "typed", final=True).text
+    agent.settings = replace(agent.settings, max_rounds=10)
+    assert await agent.run("продолжи") == "finished"
+    for turns in planner.seen_turns[2:]:
+        text = "\n".join(turn.text for turn in turns)
+        assert "Caption project Zinnia" in text and "Only edit the copy" in text and "finish the caption" in text
+    assert agent._open_progress("Finder", "resume") is None

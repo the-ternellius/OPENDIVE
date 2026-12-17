@@ -1,7 +1,7 @@
 """The OPENDIVE loop: screen digest -> streaming plan -> actions executed while the plan is still being written.
 
 Plus what makes it feel like Skydive in a live setting:
-- memory: every request sees the whole session so far (memory.py) and long-term facts;
+- memory: every request sees recent work (memory.py) and long-term facts;
 - addressing: voice that is not meant for OPENDIVE is dropped (addressing.py + the planner's {"ignore"} line), and
   chatter while a task runs never cancels it;
 - captions: "say" text streams word by word next to where the agent is working.
@@ -27,7 +27,7 @@ from opendive.config import Settings
 from opendive.events import EventBus
 from opendive import capture_rate, intents, pacing, privacy
 from opendive.executor import Executor, StepResult
-from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord
+from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord, TaskWindow
 from opendive.plan import (
     Action,
     Check,
@@ -107,6 +107,7 @@ LONG_TASK_ROUND = 2  # this round (0-based) of a long task is planned by the str
 LONG_TASK_STRONG = os.environ.get("OPENDIVE_LONG_TASK_STRONG", "1") != "0"
 REFUSED_HINT = "nothing was clicked; look again"
 UNSEEN_TEXT = "no text field in focus"  # a type or paste whose landing place reports nothing
+RESUME_KEEP_S = 8 * 3600
 PROGRESS_KEEP_S = 1800.0  # a checklist is offered to the next requests for this long (the work may continue)
 JOURNAL = os.environ.get("OPENDIVE_JOURNAL", "1") != "0"
 JOURNAL_DIR = Path.home() / "Library" / "Logs" / "OPENDIVE" / "tasks"
@@ -626,6 +627,8 @@ class Agent:
         self.attention: tuple[str, float, float] | None = None
         self.progress: str | None = None  # the planner's checklist of the current (or last) long task
         self.progress_at = 0.0
+        self.progress_goal = ""
+        self.progress_corrections: tuple[str, ...] = ()
         self.progress_app: str | None = None  # the app that checklist's work is in
         self.say_ids = 0
         self.speculation: Speculation | None = None
@@ -731,8 +734,9 @@ class Agent:
     def _first_turn(self, task: str, ctx: screen.ScreenContext, source: str, final: bool = False,
                     pause: bool = False) -> Turn:  # fmt: skip
         since = None if self.last_reply_at is None else time.monotonic() - self.last_reply_at
+        progress = self._open_progress(ctx.app_name, task if final else "")
         head, tail = task_parts(task, ctx.stable, source=source, since_reply_s=since, memory=self._memory(ctx),
-                                live=ctx.live, progress=self._open_progress(ctx.app_name))  # fmt: skip
+                                live=ctx.live, progress=progress)  # fmt: skip
         if source == "voice" and self.voice_focus_before is None and not self.voice_done:
             self.voice_focus_before = next((line.strip() for line in (ctx.live or "").splitlines()
                                             if line.startswith("Keyboard focus:")), "")  # fmt: skip
@@ -791,15 +795,26 @@ class Agent:
             return []
         return [line.strip() for line in self.progress.splitlines() if line.strip().startswith("[ ]")]
 
-    def _open_progress(self, app: str | None = None) -> str | None:
-        """The checklist of recent long work, for a request that may continue it: only while parts are still open and
-        the user is in the same app (kept PROGRESS_KEEP_S). Offered with every request, a finished checklist made
-        unrelated requests pick up its content."""
-        if not self.progress or time.monotonic() - self.progress_at >= PROGRESS_KEEP_S \
+    @staticmethod
+    def _continuation(task: str) -> bool:
+        return task.strip().casefold().rstrip(".!?") in {
+            "continue", "resume", "resume the task", "continue the task", "продолжи", "продолжай", "продолжи задачу"
+        }
+
+    def _open_progress(self, app: str | None = None, task: str = "") -> str | None:
+        """Only an explicit continuation in the same known app can revive an old checklist."""
+        resume = app and app == self.progress_app and self._continuation(task)
+        lifetime = RESUME_KEEP_S if resume else PROGRESS_KEEP_S
+        if not self.progress or time.monotonic() - self.progress_at >= lifetime \
                 or not re.search(r"\[[ -]\]", self.progress):  # no open or deferred part left  # fmt: skip
             return None
         if app and self.progress_app and app != self.progress_app:
             return None
+        if resume and self.progress_goal:
+            notes = "\n".join(self.progress_corrections)
+            return (f"{self.progress}\nOriginal request: {self.progress_goal}"
+                    + (f"\nUser corrections in order:\n{notes}" if notes else "")
+                    + "\nVerify the current document and results before continuing. Ask if the target is unclear.")
         return self.progress
 
     def _memory(self, ctx: screen.ScreenContext) -> str:
@@ -839,6 +854,7 @@ class Agent:
         if not fresh and cached is not None and cached.age() < PREFETCH_MAX_AGE_S:
             front = await asyncio.to_thread(self.desktop.frontmost_app)
             if front is not None and front.name == cached.app_name:
+                self.last_context_ms = 0
                 metrics.context_ms.append(0)
                 return cached
         started = time.monotonic()
@@ -1176,6 +1192,10 @@ class Agent:
         spec, self.speculation = self.speculation, None
         if spec is None:
             return None
+        # A partial "continue ..." is not permission to bring back a paused task.
+        if self.progress and self._continuation(addressing.strip_name(final_text)):
+            spec.cancel()
+            return None
         if spec.matches(final_text) and not (spec.finished and spec.unfinished_end and not spec.pause):
             return spec
         # (a plan that ended "the request is not finished" would only cost a round: plan the final words afresh)
@@ -1290,6 +1310,8 @@ class Agent:
         state, summary = "done", ""
         try:
             summary = await self._run(task, source, metrics, record, spec)
+            if summary == "Stopped" or summary.startswith("Stopped:") or summary == "Stopped after too many rounds":
+                state = "stopped"
             if summary.startswith("ignored:"):
                 state = "ignored"
                 if source == "voice":
@@ -1362,24 +1384,29 @@ class Agent:
 
         if spec is not None:
             ctx, turns, first = spec.ctx, list(spec.turns), spec.turns[-1]
+            self.last_context_ms = 0
             metrics.context_ms.append(0)
         else:
             ctx = await self._context(metrics)
             first = self._first_turn(task, ctx, source, final=True)
             turns = [*self.memory.history(), first]
-        record.turns = [first]
+        window = TaskWindow(record, turns)
         record.apps = [ctx.app_name] if ctx.app_name else []
         frontmost = ctx.app_name
         strong = False  # the replan after a failed step goes to the stronger model
         started_task, idle_rounds, pushed_back = time.monotonic(), 0, False
+        # Keep a resumed task's original constraints even if intermediate requests rotated out of history.
+        resuming = bool(frontmost and frontmost == self.progress_app and self._continuation(task)
+                        and self._open_progress(frontmost, task))
+        goal = (self.progress_goal or task) if resuming else task
+        prior = self.progress_corrections if resuming else ()
         verified_blind = asked_again = False
         for round_index in range(self.settings.max_rounds):
             if time.monotonic() - started_task > MAX_TASK_S:
                 return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
             if idle_rounds >= MAX_IDLE_ROUNDS:
                 return f"Stopped: {MAX_IDLE_ROUNDS} rounds in a row got nothing done"
-            # a long task gets the stronger model in its third round and every third round after: the plan matters,
-            # but every round of it thinking (it cannot plan without) broke the flow into 10 s pauses
+            # Escalate once on the third round. Repeated thinking pauses break the flow.
             # only for work the planner itself called long by writing a checklist for it (a three-box flowchart
             # paid a 6.5 s thinking pause on its sixth round for nothing)
             long_task = self.progress is not None and self.progress_at >= started_task
@@ -1390,12 +1417,14 @@ class Agent:
             self.executor.planned_window = ctx.window_frame
             replay = spec if round_index == 0 else None
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
+            if self.progress_at >= started_task or resuming:
+                self.progress_goal = goal
+                self.progress_corrections = (*prior, *record.corrections)
             self._log_round(round_index, outcome, strong, replay is not None)
             self._journal(task, round_index, outcome)
             strong = outcome.failed and not outcome.refused
             idle_rounds = 0 if outcome.actions and not outcome.failed else idle_rounds + 1
             assistant = Turn("assistant", outcome.text or '{"done":""}')
-            turns.append(assistant)
             record.turns.append(assistant)
             if outcome.said:
                 self.last_reply_at = time.monotonic()
@@ -1408,7 +1437,7 @@ class Agent:
                 ctx = await self._context(metrics)
                 first = self._first_turn(task, ctx, source, final=True)
                 turns = [*self.memory.history(), first]
-                record.turns = [first]
+                window = TaskWindow(record, turns)
                 frontmost = ctx.app_name
                 continue
             if outcome.ignored is not None:
@@ -1440,8 +1469,8 @@ class Agent:
                 follow = Turn("user", results_message(outcome.results, ctx.text, self.progress) + "\n\nYour checklist "
                               "still has open parts:\n" + "\n".join(open_parts) + "\nFinish them now, or update the "
                               "checklist if they are no longer needed, then end with done.", ctx.image)  # fmt: skip
-                turns.append(follow)
-                record.turns.append(follow)
+                turns = window.advance(follow, outcome.results, [])
+                frontmost = ctx.app_name
                 continue
             if outcome.done is not None and not outcome.failed:
                 self.last_reply_at = time.monotonic()
@@ -1479,15 +1508,20 @@ class Agent:
             frontmost = ctx.app_name
             if ctx.app_name and ctx.app_name not in record.apps:
                 record.apps.append(ctx.app_name)
-            message = results_message(outcome.results, ctx.text, self.progress if self.progress_at >= started_task else None)
-            if self.steering:
-                said, self.steering = self.steering, []
+            progress = self.progress if self.progress_at >= started_task else None
+            if resuming:
+                # The eight-hour limit governs admission, not continuity inside an already accepted task.
+                progress = f"{self.progress}\nOriginal request: {goal}"
+                if prior:
+                    progress += "\nEarlier user corrections:\n" + "\n".join(prior)
+            message = results_message(outcome.results, ctx.text, progress)
+            said, self.steering = self.steering, []
+            if said:
                 message += ("\n\n## The user added, while you were working\n" + "\n".join(f"- {s}" for s in said)
                             + "\nFollow this from here on: it changes the request; keep what is already done if it "
                             "still fits.")  # fmt: skip
             follow = Turn("user", message, ctx.image, previews=ctx.previews)
-            turns.append(follow)
-            record.turns.append(follow)
+            turns = window.advance(follow, outcome.results, said)
         return "Stopped after too many rounds"
 
     def _journal(self, task: str, round_index: int, outcome: RoundOutcome) -> None:

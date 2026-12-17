@@ -16,15 +16,12 @@
 
 ## Live-conversation layer (what makes it feel like Skydive)
 
-- **Addressing** (`addressing.py` + the planner's `{"ignore"}` line): the mic is always on. Talking to "chat", "guys" or
+- **Addressing** (`addressing.py` + the planner's `{"ignore"}` line): while voice input is active, Peep listens for requests. Talking to "chat", "guys" or
   "ребята" is dropped instantly; the mascot's name ("Peep, …") always counts; everything else is decided by the planner
   in the same call that plans, using the session so far and how long ago OpenPeeP last spoke. Chatter while a task
   runs is queued and judged afterwards, never cancelling the task.
-- **Memory** (`memory.py`): every request carries the session as text turns (the last 8 tasks verbatim, older ones as
-  one-line summaries) plus long-term facts from `~/.opendive/memory.md` (`{"remember": …}` lines).
-- **Speculative planning**: on a 0.3 s pause in speech the app sends the partial transcript (`speculate`); the
-  harness starts the planner but runs nothing. If the final transcript matches, the buffered lines execute at once;
-  otherwise the draft is dropped.
+- **Memory** uses a rolling log, the latest task and optional facts in `~/.opendive/memory.md`. See [session context](#session-context).
+- **Speculative planning** can start on partial speech. Opening an app, bringing a window forward and some live typing can happen before the final transcript. The harness reconciles the plan with the final words and tracks early actions to avoid repeating them.
 - **Captions**: `say` lines stream as `say_partial` events (word by word) and render as one black block anchored
   below the last place the agent worked, or the pointer.
 - **Space**: the screen digest lists every window (all Spaces); `focus_window` and `arrange_window` act through AX in
@@ -32,12 +29,22 @@
 - **Real-time play** (`game.py`): `{"do":"play"}` runs a see → decide → hold-keys loop with one-line decisions on a
   640 px frame; the next decision is requested while the current hold runs.
 
+## Session context
+
+`TaskWindow` keeps up to three recent user rounds with primary screen frames. On overflow, two rounds are folded together. The original task, ordered user corrections, a rolling buffer of 12 step-result summaries (up to 320 characters each) and the latest planner checklist, when present, guide the next round. The freshest screen remains available. App-preview images, text and total provider tokens have separate sizes. Three frames is not a token budget.
+
+`SessionMemory` removes images when a task ends. Only the newest task keeps its compact turns. Up to 30 earlier requests remain available as cached summaries, rotated in blocks of ten. Full earlier user requests stay in the bounded in-memory list for the cross-task typing check. Old plans and screen images are not replayed. Long-term facts in `~/.opendive/memory.md` and per-app hints are separate.
+
+A pending checklist normally stays relevant for 30 minutes. Explicit “continue”, “resume” or “продолжи” can recover the last unfinished checklist, original goal and corrections in the same known app for up to eight hours after its last update. A different checklist can replace it. A matching app can contain several documents. Check the target. Restarting the harness discards this session.
+
+From the repository root, run `harness/.venv/bin/python scripts/profile-session.py` after setup. It profiles 1,440 short requests and a separate 720-round task with synthetic screens, a fake clock and a scripted planner. No external model or desktop is used. It overrides task limits for this test. Six simulated hours do not establish wall-clock reliability. See [setup](SETUP.md#long-sessions) for the actual limits.
+
 ## Latency path of one spoken task
 
 | Step | What runs | Typical cost |
 |---|---|---|
 | user starts talking | app sends `prewarm`: prompt cache write, AX digest + frame prefetch, Dexter session open | hidden behind speech |
-| end of utterance | 0.75 s of silence (`VoiceInput.endOfUtteranceSilence`) | 0.75 s |
+| end of utterance | depends on voice engine and language mode | see [voice settings](SETUP.md#fast-voice-tinyasr) |
 | reflex check | regex over the transcript | < 1 ms |
 | context | prefetched digest reused if < 1.5 s old and the same app is in front | 0 to 0.4 s |
 | planner TTFT | cached system prompt, low effort, fast mode on Fastest | provider-dependent |
