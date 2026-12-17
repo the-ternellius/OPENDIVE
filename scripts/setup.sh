@@ -42,12 +42,10 @@ fi
 
 cat <<NEXT
 
-Done. Next:
-  1. Planner credentials:   ant auth login        (or put ANTHROPIC_API_KEY in ~/.opendive/env)
-  2. Dexter-1 hand:         cd harness && uv run opendive dexter-server
-                            (first start downloads the server and weights; or point OPENDIVE_DEXTER_URL at a GPU)
-  3. Start:                 open build/OPENDIVE.app
-     Allow OPENDIVE in System Settings → Privacy & Security: Accessibility, Screen & System Audio Recording,
-     Microphone, Speech Recognition.
-  Try the UI with no model and no screen actions:  cd harness && uv run opendive serve --demo  then open the app.
+Done. Opening OPENDIVE: its Setup Assistant asks for a brain (an API key, \`ant auth login\`, a local Ollama model,
+or "Try without a key") and walks you through the macOS permissions one by one.
+Later: open build/OPENDIVE.app, or "Setup Assistant…" in the menu bar to see it again.
+Optional, the Dexter-1 hand for gestures:  cd harness && uv run opendive dexter-server
 NEXT
+
+[[ "${1:-}" == "--no-open" ]] || open "$ROOT/build/OPENDIVE.app"

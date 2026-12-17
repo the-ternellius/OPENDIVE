@@ -26,6 +26,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var captionsHideWork: DispatchWorkItem?
     var awaitingVoiceTitle = false
     var settingsWindow: SettingsWindow!
+    var onboardingWindow: OnboardingWindow!
     var doneWork: DispatchWorkItem?
 
     private let defaults = UserDefaults.standard
@@ -46,6 +47,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self?.state.notes.removeAll { $0.id == id }
         }
         settingsWindow = SettingsWindow(state: state, actions: settingsActions())
+        onboardingWindow = OnboardingWindow(state: state, actions: onboardingActions())
         buildStatusItem()
         wireLink()
         wireVoice()
@@ -54,7 +56,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         state.inputMode = InputMode(rawValue: defaults.string(forKey: "inputMode") ?? "voice") ?? .voice
         show()
         link.start()
-        requestPermissions()
+        if OnboardingModel.needed && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() {
+            defaults.set(true, forKey: OnboardingModel.doneKey)  // set up before the assistant existed: don't nag
+        }
+        if OnboardingModel.needed {
+            onboardingWindow.show()  // it asks for each permission with a reason instead of all prompts at once
+        } else {
+            requestPermissions()
+        }
     }
 
     /// Ask macOS for the two permissions the harness (a child of this app) needs. Prompts appear only when missing.
@@ -230,6 +239,10 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         voice.onPartial = { [weak self] text in
             guard let self, !self.state.live else { return }
+            if self.state.onboarding {  // setup's voice check: show what was heard, plan nothing
+                self.state.transcript = text
+                return
+            }
             if self.state.transcript.isEmpty { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
             self.state.transcript = text
             // plan ahead on every partial (the harness keeps it to a few plans a second); safe first steps start
@@ -239,6 +252,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         voice.onFinal = { [weak self] text in
             guard let self, !self.state.live else { return }
+            if self.state.onboarding {
+                self.state.onboardingHeard = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.state.transcript = ""
+                return
+            }
             self.submitVoice(text)
         }
         voice.onPause = { [weak self] text in
@@ -524,6 +542,32 @@ final class AppController: NSObject, NSApplicationDelegate {
         state.shortcut = toggleCombo.title
     }
 
+    private func onboardingActions() -> OnboardingActions {
+        let settings = settingsActions()
+        return OnboardingActions(
+            checkBrain: settings.checkBrain,
+            useBrain: settings.useBrain,
+            setDemo: { [weak self] on in
+                guard let self, self.defaults.bool(forKey: "demoMode") != on else { return }
+                self.defaults.set(on, forKey: "demoMode")
+                self.link.restartHarness()  // the harness starts again with or without --demo
+            },
+            listen: { [weak self] in
+                guard let self else { return }
+                self.state.onboardingHeard = ""
+                self.voice.stop()  // a microphone allowed during setup needs a fresh start to be heard
+                self.startOrStopVoice()
+            },
+            finish: { [weak self] in
+                guard let self else { return }
+                self.defaults.set(true, forKey: OnboardingModel.doneKey)
+                self.defaults.removeObject(forKey: OnboardingModel.stepKey)
+                self.onboardingWindow.close()
+                self.show()
+            }
+        )
+    }
+
     private func settingsActions() -> SettingsActions {
         SettingsActions(
             useBrain: { [weak self] id, model, key in
@@ -659,6 +703,14 @@ final class AppController: NSObject, NSApplicationDelegate {
         let settings = ClosureMenuItem(title: "Settings…") { [weak self] in self?.settingsWindow.show() }
         settings.keyEquivalent = ","
         menu.addItem(settings)
+        menu.addItem(ClosureMenuItem(title: "Setup Assistant…") { [weak self] in self?.onboardingWindow.show(from: .welcome) })
+        if defaults.bool(forKey: "demoMode") {
+            menu.addItem(item("Demo mode", checked: true) { [weak self] in
+                self?.defaults.set(false, forKey: "demoMode")
+                self?.link.restartHarness()
+                self?.rebuildMenu()
+            })
+        }
         let current = state.brains.first { $0.id == state.brain }
         let modelLabel = current?.models.first { $0.id == current?.model }?.label ?? current?.model ?? ""
         let brainLabel = current.map { "\($0.label)\($0.models.isEmpty ? "" : " · " + modelLabel)" } ?? state.planner

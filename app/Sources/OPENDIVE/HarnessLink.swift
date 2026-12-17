@@ -82,8 +82,9 @@ final class HarnessLink {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         let localDexter = UserDefaults.standard.bool(forKey: "startLocalDexter") ? " --local-dexter" : ""
+        let demo = UserDefaults.standard.bool(forKey: "demoMode") ? " --demo" : ""  // "Try without a key" in setup
         let quoted = path.replacingOccurrences(of: "'", with: "'\\''")
-        process.arguments = ["-lc", "cd '\(quoted)' && exec uv run opendive serve\(localDexter)"]
+        process.arguments = ["-lc", "cd '\(quoted)' && exec uv run opendive serve\(localDexter)\(demo)"]
         if let handle = try? FileHandle(forWritingTo: logURL) {
             process.standardOutput = handle
             process.standardError = handle

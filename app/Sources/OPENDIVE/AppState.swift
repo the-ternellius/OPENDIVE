@@ -86,6 +86,8 @@ final class AppState: ObservableObject {
     @Published var brains: [BrainInfo] = BrainInfo.defaults
     @Published var brain = "claude"
     @Published var brainChecks: [String: BrainCheck] = [:]
+    @Published var onboarding = false  // the setup window is open: speech goes to its voice check, not to tasks
+    @Published var onboardingHeard = ""
     @Published var dexterURL = ""
     @Published var modelSpeed = "default"
     /// Start Spotlight, an app or a tab from half a sentence with a local model (off: it shares the GPU).

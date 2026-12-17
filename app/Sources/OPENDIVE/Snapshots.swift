@@ -109,11 +109,41 @@ enum Snapshots {
         write(render(overlay), to: folder.appendingPathComponent("overlay.png"))
         write(appIcon(scale: 1), to: folder.appendingPathComponent("app-icon.png"))
         writeSettings(to: folder.appendingPathComponent("settings.png"))
+        for step in OnboardingStep.allCases {
+            writeOnboarding(step, to: folder.appendingPathComponent("onboarding-\(step.rawValue + 1)-\(step.label.lowercased()).png"))
+        }
     }
 }
 
 extension Snapshots {
     /// The Settings window draws AppKit controls, so it is captured with cacheDisplay instead of ImageRenderer.
+    /// One setup step in a real (offscreen) window, so native controls and materials draw as they do on screen.
+    static func writeOnboarding(_ step: OnboardingStep, to url: URL) {
+        let state = AppState()
+        state.connected = true
+        state.brains[0].hasKey = true
+        state.brainChecks["claude"] = BrainCheck(ok: true, detail: "claude-haiku-5-5 is ready")
+        if step == .voice { state.onboardingHeard = "Hi Pip, can you hear me?" }
+        let model = OnboardingModel(step: step)
+        model.selected = "claude"
+        model.brainReady = true
+        let actions = OnboardingActions(checkBrain: { _, _, _ in }, useBrain: { _, _, _ in }, setDemo: { _ in },
+                                        listen: {}, finish: {})
+        let host = NSHostingView(rootView: OnboardingView(state: state, model: model, meter: state.meter, actions: actions))
+        let window = NSWindow(contentRect: CGRect(x: -3000, y: -3000, width: 780, height: 560),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        let size = CGSize(width: 780, height: 560)
+        host.frame.size = size
+        window.setContentSize(size)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        print("wrote \(url.path)")
+    }
+
     static func writeSettings(to url: URL) {
         let state = AppState()
         state.brain = "claude"
