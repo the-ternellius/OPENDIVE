@@ -26,6 +26,12 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
+# Setup's demo clips (app/Resources/onboarding/*.mp4), when they are there
+if [[ -d "$ROOT/app/Resources/onboarding" ]]; then
+  mkdir -p "$APP/Contents/Resources/onboarding"
+  cp "$ROOT/app/Resources/onboarding/"*.mp4 "$APP/Contents/Resources/onboarding/" 2>/dev/null || true
+fi
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

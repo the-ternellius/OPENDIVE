@@ -795,11 +795,20 @@ struct PermissionScene: View {
 enum OnboardingClips {
     static func url(_ name: String) -> URL? {
         if let url = Bundle.main.url(forResource: name, withExtension: "mp4", subdirectory: "onboarding") { return url }
-        guard let harness = HarnessLink.harnessPath else { return nil }
-        let root = URL(fileURLWithPath: harness).deletingLastPathComponent()
-        for folder in ["app/Resources/onboarding", "content/video/onboarding"] {
-            let url = root.appendingPathComponent(folder).appendingPathComponent("\(name).mp4")
-            if FileManager.default.fileExists(atPath: url.path) { return url }
+        // from the source tree: next to the harness the app points at, or above a `swift build` binary
+        var roots: [URL] = []
+        if let harness = HarnessLink.harnessPath { roots.append(URL(fileURLWithPath: harness).deletingLastPathComponent()) }
+        var folder = Bundle.main.executableURL?.deletingLastPathComponent()
+        for _ in 0..<5 {
+            guard let current = folder else { break }
+            roots.append(current)
+            folder = current.deletingLastPathComponent()
+        }
+        for root in roots {
+            for sub in ["app/Resources/onboarding", "Resources/onboarding"] {
+                let url = root.appendingPathComponent(sub).appendingPathComponent("\(name).mp4")
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+            }
         }
         return nil
     }
