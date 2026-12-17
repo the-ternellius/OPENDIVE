@@ -33,6 +33,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var modelSpeed: String { defaults.string(forKey: "modelSpeed") ?? "default" }
     private var actionSpeed: String { defaults.string(forKey: "actionSpeed") ?? "balanced" }
     private var voiceLocale: String? { defaults.string(forKey: "voiceLocale") }
+    private var setupMicReportAt = Date.distantPast
     private var speakReplies: Bool { defaults.object(forKey: "speakReplies") as? Bool ?? false }
     private var toggleCombo: HotKeys.Combo {
         HotKeys.Combo.toggleChoices.first { $0.title == defaults.string(forKey: "toggleShortcut") } ?? .controlSpace
@@ -213,7 +214,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func startOrStopVoice() {
-        if state.visible && !state.muted {
+        // setup's voice check listens even while Pip's pill is hidden or muted: the user is talking to it right now
+        if state.onboarding || (state.visible && !state.muted) {
             voice.start(localeIdentifier: voiceLocale)
         } else {
             voice.stop()
@@ -240,10 +242,20 @@ final class AppController: NSObject, NSApplicationDelegate {
         voice.onLevel = { [weak self] level in
             guard let self else { return }
             self.state.meter.feed(level)
+            // during setup, every 10 s: how loud the microphone is, so "it does not hear me" can be told apart from
+            // a quiet input (a number, never the audio or the words)
+            if self.state.onboarding && Date().timeIntervalSince(self.setupMicReportAt) > 10 {
+                self.setupMicReportAt = Date()
+                let peak = Int(self.voice.takePeak().rounded())
+                self.link.send(["type": "client_log", "text": "voice: setup microphone, loudest sound in 10 s: \(peak) dBFS"])
+            }
         }
         voice.onPartial = { [weak self] text in
             guard let self, !self.state.live else { return }
             if self.state.onboarding {  // setup's voice check: show what was heard, plan nothing
+                if self.state.transcript.isEmpty {
+                    self.link.send(["type": "client_log", "text": "voice: setup hears a phrase"])
+                }
                 self.state.transcript = text
                 return
             }
@@ -259,6 +271,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             if self.state.onboarding {
                 self.state.onboardingHeard = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 self.state.transcript = ""
+                let words = text.split(separator: " ").count  // how much, never what: logs hold no user text
+                self.link.send(["type": "client_log", "text": "voice: setup heard a phrase of \(words) words"])
                 return
             }
             self.submitVoice(text)
@@ -568,8 +582,13 @@ final class AppController: NSObject, NSApplicationDelegate {
             listen: { [weak self] in
                 guard let self else { return }
                 self.state.onboardingHeard = ""
-                self.voice.stop()  // a microphone allowed during setup needs a fresh start to be heard
-                self.startOrStopVoice()
+                let peak = Int(self.voice.takePeak().rounded())
+                self.link.send(["type": "client_log", "text": "voice: setup starts the microphone afresh; loudest sound before: \(peak) dBFS"])
+                // a fresh engine: a microphone allowed during setup, or one from before the Mac slept, may be deaf
+                self.voice.stop()
+                if self.state.onboarding || (self.state.visible && !self.state.muted) {
+                    self.voice.restartFresh(localeIdentifier: self.voiceLocale)
+                }
             },
             finish: { [weak self] task in
                 guard let self else { return }

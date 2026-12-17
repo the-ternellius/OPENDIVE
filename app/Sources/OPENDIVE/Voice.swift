@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import ObjCCatch
 import Speech
 
@@ -55,6 +56,15 @@ final class VoiceInput {
     private var fastAwaitingCommit = false
     private var fastTimer: Timer?
     private var localeIdentifier: String?
+
+    // a microphone that runs but hears nothing: after the Mac sleeps, an engine can go on "running" and deliver no
+    // buffers or only zeros, with no configuration change to say so
+    private var wakeObservers: [Any] = []
+    private var watchdog: Timer?
+    private var lastBufferAt = Date.distantPast
+    private var zeroSince: Date?
+    private var revivals: [Date] = []
+    private var peakDB = -120.0  // the loudest buffer since the last report, in dBFS
 
     func start(localeIdentifier: String?) {
         guard !running else { return }
@@ -115,10 +125,13 @@ final class VoiceInput {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
             }
             let level = Self.rms(buffer)
+            let zero = Self.isZero(buffer)
+            let db = Self.dbfs(buffer)
             Task { @MainActor in
                 guard let self else { return }
                 self.request?.append(buffer)
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
+                self.noteBuffer(zero: zero, db: db)
             }
         }
         do {
@@ -135,6 +148,7 @@ final class VoiceInput {
             return
         }
         running = true
+        startWatchdog()
         micAttempts = 0
         consecutiveErrors = 0
         onLog?("voice started: \(recognizer.locale.identifier), on-device \(recognizer.supportsOnDeviceRecognition)")
@@ -256,9 +270,12 @@ final class VoiceInput {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
             }
             let level = Self.rms(buffer)
+            let zero = Self.isZero(buffer)
+            let db = Self.dbfs(buffer)
             Task { @MainActor in
                 guard let self else { return }
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
+                self.noteBuffer(zero: zero, db: db)
             }
         }
         do {
@@ -277,6 +294,7 @@ final class VoiceInput {
         }
         fast = recognizer
         running = true
+        startWatchdog()
         micAttempts = 0
         resetFastPhrase()
         fastFinalUntil = 0
@@ -445,6 +463,19 @@ final class VoiceInput {
     /// AirPods connect, an HDMI display brings its speakers: the engine's configuration changes under it. Start the
     /// microphone again on a fresh engine instead of leaving it dead (or crashing on the next format mismatch).
     private func watchDevices() {
+        if wakeObservers.isEmpty {
+            // the Mac or its screens woke up: an engine from before the sleep can be running yet deaf
+            let center = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+                wakeObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, self.running else { return }
+                        self.onLog?("the Mac woke up: starting the microphone again on a fresh engine")
+                        self.restartFresh()
+                    }
+                })
+            }
+        }
         guard deviceObserver == nil else { return }
         deviceObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main
@@ -532,6 +563,9 @@ final class VoiceInput {
         micAttempts = 0
         guard running else { return }
         running = false
+        watchdog?.invalidate()
+        watchdog = nil
+        zeroSince = nil
         if let fast {
             self.fast = nil
             fast.stop()
@@ -545,6 +579,83 @@ final class VoiceInput {
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         onLevel?(0)
+    }
+
+    // MARK: - a deaf microphone
+
+    /// Stop, and start again on a new AVAudioEngine, which sees the devices as they are now.
+    func restartFresh(localeIdentifier: String? = nil) {
+        let locale = localeIdentifier ?? self.localeIdentifier
+        stop()
+        engineMode = -1
+        start(localeIdentifier: locale)
+    }
+
+    /// Every second while running: no buffer for 2.5 s means the engine stopped delivering.
+    private func startWatchdog() {
+        watchdog?.invalidate()
+        lastBufferAt = Date()
+        zeroSince = nil
+        watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.running else { return }
+                if Date().timeIntervalSince(self.lastBufferAt) > 2.5 { self.revive("delivered no sound for 2.5 s") }
+            }
+        }
+    }
+
+    /// A buffer arrived; `zero`: every sample in it was exactly 0, which no real microphone gives for long.
+    private func noteBuffer(zero: Bool, db: Double) {
+        guard running else { return }
+        let now = Date()
+        lastBufferAt = now
+        peakDB = max(peakDB, db)
+        guard zero else {
+            zeroSince = nil
+            return
+        }
+        if zeroSince == nil { zeroSince = now }
+        if let since = zeroSince, now.timeIntervalSince(since) >= 2 { revive("gave only silence for 2 s") }
+    }
+
+    /// Start the microphone again on a fresh engine, at most 3 times in 2 minutes; after that, say so once.
+    private func revive(_ reason: String) {
+        let now = Date()
+        revivals = revivals.filter { now.timeIntervalSince($0) < 120 }
+        if revivals.count >= 3 {
+            if revivals.count == 3 {
+                revivals.append(now)
+                onError?("The microphone gives no sound. Check the input in System Settings → Sound")
+            }
+            return
+        }
+        revivals.append(now)
+        onLog?("the microphone \(reason): starting it again on a fresh engine")
+        restartFresh()
+    }
+
+    /// The loudest sound since the last call, in dBFS (speech near a Mac's microphone is about -35 to -15),
+    /// and starts a new count. For diagnostics: a number, never the audio.
+    func takePeak() -> Double {
+        defer { peakDB = -120 }
+        return peakDB
+    }
+
+    nonisolated private static func dbfs(_ buffer: AVAudioPCMBuffer) -> Double {
+        guard let data = buffer.floatChannelData?[0] else { return -120 }
+        let n = Int(buffer.frameLength)
+        guard n > 0 else { return -120 }
+        var sum: Float = 0
+        for i in 0..<n { sum += data[i] * data[i] }
+        return Double(20 * log10(max(sqrt(sum / Float(n)), 1e-6)))
+    }
+
+    nonisolated private static func isZero(_ buffer: AVAudioPCMBuffer) -> Bool {
+        guard let data = buffer.floatChannelData?[0] else { return false }
+        let n = Int(buffer.frameLength)
+        guard n > 0 else { return false }
+        for i in 0..<n where data[i] != 0 { return false }
+        return true
     }
 
     nonisolated private static func rms(_ buffer: AVAudioPCMBuffer) -> Double {
