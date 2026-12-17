@@ -62,6 +62,19 @@ enum Snapshots {
         .padding(30)
         .background(backdrop)
         write(render(grid), to: folder.appendingPathComponent("pip-states.png"))
+        for theme in [PipTheme.shell, .coral] {
+            let row = HStack(spacing: 28) {
+                ForEach(phases, id: \.1) { item in
+                    VStack(spacing: 10) {
+                        PipMascot(phase: item.0, level: item.2, size: 110, animated: false, time: 0.45, theme: theme)
+                        Text(item.1).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+                    }
+                }
+            }
+            .padding(30)
+            .background(Color(hex: 0x121412))
+            write(render(row), to: folder.appendingPathComponent("pip-states-\(theme.rawValue).png"))
+        }
 
         // 2. The top widget, as it sits under the menu bar
         let state = AppState()

@@ -21,9 +21,14 @@ struct PipMascot: View {
     var look: CGVector? = nil  // pupils look this way (unit-ish vector); nil = by phase
     var animated = true
     var time: Double? = nil  // fixed time for snapshots
+    var theme: PipTheme? = nil  // nil = the look chosen in Settings
+    @AppStorage(PipTheme.key) private var chosen = PipTheme.classic.rawValue
 
     var body: some View {
-        if animated && time == nil {
+        let look = theme ?? PipTheme(rawValue: chosen) ?? .classic
+        if look != .classic {
+            PipEmblem(phase: phase, level: level, size: size, colors: look.emblemColors, animated: animated, time: time)
+        } else if animated && time == nil {
             // 30 fps is plenty for a small mascot, and an idle one only breathes: redrawing it at the display's
             // 60-120 Hz all day cost the app ~11% CPU and the window server more
             TimelineView(.animation(minimumInterval: dim ? 1.0 / 8 : 1.0 / 30)) { timeline in

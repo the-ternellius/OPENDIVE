@@ -72,6 +72,7 @@ struct SettingsView: View {
     @State private var liveKey = ""
     @State private var loaded = false
     @State private var customModel = false
+    @AppStorage(PipTheme.key) private var pipTheme = PipTheme.classic.rawValue
     private static let custom = "__custom__"
 
     private var info: BrainInfo? { state.brains.first { $0.id == selected } }
@@ -216,6 +217,12 @@ struct SettingsView: View {
             } footer: {
                 Text("One realtime model hears you, watches the screen (up to one frame a second, only when it changes) and acts while it talks. Your voice and screen frames go to Google while it is on. Key from aistudio.google.com.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section("Pip") {
+                Picker("Look", selection: $pipTheme) {
+                    ForEach(PipTheme.allCases) { theme in Text(theme.title).tag(theme.rawValue) }
+                }
             }
 
             Section("Voice and shortcut") {
