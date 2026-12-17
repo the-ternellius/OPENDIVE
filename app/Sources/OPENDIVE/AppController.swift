@@ -73,7 +73,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         registerShortcuts()
         doubleEscape = DoubleEscape { [weak self] in self?.stop() }
         state.inputMode = InputMode(rawValue: defaults.string(forKey: "inputMode") ?? "voice") ?? .voice
-        show()
+        state.muted = defaults.bool(forKey: "setupTypingOnly")
         link.start()
         if OnboardingModel.needed && AXIsProcessTrusted() && CGPreflightScreenCaptureAccess() {
             defaults.set(true, forKey: OnboardingModel.doneKey)  // set up before the assistant existed: don't nag
@@ -83,6 +83,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         } else if OnboardingModel.needed {
             showSetup()  // it asks for each permission with a reason instead of all prompts at once
         } else {
+            show()
             requestPermissions()
         }
     }
@@ -155,6 +156,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// back at the end, when the setup window flies up into it.
     private func showSetup(from start: OnboardingStep? = nil) {
         panel.orderOut(nil)
+        if state.live { requestLive(false) }
+        voice.stop()
+        state.transcript = ""
         onboardingWindow.show(from: start)
     }
 
@@ -228,6 +232,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func toggleMute() {
         state.muted.toggle()
+        if !state.muted { defaults.removeObject(forKey: "setupTypingOnly") }
         startOrStopVoice()
     }
 
@@ -239,8 +244,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func startOrStopVoice() {
-        // setup's voice check listens even while Pip's pill is hidden or muted: the user is talking to it right now
-        if state.onboarding || (state.visible && !state.muted) {
+        // Setup starts the voice test only after microphone access is granted.
+        let testingVoice = state.onboarding && onboardingWindow.model.granted[.microphone] == true
+        if testingVoice || (!state.onboarding && state.visible && !state.muted) {
             voice.start(localeIdentifier: voiceLocale)
         } else {
             voice.stop()
@@ -262,6 +268,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func wireVoice() {
         voice.onLiveAudio = { [weak self] data in
+            guard self?.state.onboarding == false else { return }
             self?.link.send(["type": "live_audio", "data": data.base64EncodedString()])
         }
         voice.onLevel = { [weak self] level in
@@ -618,6 +625,16 @@ final class AppController: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.defaults.set(true, forKey: OnboardingModel.doneKey)
                 self.defaults.removeObject(forKey: OnboardingModel.stepKey)
+                let typingOnly = self.onboardingWindow.model.granted[.microphone] != true
+                if typingOnly || self.defaults.bool(forKey: "setupTypingOnly") {
+                    self.state.muted = typingOnly
+                    self.defaults.set(typingOnly, forKey: "setupTypingOnly")
+                }
+                if typingOnly {
+                    self.state.inputMode = .typing
+                    self.defaults.set(InputMode.typing.rawValue, forKey: "inputMode")
+                }
+                self.state.transcript = ""
                 self.onboardingWindow.close()
                 self.show()
                 // setup is over: the first words after it are for Pip, without having to say its name
@@ -629,8 +646,10 @@ final class AppController: NSObject, NSApplicationDelegate {
                 }
             },
             later: { [weak self] in
-                self?.onboardingWindow.close()
-                self?.show()
+                guard let self else { return }
+                if self.onboardingWindow.model.granted[.microphone] != true { self.state.muted = true }
+                self.onboardingWindow.close()
+                self.show()
             },
             finishing: { [weak self] in
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self?.onboardingWindow.flyHome() }

@@ -62,7 +62,7 @@ struct SeaCamera {
 
     static func of(_ step: OnboardingStep) -> SeaCamera {
         switch step {
-        case .wake: SeaCamera(x: 0.24, y: 0.07, zoom: 1.22, turn: 0.0, focus: [0, 0.10, 0.40, 0.17], calm: 0.8, spot: horizon)
+        case .wake: SeaCamera(x: 0.53, y: 0.05, zoom: 1.04, turn: 0.0, focus: [-0.46, 0, 0.38, 0.45], calm: 0.8, spot: horizon)
         // the voice: light bars on a horizon under the composer, taller as the user speaks
         case .ears: away(focus: [0, -0.18, 0.5, 0.24], calm: 0.6, glowA: [0, 0, 1, 0], spot: horizon)
         // the brain: a halftone field behind the glass panel, blue turning to Pip's colour
@@ -211,38 +211,27 @@ struct PillPrimary: ButtonStyle {
 private struct PillPrimaryLabel: View {
     let configuration: ButtonStyleConfiguration
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.stageAccent) private var accent
-    @Environment(\.stageFilm) private var film
-
     var body: some View {
         configuration.label
-            .font(StageFont.body(15, .semibold))
-            .foregroundStyle(Sea.ink.opacity(enabled ? 1 : 0.55))
-            .padding(.horizontal, 28)
-            .frame(height: 46)
-            .background {
-                // the drawn glass shows the colour as paint under its light; Apple's glass carries it as its tint
-                if film || !GlassPane<Capsule>.native { Capsule().fill(accent.opacity(enabled ? 1 : 0.3)) }
-            }
-            .glassCapsule(tint: enabled ? accent : accent.opacity(0.25), rim: 1.2)
-            .shadow(color: accent.opacity(enabled ? 0.5 : 0), radius: 22, y: 8)
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.5), value: configuration.isPressed)
+            .font(StageFont.body(15, .medium))
+            .foregroundStyle(Color.black)
+            .padding(.horizontal, 26)
+            .frame(height: 44)
+            .background(Capsule().fill(.white.opacity(enabled ? 1 : 0.45)))
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
 
-/// A clear glass pill for the way back and other quiet choices.
 struct PillSecondary: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(StageFont.body(15, .medium))
             .foregroundStyle(Color.white.opacity(configuration.isPressed ? 0.6 : 0.94))
-            .padding(.horizontal, 24)
-            .frame(height: 46)
-            .glassCapsule(clear: true, rim: 0.8)
+            .padding(.horizontal, 22)
+            .frame(height: 44)
+            .background(Capsule().fill(.white.opacity(0.1)))
             .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.28, dampingFraction: 0.5), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
 

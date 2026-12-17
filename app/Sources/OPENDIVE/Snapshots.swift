@@ -25,35 +25,21 @@ enum Snapshots {
             PipMascot(phase: .acting, size: 820, animated: false, time: 0.2)
         }
         .frame(width: 1024, height: 1024)
+        // Keep 100 transparent pixels on each side for both the Dock and the bundled ICNS.
+        .scaleEffect(824.0 / 1024.0)
         return render(icon, scale: scale)
     }
 
-    /// The link preview (1200 × 630): the night sea with its wave, Peep rising out of it, the name and the line.
+    /// The link preview for GitHub and Pages.
     static func socialCard() -> some View {
-        ZStack(alignment: .leading) {
-            DeepSeaView(time: 6, camera: SeaCamera(x: 0.58, y: 0.06, zoom: 1.05, turn: 0.0,
-                                                   focus: [-0.42, 0.0, 0.42, 0.34], calm: 0.85),
-                        accent: PipTheme.classic.accent)
-            Circle()
-                .fill(RadialGradient(colors: [PipTheme.classic.accent.opacity(0.45), .clear], center: .center,
-                                     startRadius: 0, endRadius: 190))
-                .frame(width: 380, height: 380)
-                .position(x: 905, y: 300)
-                .blendMode(.plusLighter)
-            PipMascot(phase: .done, size: 300, animated: false, time: 0.4, theme: .classic)
-                .position(x: 905, y: 300)
-            VStack(alignment: .leading, spacing: 18) {
-                Text("OpenPeeP").font(.system(size: 92, weight: .regular, design: .serif)).foregroundStyle(.white)
-                Text("Talk to your Mac.\nPeep does the clicking")
-                    .font(.system(size: 40, weight: .regular, design: .serif)).foregroundStyle(.white.opacity(0.92))
-                    .lineSpacing(4)
-                Text("Open-source voice computer use for macOS")
-                    .font(.system(size: 22, weight: .medium)).foregroundStyle(.white.opacity(0.75))
-                    .padding(.top, 14)
-            }
-            .padding(.leading, 84)
+        VStack(spacing: 12) {
+            PipMascot(phase: .done, size: 220, animated: false, time: 0.4, theme: .classic)
+            Text("OpenPeeP").font(.system(size: 78, weight: .medium)).tracking(-2)
+            Text("Control your Mac with your voice.").font(.system(size: 32)).foregroundStyle(.white.opacity(0.8))
         }
         .frame(width: 1200, height: 630)
+        .foregroundStyle(.white)
+        .background(.black)
         .environment(\.colorScheme, .dark)
     }
 
@@ -196,6 +182,9 @@ enum Snapshots {
         .background(Color(white: 0.85))
         write(render(overlay), to: folder.appendingPathComponent("overlay.png"))
         write(appIcon(scale: 1), to: folder.appendingPathComponent("app-icon.png"))
+        // Transparent, unmodified Peep for the Pages hero.
+        write(render(PipMascot(phase: .acting, size: 400, animated: false, time: 0.2, theme: .classic)),
+              to: folder.appendingPathComponent("peep-hero.png"))
         write(render(socialCard(), scale: 1), to: folder.appendingPathComponent("og.png"))
         write(render(dmgBackground(), scale: 1), to: folder.appendingPathComponent("dmg-background.png"))
         write(render(dmgBackground(), scale: 2), to: folder.appendingPathComponent("dmg-background@2x.png"))

@@ -2,10 +2,7 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-// The first run, between Perplexity's glass and Skydive's sky: Pip's own world is under water, light falls from the
-// surface and glass bubbles rise through it. One window, scenes that dissolve into each other, serif statements,
-// frosted glass panels and pill buttons in Pip's colour. Every scene is a function of its clock `t`, so the film
-// renderer (`OnboardingFilm`) can draw any instant offscreen.
+// Shared by the live setup window and the offscreen film renderer.
 
 enum Sea {
     static let surface = Color(hex: 0x8ED2F0)
@@ -14,7 +11,7 @@ enum Sea {
     static let deep = Color(hex: 0x06182B)
     static let ink = Color(hex: 0x081A2A)       // text on Pip-coloured pills
     static let soft = Color.white.opacity(0.74)
-    static let faint = Color.white.opacity(0.52)
+    static let faint = Color.white.opacity(0.68)
 }
 
 private struct StageAccentKey: EnvironmentKey { static let defaultValue = PipTheme.classic.accent }
@@ -35,26 +32,25 @@ extension EnvironmentValues {
 }
 
 enum StageFont {
-    static func statement(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .serif) }
+    static func statement(_ size: CGFloat) -> Font { .system(size: size, weight: .medium) }
     static func body(_ size: CGFloat = 16, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
     static func small(_ size: CGFloat = 13) -> Font { .system(size: size) }
 }
 
-/// Enter: rise out of a blur. Headline, subtitle and controls follow each other by about 80 ms.
+/// A short fade, with all controls available immediately for reduced motion.
 struct Rise: ViewModifier {
     var t: Double
     var delay: Double
-    var duration = 0.56
+    var duration = 0.15
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     func body(content: Content) -> some View {
-        let p = Ease.outQuint(Ease.progress(t, delay, duration * 1.25))
-        content.opacity(Ease.outCubic(Ease.progress(t, delay, duration * 0.8)))
-            .blur(radius: (1 - p) * 10).offset(y: (1 - p) * 22).scaleEffect(0.97 + 0.03 * p)
+        content.opacity(reduced ? 1 : Ease.outCubic(Ease.progress(t, delay * 0.35, duration)))
     }
 }
 
 extension View {
-    func rise(_ t: Double, _ delay: Double, duration: Double = 0.56) -> some View {
+    func rise(_ t: Double, _ delay: Double, duration: Double = 0.15) -> some View {
         modifier(Rise(t: t, delay: delay, duration: duration))
     }
 }
@@ -178,8 +174,9 @@ struct Statement: View {
     var size: CGFloat = 46
 
     var body: some View {
-        RevealText(text: text, t: t, start: start, stagger: 0.06, duration: 0.6, font: StageFont.statement(size),
-                   color: .white, alignment: .center)
+        Text(text).font(StageFont.statement(size)).foregroundStyle(.white)
+            .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.7)
+            .rise(t, start)
     }
 }
 
@@ -240,15 +237,12 @@ struct OnboardingStage: View {
 
     static let size = CGSize(width: 1120, height: 720)
     static let opened = Date()
-    /// How far the plankton rushes ahead each time the camera travels to the next scene (seconds of flow).
-    static let travel = 3.2
-    static let travelTime = 1.5
 
     var body: some View {
         if let frame {
             stage(t: frame.t, finale: frame.finale, sea: frame.sea)
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { timeline in
                 let now = timeline.date
                 stage(t: now.timeIntervalSince(model.changedAt),
                       finale: model.finishingAt.map { now.timeIntervalSince($0) },
@@ -268,48 +262,23 @@ struct OnboardingStage: View {
 
     private func stage(t: Double, finale: Double?, sea: Double) -> some View {
         let dim = finale.map { Ease.inOutCubic(Ease.progress($0, 0, 0.4)) } ?? 0
-        // the camera travels through the sea from the last scene's view to this one's, and the plankton rushes past
-        let travel = Ease.inOutCubic(Ease.progress(t, 0, Self.travelTime))
-        let from = SeaCamera.of(model.previous ?? model.step)
-        let to = SeaCamera.of(model.step)
-        var camera = SeaCamera.mix(from, to, travel)
-        // the glows change faster than the camera travels, in step with the scenes
-        let fade = Ease.inOutCubic(Ease.progress(t, 0, 0.6))
-        camera.glowA = from.glowA + (to.glowA - from.glowA) * fade
-        camera.glowB = from.glowB + (to.glowB - from.glowB) * fade
-        let rush = finale.map { pow(Ease.progress($0, 0, 1.2), 2) * 5 } ?? 0
-        if let finale {  // the finale: the light gathers and goes dark behind Pip's pill
-            let k = Ease.inOutCubic(Ease.progress(finale, 0, 0.9))
-            camera.zoom *= 1 + 0.6 * k
-            camera.glow *= 1 - 0.85 * k
-            camera.glowA *= 1 - 0.9 * k
-            camera.glowB *= 1 - 0.9 * k
-            camera.spot.z *= 1 - 0.35 * k
-        }
-        let flow = sea + Self.travel * (Double(max(0, model.moves - 1)) + (model.moves > 0 ? travel : 0)) + rush
-        let voice = (model.step == .ears || model.step == .first) ? meter.level : 0
+        let skipped = model.demo && model.step.rawValue >= OnboardingStep.look.rawValue ? 2 : 0
+        let current = model.step.rawValue - skipped
+        let count = OnboardingStep.counted - (model.demo ? 2 : 0)
         return ZStack {
-            DeepSeaView(time: flow, camera: camera, energy: voice, accent: accent)
+            Color(white: 0.035)
                 .opacity(1 - (finale.map { Ease.inOutCubic(Ease.progress($0, 0.2, 0.3)) } ?? 0))
             ZStack {
-                // a dive: going on, the scene before comes toward you and dissolves while the next one surfaces from
-                // the depth; going back, the other way round
-                let back = (model.previous?.rawValue ?? 0) > model.step.rawValue
-                if let previous = model.previous, t < 0.5 {
-                    let k = Ease.inOutCubic(Ease.progress(t, 0, 0.5))
-                    scene(previous, t: 12)
-                        .scaleEffect(1 + (back ? -0.06 : 0.09) * k)
-                        .opacity(1 - k).blur(radius: k * 16)
-                        .allowsHitTesting(false)
-                }
-                let arrive = Ease.spring(Ease.progress(t, 0.08, 0.95), bounce: 0.12)
-                scene(model.step, t: t - 0.14)
-                    .scaleEffect(model.previous == nil ? 1 : (back ? 1.06 : 0.93) + (back ? -0.06 : 0.07) * arrive)
+                scene(model.step, t: t)
                 if model.step != .wake {
-                    GlassProgress(index: model.step.rawValue, from: model.previous.map(\.rawValue).flatMap { $0 >= 1 ? $0 : nil },
-                                  count: OnboardingStep.counted, t: t)
-                        .rise(t, 0.05, duration: 0.4)
-                        .frame(maxHeight: .infinity, alignment: .top).padding(.top, 22)
+                    HStack {
+                        Text("OpenPeeP").font(StageFont.body(16, .semibold)).foregroundStyle(.white)
+                        Spacer()
+                        Text("Step \(current) of \(count)").font(StageFont.body(14)).foregroundStyle(Sea.soft)
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 34)
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 26)
                 }
             }
             .opacity(1 - dim)
@@ -333,20 +302,20 @@ struct OnboardingStage: View {
         case .wake: WakeScene(t: t, next: { model.go(.ears) }, later: actions.later)
         case .ears: EarsScene(state: state, model: model, meter: meter, actions: actions, t: t)
         case .brain: BrainScene(state: state, model: model, actions: actions, t: t)
-        case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Let \(AssistantName.current) see your screen",
-                                    line: "So \(AssistantName.current) knows what you mean by “this”",
+        case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Screen Recording",
+                                    line: "Let \(AssistantName.current) see what you mean by “this”.",
                                     points: ["Reads the window you are in", "Finds buttons and text by their names",
-                                             "Looks only while it works for you"],
-                                    privacy: "Screenshots go only to the brain you picked",
+                                             "Uses screenshots to check the result"],
+                                    privacy: "Cloud models receive screen images and text",
                                     clip: "eyes", loop: 9.8, moments: [(0, "Finds Google among the favourites"),
                                                                        (3.2, "Reads the calendar: Friday, 4 pm"),
                                                                        (6.6, "Sees both years and joins them")],
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
-        case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give \(AssistantName.current) a hand",
-                                     line: "Lets \(AssistantName.current) click, type and scroll for you",
-                                     points: ["Presses buttons by name, not by guessing", "Types with real keys",
+        case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Accessibility",
+                                     line: "Let \(AssistantName.current) click, type and scroll for you.",
+                                     points: ["Finds buttons by their labels", "Types with real keys",
                                               "Esc twice stops it at any moment"],
-                                     privacy: "\(AssistantName.current) asks before anything you cannot undo",
+                                     privacy: "Sending can use a 5-second countdown. Esc cancels it.",
                                      clip: "hands", loop: 9.5, moments: [(0, "Ticks off a reminder"),
                                                                          (3.2, "Opens a quick event in Calendar"),
                                                                          (6.3, "Places the text on the canvas")],
@@ -382,45 +351,22 @@ struct WakeScene: View {
     var next: () -> Void
     var later: () -> Void
     @Environment(\.stageFilm) private var film
-    @Environment(\.stageAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        // Pip comes up out of the wave, says hello, then its hand flies a word into the sentence
-        let rise = Ease.spring(Ease.progress(t, 0.25, 1.2), bounce: 0.12)
-        let phase: Phase = t < 1.3 ? .thinking : (t < 2.0 ? .listening : .done)
-        return ZStack {
-            VStack(spacing: 0) {
-                Spacer()
-                ZStack {
-                    Halo(color: accent, t: t, size: 360).opacity(Ease.outCubic(Ease.progress(t, 0.5, 1.4)))
-                    PipMascot(phase: phase, level: t < 2.0 ? 0.35 + sin(t * 9) * 0.2 : 0, size: 170,
-                              animated: !film, time: film ? t : nil)
-                        .offset(y: (1 - rise) * 520)
-                }
-                .frame(height: 190)
-                .padding(.bottom, 18)
-                Statement(text: "Hi, I'm \(AssistantName.current)", t: t, start: 1.2, size: 76)
-                    .frame(width: 760)
-                ChipLine(t: t, start: 1.85)
-                    .padding(.top, 8)
-                Button("Let's go", action: next)
-                    .buttonStyle(PillPrimary())
-                    .keyboardShortcut(.defaultAction)
-                    .rise(t, 3.0)
-                    .padding(.top, 26)
-                Spacer()
-            }
-            VStack {
-                Spacer()
-                HStack {
-                    Text("Setup takes about two minutes").font(StageFont.small(12)).foregroundStyle(Sea.faint)
-                    Spacer()
-                    Button("Set up later", action: later).buttonStyle(TextLink())
-                }
-                .rise(t, 3.2)
-                .padding(.horizontal, 30).padding(.bottom, 24)
-            }
+        VStack(spacing: 0) {
+            PipMascot(phase: .done, size: 164, animated: !film && !reduced, time: film ? t : nil)
+                .accessibilityHidden(true)
+            Text("Meet \(AssistantName.current)").font(StageFont.statement(46)).tracking(-1)
+                .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.top, 24)
+            Text("Use your voice to open apps, type and click on your Mac.")
+                .font(StageFont.body(18)).foregroundStyle(Sea.soft).padding(.top, 12)
+            Button("Set up OpenPeeP", action: next).buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                .padding(.top, 36)
+            Button("Set up later", action: later).buttonStyle(TextLink()).padding(.top, 20)
         }
+        .rise(t, 0)
     }
 }
 
@@ -440,8 +386,8 @@ struct EarsScene: View {
         let quiet = allowed && live.isEmpty && (model.listeningSince.map { Date().timeIntervalSince($0) > 5 } ?? false)
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Say hi to \(AssistantName.current)", t: t, size: 52)
-            Lead(text: allowed ? "Say anything. Your words appear as you speak" : "\(AssistantName.current) needs the microphone to hear what you ask",
+            Statement(text: "Say hi to \(AssistantName.current)", t: t, size: 40)
+            Lead(text: allowed ? "Try a phrase here. No command will run." : "\(AssistantName.current) needs the microphone to hear what you ask",
                  t: t).frame(width: 520).padding(.top, 12)
             Spacer()
             // what you said, large, as you say it
@@ -475,16 +421,15 @@ struct EarsScene: View {
             .padding(.leading, 22).padding(.trailing, allowed ? 22 : 6)
             .frame(width: 560, height: 62)
             .glass(31)
-            // the composer swells and glows with the voice, like a drop of water taking the sound
-            .shadow(color: accent.opacity(allowed ? 0.15 + 0.5 * meter.level : 0), radius: 18 + 26 * meter.level)
-            .scaleEffect(allowed ? 1 + 0.045 * meter.level : 1)
             .rise(t, 0.36)
-            Privacy(text: "Speech becomes text on this Mac").padding(.top, 16).rise(t, 0.42)
+            Privacy(text: "Voice setup uses tinyasr or Apple Speech Recognition").padding(.top, 16).rise(t, 0.42)
             Spacer()
             HStack {
                 Button("Back") { model.go(.wake) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                if allowed {
+                if !allowed {
+                    Button("Continue with typing") { model.go(.brain) }.buttonStyle(TextLink())
+                } else {
                     if heard.isEmpty { Button("Skip") { model.go(.brain) }.buttonStyle(TextLink()).padding(.trailing, 14) }
                     Button("Continue") { model.go(.brain) }.buttonStyle(PillPrimary())
                         .keyboardShortcut(.defaultAction).disabled(heard.isEmpty)
@@ -542,23 +487,24 @@ struct BrainScene: View {
         let checking = check != nil && check?.ok == nil && model.checkSentAt != nil
         return VStack(spacing: 0) {
             Spacer().frame(height: 80)
-            Statement(text: "Pick \(AssistantName.current)'s brain", t: t, size: 48)
-            Lead(text: "The model that understands you and plans each step. Switch any time", t: t)
+            Statement(text: "Choose a model", t: t, size: 40)
+            Lead(text: "Cloud models receive your requests and screen context. Choose Ollama for local processing.", t: t)
                 .frame(width: 560).padding(.top, 10)
-            Spacer().frame(height: 30)
+            Spacer().frame(height: 20)
             HStack(alignment: .top, spacing: 0) {
                 VStack(spacing: 4) {
                     ForEach(Array(state.brains.enumerated()), id: \.element.id) { index, brain in
                         row(title: short(brain), note: tag(brain), picked: !model.demo && model.selected == brain.id) {
                             model.demo = false
+                            model.checkSentAt = nil
                             model.selected = brain.id
                             model.key = ""
                             model.latency = nil
-                            model.brainReady = state.brainChecks[brain.id]?.ok == true
+                            model.brainReady = state.brain == brain.id && state.brainChecks[brain.id]?.ok == true && !UserDefaults.standard.bool(forKey: "demoMode")
                         }
                         .rise(t, 0.28 + Double(index) * 0.035)
                     }
-                    row(title: "Try without a key", note: "A demo that touches nothing", picked: model.demo) {
+                    row(title: "Try without a key", note: "Sample desktop only", picked: model.demo) {
                         model.demo = true
                         actions.setDemo(true)
                     }
@@ -575,7 +521,7 @@ struct BrainScene: View {
                     } else if let info {
                         Text(info.note).font(StageFont.small(13)).foregroundStyle(Sea.faint)
                             .fixedSize(horizontal: false, vertical: true)
-                        keyField(info)
+                        if info.id != "ollama" { keyField(info) }
                         if let url = info.keyURL.flatMap(URL.init(string:)) {
                             if film {
                                 Text("Get a key ↗").font(StageFont.small(13)).foregroundStyle(Sea.soft)
@@ -586,13 +532,13 @@ struct BrainScene: View {
                         Spacer()
                         Group {
                             if checking {
-                                Shimmer(text: "Checking the key with a real request…", t: t)
-                            } else if check?.ok == true || model.brainReady {
+                                Shimmer(text: "Checking the connection…", t: t)
+                            } else if model.brainReady {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Status(ok: true, text: "It works")
                                     if let latency = model.latency {
                                         Text("\(latency) ms").font(StageFont.statement(34)).foregroundStyle(.white)
-                                        Text("from question to first word").font(StageFont.small(12)).foregroundStyle(Sea.faint)
+                                        Text("connection check").font(StageFont.small(12)).foregroundStyle(Sea.faint)
                                     }
                                 }
                             } else if let check, check.ok == false {
@@ -615,10 +561,10 @@ struct BrainScene: View {
                 Button("Back") { model.go(.ears) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
                 if model.demo || model.brainReady {
-                    Button("Continue") { model.go(.eyes) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                    Button("Continue") { model.go(model.demo ? .look : .eyes) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
                 } else {
                     Button("Set up later") { model.go(.eyes) }.buttonStyle(TextLink()).padding(.trailing, 14)
-                    Button(checking ? "Checking" : "Check the key") { send(info) }
+                    Button(checking ? "Checking…" : (model.selected == "ollama" ? "Check Ollama" : "Check connection")) { send(info) }
                         .buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
                         .disabled(checking || !state.connected)
                 }
@@ -627,7 +573,8 @@ struct BrainScene: View {
             .rise(t, 0.5)
         }
         .onChange(of: check) { _, now in
-            guard let now, now.ok == true, !model.brainReady, let info else { return }
+            guard let now, now.ok == true, !model.brainReady, !model.demo,
+                  model.checkSentAt != nil, let info else { return }
             model.latency = model.checkSentAt.map { Int(Date().timeIntervalSince($0) * 1000) }
             model.brainReady = true
             model.key = ""
@@ -636,8 +583,13 @@ struct BrainScene: View {
         }
     }
 
+    private var checkInFlight: Bool {
+        guard let check = state.brainChecks[model.selected] else { return false }
+        return check.ok == nil && model.checkSentAt != nil
+    }
+
     private func send(_ info: BrainInfo?) {
-        guard let info else { return }
+        guard let info, state.connected, !checkInFlight else { return }
         let key = model.key.trimmingCharacters(in: .whitespacesAndNewlines)
         model.brainReady = false
         model.checkSentAt = Date()
@@ -649,7 +601,7 @@ struct BrainScene: View {
     private func tag(_ brain: BrainInfo) -> String {
         switch brain.id {
         case "claude": return brain.hasKey ? "Recommended · key saved" : "Recommended"
-        case "cerebras": return "Fastest"
+        case "cerebras": return "Cloud"
         case "ollama": return "Free, on this Mac"
         default: return brain.hasKey ? "Key saved" : ""
         }
@@ -685,6 +637,10 @@ struct BrainScene: View {
             } else {
                 SecureField(placeholder, text: $model.key)
                     .textFieldStyle(.plain).font(StageFont.body(14)).foregroundStyle(.white)
+                    .disabled(checkInFlight)
+                    .onChange(of: model.key) { _, value in
+                        if !value.isEmpty { model.brainReady = false }
+                    }
                     .onSubmit { send(info) }
             }
         }
@@ -696,7 +652,7 @@ struct BrainScene: View {
 }
 
 /// A permission, wide: why and what on the left, Pip doing it for real on the right (a looping clip from the demo, or
-/// a drawing of it when the clip is not there). Granted in System Settings, it moves on by itself.
+/// a drawing of it when the clip is not there). The user continues after checking the new status.
 struct PermissionScene: View {
     @ObservedObject var model: OnboardingModel
     var kind: PermissionKind
@@ -717,10 +673,7 @@ struct PermissionScene: View {
         return HStack(alignment: .center, spacing: 40) {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer()
-                Text(kind == .screen ? "Eyes" : "Hands").font(StageFont.small(13)).foregroundStyle(accent).rise(t, 0)
-                    .padding(.bottom, 10)
-                RevealText(text: title, t: t, start: 0.06, stagger: 0.06, duration: 0.6, font: StageFont.statement(44),
-                           color: .white)
+                Text(title).font(StageFont.statement(38)).foregroundStyle(.white).rise(t, 0)
                 Text(line).font(StageFont.body(17)).foregroundStyle(Sea.soft).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12).rise(t, 0.22)
                 VStack(alignment: .leading, spacing: 10) {
@@ -766,9 +719,6 @@ struct PermissionScene: View {
                 .rise(t, 0.12, duration: 0.9)
         }
         .padding(.leading, 56).padding(.trailing, 44)
-        .onChange(of: ok) { _, now in
-            if now { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if model.granted[kind] == true { next() } } }
-        }
     }
 }
 
@@ -796,9 +746,7 @@ enum OnboardingClips {
     }
 }
 
-/// Pip at work, set in a pane of liquid glass that hangs turned toward the text: the demo clip on a loop (live) or
-/// its frame at `t` (film), a caption that follows the clip's moments, and for the eyes a band of light that reads
-/// across the screen each time a new moment starts.
+/// A real recording with synchronized captions, also available to the offscreen renderer.
 struct DemoPanel: View {
     var clip: String
     var loop: Double
@@ -816,7 +764,6 @@ struct DemoPanel: View {
         let index = moments.lastIndex { $0.0 <= local } ?? 0
         let since = local - (moments.isEmpty ? 0 : moments[index].0)
         let screen = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let enter = Ease.spring(Ease.progress(t, 0.1, 1.2), bounce: 0.15)
         return ZStack(alignment: .bottomLeading) {
             Group {
                 if let url {
@@ -829,31 +776,10 @@ struct DemoPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
-                if kind == .screen { ReadingLight(progress: Ease.inOutCubic(Ease.progress(since, 0.1, 1.5)), accent: accent) }
-            }
             .clipShape(screen)
             if !moments.isEmpty { caption(index: index, since: since).padding(14) }
-            if ok {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(accent)
-                    .background(Circle().fill(Sea.ink).padding(3))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                    .padding(14)
-                    .transition(.scale)
-            }
         }
-        .overlay { Rim(shape: screen, strength: 1.1).allowsHitTesting(false) }
-        .shadow(color: accent.opacity(0.22), radius: 46)
-        .shadow(color: Color.black.opacity(0.45), radius: 30, y: 16)
-        .background {
-            // the screen's light: it is part of this view, so it arrives, scales and leaves with the screen (behind the
-            // shadows, which belong to the screen alone)
-            GeometryReader { g in
-                ScreenGlow(square: kind != .screen, t: t, screen: g.size)
-                    .padding(-220)
-            }
-        }
-        .scaleEffect(0.94 + 0.06 * enter)
+        .overlay(screen.strokeBorder(.white.opacity(0.12)))
     }
 
     /// What Pip is doing in the clip right now, in a glass chip; it changes with the clip's moment.
@@ -1036,7 +962,7 @@ struct LookScene: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Make \(AssistantName.clean(name)) yours", t: t, size: 52)
+            Statement(text: "Make \(AssistantName.clean(name)) yours", t: t, size: 40)
             Lead(text: "Pick a look and a name. Neither changes what it can do", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 34) {
@@ -1057,8 +983,6 @@ struct LookScene: View {
                             .frame(width: 190, height: 190)
                             .modifier(GlassPane(shape: Circle(), clear: true, rim: picked ? 1.3 : 0.8))
                             .scaleEffect(picked ? 1.04 : 0.96)
-                            .shadow(color: picked ? look.accent.opacity(0.5) : .clear, radius: 26)
-                            .offset(y: sin(t * 1.3 + Double(index) * 2) * 4)
                             Text(look.title).font(StageFont.body(14, picked ? .semibold : .regular))
                                 .foregroundStyle(picked ? .white : Sea.soft)
                         }
@@ -1087,7 +1011,7 @@ struct LookScene: View {
             Privacy(text: "Change both any time in Settings").padding(.top, 14).rise(t, 0.5)
             Spacer()
             HStack {
-                Button("Back") { model.go(.hands) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
+                Button("Back") { model.go(model.demo ? .brain : .hands) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Continue") { model.go(.shortcut) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
             }
@@ -1116,7 +1040,7 @@ struct ShortcutScene: View {
         }
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Your shortcut to \(AssistantName.current)", t: t, size: 52)
+            Statement(text: "Your shortcut to \(AssistantName.current)", t: t, size: 40)
             Lead(text: "Show or hide \(AssistantName.current) from anywhere. Try it now", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 18) {
@@ -1130,16 +1054,8 @@ struct ShortcutScene: View {
                     .glass(30)
                     .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous)
                         .strokeBorder(model.shortcutTried ? accent : .clear, lineWidth: 2))
-                    .shadow(color: model.shortcutTried ? accent.opacity(0.5) : .clear, radius: 24)
-                    .offset(y: sin(t * 1.1 + Double(index) * 1.6) * 5)
                     .rise(t, 0.3 + Double(index) * 0.1, duration: 0.7)
                 }
-            }
-            .background {
-                // glass tiles under the keys, on the keys' own pitch: they come and go with this row
-                KeyTilesGlow(keys: keys.count, pitch: 168, t: t)
-                    .frame(width: 1120, height: 720)
-                    .opacity(Ease.outCubic(Ease.progress(t, 0.1, 0.7)))
             }
             Group {
                 if model.shortcutTried {
@@ -1163,8 +1079,7 @@ struct ShortcutScene: View {
     }
 }
 
-/// The first task, for real: Pip listens and the composer takes typing. What is said or typed here runs as soon as
-/// the window has flown home, on the real desktop.
+/// A first request stays editable until the user explicitly runs it.
 struct FirstScene: View {
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
@@ -1175,14 +1090,16 @@ struct FirstScene: View {
     @Environment(\.stageFilm) private var film
     @State private var typed = ""
 
-    static let ideas = ["Open Calculator and work out 18% of 64", "Make a note that says hello", "What is on my screen?"]
+    static let ideas = ["Open Calculator", "Open Notes", "What is on my screen?"]
 
     var body: some View {
-        let speaking = !state.transcript.isEmpty
+        let voice = model.granted[.microphone] == true
+        let speaking = voice && !state.transcript.isEmpty && typed.isEmpty
+        let draft = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Ask \(AssistantName.current) to do something", t: t, size: 52)
-            Lead(text: "Say it or type it, \(AssistantName.current) starts right away", t: t).padding(.top, 12)
+            Statement(text: model.demo ? "Try the sample desktop" : "Your first request", t: t, size: 40)
+            Lead(text: voice ? "Speak, type or pick an example. Review it before you run it." : "Type a request or pick an example. You can edit it before it runs.", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 14) {
                 PipMascot(phase: speaking ? .listening : .idle, level: meter.level, size: 36, animated: !film, time: film ? t : nil)
@@ -1194,32 +1111,28 @@ struct FirstScene: View {
                     } else {
                         TextField("Ask \(AssistantName.current) anything…", text: $typed)
                             .textFieldStyle(.plain).font(StageFont.body(17)).foregroundStyle(.white)
-                            .onSubmit { if !typed.trimmingCharacters(in: .whitespaces).isEmpty { finish(typed) } }
+                            .onSubmit { if !draft.isEmpty { finish(draft) } }
                     }
                 }
                 Spacer(minLength: 8)
-                Levels(level: meter.level, accent: accent)
-                Image(systemName: "mic.fill").font(.system(size: 16)).foregroundStyle(accent)
-                    .anchorPreference(key: GuideTargets.self, value: .bounds) { ["mic": $0] }
+                if voice { Levels(level: meter.level, accent: accent) }
+                Image(systemName: voice ? "mic.fill" : "keyboard").font(.system(size: 16)).foregroundStyle(accent)
             }
             .padding(.leading, 14).padding(.trailing, 22)
             .frame(width: 640, height: 66)
             .glass(33)
             .overlay(Capsule().strokeBorder(accent.opacity(speaking ? 0.8 : 0.35), lineWidth: speaking ? 2 : 1))
-            .shadow(color: accent.opacity(speaking ? 0.45 : 0.15), radius: speaking ? 28 : 18)
             .rise(t, 0.28)
             HStack(spacing: 10) {
                 ForEach(Array(Self.ideas.enumerated()), id: \.offset) { index, idea in
-                    Button { finish(idea) } label: {
+                    Button { typed = idea } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: "sparkle").font(.system(size: 11)).foregroundStyle(accent)
                             Text(idea).font(StageFont.body(13)).foregroundStyle(.white)
                         }
                         .padding(.horizontal, 14)
                         .frame(height: 36)
                         .glass(18)
                         .contentShape(Capsule())
-                        .anchorPreference(key: GuideTargets.self, value: .bounds) { index == 0 ? ["idea": $0] : [:] }
                     }
                     .buttonStyle(.plain)
                     .rise(t, 0.38 + Double(index) * 0.07)
@@ -1227,7 +1140,7 @@ struct FirstScene: View {
             }
             .padding(.top, 20)
             VStack(spacing: 6) {
-                Text("\(AssistantName.current) listens all the time. When other people are around, start with “\(AssistantName.current)”")
+                Text(model.demo ? "Demo mode leaves your apps untouched." : (voice ? "When others are talking, start with “\(AssistantName.current)”." : "Use ⌘D to type a request from the menu bar widget."))
                     .font(StageFont.small(13)).foregroundStyle(Sea.soft)
                 Privacy(text: "Esc twice stops \(AssistantName.current) at any moment")
             }
@@ -1237,34 +1150,31 @@ struct FirstScene: View {
             HStack {
                 Button("Back") { model.go(.shortcut) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Finish") { finish(nil) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                if !draft.isEmpty {
+                    Button("Finish without running") { finish(nil) }.buttonStyle(TextLink()).padding(.trailing, 16)
+                }
+                Button(draft.isEmpty ? "Finish" : (model.demo ? "Run demo" : "Run request")) {
+                    finish(draft.isEmpty ? nil : draft)
+                }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                    .disabled(!draft.isEmpty && !state.connected)
             }
             .padding(.horizontal, 30).padding(.bottom, 26)
             .rise(t, 0.62)
         }
-        .overlayPreferenceValue(GuideTargets.self) { anchors in
-            // once, at the start: Pip's hand shows the two ways in, an idea to tap and the microphone
-            GeometryReader { g in
-                GuideCursor(t: t, idea: anchors["idea"].map { g[$0] }, mic: anchors["mic"].map { g[$0] }, size: g.size)
-                    .opacity(speaking || !typed.isEmpty ? 0 : 1)
-            }
-            .allowsHitTesting(false)
-        }
         .onAppear {
-            guard !film else { return }
+            guard !film, voice, model.step == .first else { return }
             model.listeningSince = Date()
             actions.listen()
         }
 
         .onChange(of: state.onboardingHeard) { _, heard in
-            // said out loud while this scene is up: that is the first task
-            let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !words.isEmpty { finish(words) }
+            guard model.step == .first, voice, typed.isEmpty else { return }
+            typed = heard.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
     private func finish(_ task: String?) {
-        guard model.finishingAt == nil else { return }
+        guard model.finishingAt == nil, model.step == .first, task == nil || state.connected else { return }
         model.firstTask = task
         model.finishingAt = Date()
         actions.finishing()
@@ -1349,6 +1259,7 @@ final class OnboardingWindow {
             window.contentView = NSHostingView(rootView: StageRoot(model: model, stage: stage))
             self.window = window
         }
+        window?.hasShadow = true
         window?.setFrame(homeFrame, display: true)
         window?.alphaValue = 0
         state.onboarding = true
