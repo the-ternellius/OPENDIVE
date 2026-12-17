@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Pip's looks. Classic is the original droplet diver; Emblem is the calm, Marathon-style one: a flat droplet
@@ -17,19 +18,40 @@ enum PipTheme: String, CaseIterable, Identifiable {
 
     struct Colors { let body, visor, accent, dim, tube, alert: Color }
 
+    /// The interface's active colour for this look: buttons, progress, marks. It is the mascot's own colour, so the
+    /// app and Pip read as one thing.
+    var accent: Color {
+        switch self {
+        case .classic: return Color(hex: 0xFF7878)  // Pip's coral
+        case .shell: return Color(hex: 0xE4E7E0)    // the bone of the shell
+        case .coral: return Color(hex: 0xE08B6D)
+        }
+    }
+
+    static var current: PipTheme { PipTheme(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .classic }
+
     var emblemColors: Colors {
         switch self {
         case .coral:
-            return Colors(body: Color(hex: 0xE08B6D), visor: Color(hex: 0x1A2233), accent: Color(hex: 0xB4D453),
+            return Colors(body: Color(hex: 0xE08B6D), visor: Color(hex: 0x1A2233), accent: Color(hex: 0xE4E7E0),
                           dim: Color(hex: 0x3E4A5E), tube: Color(hex: 0x1A2233), alert: Color(hex: 0xF2B8A4))
         default:
-            return Colors(body: Color(hex: 0xE4E7E0), visor: Color(hex: 0x121412), accent: Color(hex: 0xB4D453),
-                          dim: Color(hex: 0x3A4038), tube: Color(hex: 0xE08B6D), alert: Color(hex: 0xE08B6D))
+            return Colors(body: Color(hex: 0xE4E7E0), visor: Color(hex: 0x121412), accent: Color(hex: 0xE08B6D),
+                          dim: Color(hex: 0x3A4038), tube: Color(hex: 0xE08B6D), alert: Color(hex: 0xF2B8A4))
         }
     }
 }
 
 extension Color {
+    /// `self` blended toward `other` by `p` (0…1), in sRGB.
+    func mix(_ other: Color, _ p: Double) -> Color {
+        guard let a = NSColor(self).usingColorSpace(.sRGB), let b = NSColor(other).usingColorSpace(.sRGB) else { return other }
+        let p = min(1, max(0, p))
+        return Color(.sRGB, red: a.redComponent + (b.redComponent - a.redComponent) * p,
+                     green: a.greenComponent + (b.greenComponent - a.greenComponent) * p,
+                     blue: a.blueComponent + (b.blueComponent - a.blueComponent) * p, opacity: 1)
+    }
+
     init(hex: UInt32, opacity: Double = 1) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
                   blue: Double(hex & 0xFF) / 255, opacity: opacity)

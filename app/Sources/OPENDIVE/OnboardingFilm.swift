@@ -46,9 +46,12 @@ enum OnboardingFilm {
             if t > 0.6 { model.asked.insert(.accessibility) } else { model.asked.remove(.accessibility) }
             model.granted[.accessibility] = t > 1.5
         },
-        Shot(step: .look, seconds: 3.4) { _, _, t in
-            UserDefaults.standard.set(t < 1.1 ? PipTheme.classic.rawValue : (t < 2.3 ? PipTheme.coral.rawValue : PipTheme.shell.rawValue),
-                                      forKey: PipTheme.key)
+        Shot(step: .look, seconds: 3.6) { model, _, t in
+            // classic → coral at 1.1 s → shell at 2.3 s; the accent blends over 0.45 s after each pick
+            let (from, now, at): (PipTheme, PipTheme, Double) = t < 1.1 ? (.classic, .classic, -9) : (t < 2.3 ? (.classic, .coral, 1.1) : (.coral, .shell, 2.3))
+            UserDefaults.standard.set(now.rawValue, forKey: PipTheme.key)
+            model.themeFrom = from
+            model.themeChangedAt = at < 0 ? nil : Date().addingTimeInterval(-(t - at))
         },
         Shot(step: .shortcut, seconds: 2.8) { model, _, t in model.shortcutTried = t > 1.5 },
         Shot(step: .first, seconds: 3.4) { model, _, t in model.finishingAt = t > 2.0 ? Date() : nil },
@@ -102,6 +105,7 @@ enum OnboardingFilm {
     static func film(to folder: URL, fps: Double = 30) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         preservingTheme {
+            UserDefaults.standard.set(PipTheme.classic.rawValue, forKey: PipTheme.key)  // the film starts classic
             var index = 0
             var previous: OnboardingStep?
             for shot in script {
@@ -123,6 +127,7 @@ enum OnboardingFilm {
     /// One still per scene, at the moment its scene has settled.
     static func stills(to folder: URL) {
         preservingTheme {
+            UserDefaults.standard.set(PipTheme.classic.rawValue, forKey: PipTheme.key)
             var previous: OnboardingStep?
             for shot in script {
                 let t = shot.step == .first ? 1.6 : shot.seconds - 0.2

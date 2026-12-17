@@ -91,6 +91,8 @@ final class OnboardingModel: ObservableObject {
     @Published var latency: Int?
     @Published var listeningSince: Date?
     @Published var shortcutTried = false
+    @Published var themeFrom = PipTheme.classic
+    @Published var themeChangedAt: Date?
     @Published var granted: [PermissionKind: Bool] = [:]
     @Published var asked: Set<PermissionKind> = []
     @Published var selected = "claude"

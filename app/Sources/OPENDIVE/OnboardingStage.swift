@@ -12,8 +12,17 @@ enum Ink {
     static let rule = Color(hex: 0x2A2E2A)
     static let text = Color(hex: 0xE4E7E0)
     static let muted = Color(hex: 0x9DA49C)
-    static let lime = Color(hex: 0xB4D453)
     static let coral = Color(hex: 0xE08B6D)
+}
+
+private struct StageAccentKey: EnvironmentKey { static let defaultValue = PipTheme.classic.accent }
+
+extension EnvironmentValues {
+    /// The stage's active colour: the chosen Pip's colour, blended over 0.45 s when the look changes.
+    var stageAccent: Color {
+        get { self[StageAccentKey.self] }
+        set { self[StageAccentKey.self] = newValue }
+    }
 }
 
 enum StageFont {
@@ -75,6 +84,7 @@ struct PrimaryStyle: ButtonStyle {
 }
 
 private struct PrimaryLabel: View {
+    @Environment(\.stageAccent) private var accent
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var enabled
 
@@ -86,7 +96,7 @@ private struct PrimaryLabel: View {
             .foregroundStyle(Ink.bg)
             .padding(.horizontal, 20)
             .frame(height: 42)
-            .background(Ink.lime.opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.3))
+            .background(accent.opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.3))
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
         }
 }
@@ -162,6 +172,13 @@ struct OnboardingStage: View {
 
     private var film: Bool { frame != nil }
 
+    /// The chosen look's colour; right after a change it blends from the previous look's.
+    private var accent: Color {
+        let now = PipTheme(rawValue: themeRaw) ?? .classic
+        guard let at = model.themeChangedAt else { return now.accent }
+        return model.themeFrom.accent.mix(now.accent, Ease.inOutCubic(Ease.progress(Date().timeIntervalSince(at), 0, 0.45)))
+    }
+
     private func stage(t: Double, finale: Double?) -> some View {
         let fade = finale.map { 1 - Ease.inOutCubic(Ease.progress($0, 0.35, 0.5)) } ?? 1
         return ZStack {
@@ -169,7 +186,7 @@ struct OnboardingStage: View {
             ZStack {
                 Ink.bg.opacity(0.78)
                 Aurora(t: (finale ?? 0) + t * 0.6 + Double(model.step.rawValue) * 3,
-                       colors: [Ink.lime.opacity(0.10), Ink.coral.opacity(0.08), Color(hex: 0x2F45C8).opacity(0.07)],
+                       colors: [accent.opacity(0.10), Ink.coral.opacity(0.08), Color(hex: 0x2F45C8).opacity(0.07)],
                        base: .clear, intensity: 0.8)
             }
             .opacity(Ease.outCubic(Ease.progress(model.step == .wake ? t : 1, 0, 0.6)) * fade)
@@ -188,6 +205,7 @@ struct OnboardingStage: View {
                 card(t: t, finale: finale)
             }
         }
+        .environment(\.stageAccent, accent)
     }
 
     // MARK: card
@@ -237,11 +255,11 @@ struct OnboardingStage: View {
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Ink.rule)
                         if i < current {
-                            Rectangle().fill(Ink.lime)
+                            Rectangle().fill(accent)
                         } else if i == current {
                             // the current segment fills in four steps: the one digital tic
                             let p = (Ease.progress(t, 0.1, 0.4) * 4).rounded(.down) / 4
-                            Rectangle().fill(Ink.lime).frame(width: g.size.width * p)
+                            Rectangle().fill(accent).frame(width: g.size.width * p)
                         }
                     }
                 }
@@ -391,6 +409,7 @@ struct Privacy: View {
 
 struct WakeScene: View {
     @ObservedObject var model: OnboardingModel
+    @Environment(\.stageAccent) private var accent
     var t: Double
     var film: Bool
     var primary: () -> Void
@@ -433,6 +452,7 @@ struct WakeScene: View {
 }
 
 struct EarsScene: View {
+    @Environment(\.stageAccent) private var accent
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
     @ObservedObject var meter: AudioMeter
@@ -462,8 +482,8 @@ struct EarsScene: View {
                         }
                         if !heard.isEmpty {
                             HStack(spacing: 8) {
-                                Rectangle().fill(Ink.lime).frame(width: 8, height: 8)
-                                MonoLabel(text: "Pip heard you", color: Ink.lime)
+                                Rectangle().fill(accent).frame(width: 8, height: 8)
+                                MonoLabel(text: "Pip heard you", color: accent)
                             }
                         }
                     }
@@ -505,6 +525,7 @@ struct EarsScene: View {
 }
 
 struct BrainScene: View {
+    @Environment(\.stageAccent) private var accent
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
     var actions: OnboardingActions
@@ -556,9 +577,9 @@ struct BrainScene: View {
                         Shimmer(text: "Checking the key with a real request…", t: t)
                     } else if let check, check.ok == true || model.brainReady {
                         HStack(spacing: 8) {
-                            Rectangle().fill(Ink.lime).frame(width: 8, height: 8)
+                            Rectangle().fill(accent).frame(width: 8, height: 8)
                             Text("Works\(model.latency.map { " · answered in \($0) ms" } ?? "")")
-                                .font(StageFont.body(13)).foregroundStyle(Ink.lime)
+                                .font(StageFont.body(13)).foregroundStyle(accent)
                         }
                     } else if let check, check.ok == false {
                         Text(check.detail).font(StageFont.body(13)).foregroundStyle(Ink.coral).lineLimit(2)
@@ -619,8 +640,8 @@ struct BrainScene: View {
     private func row(title: String, note: String, picked: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Rectangle().fill(picked ? Ink.lime : Color.clear).frame(width: 8, height: 8)
-                    .overlay(Rectangle().stroke(picked ? Ink.lime : Ink.muted.opacity(0.6), lineWidth: 1))
+                Rectangle().fill(picked ? accent : Color.clear).frame(width: 8, height: 8)
+                    .overlay(Rectangle().stroke(picked ? accent : Ink.muted.opacity(0.6), lineWidth: 1))
                 Text(title).font(StageFont.body(14, picked ? .semibold : .regular)).foregroundStyle(Ink.text)
                 Spacer()
                 Text(note).font(StageFont.body(12)).foregroundStyle(Ink.muted)
@@ -654,6 +675,7 @@ struct BrainScene: View {
 }
 
 struct PermissionScene: View {
+    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
     var kind: PermissionKind
     var t: Double
@@ -685,8 +707,8 @@ struct PermissionScene: View {
                 Spacer()
                 if ok {
                     HStack(spacing: 8) {
-                        Rectangle().fill(Ink.lime).frame(width: 8, height: 8)
-                        MonoLabel(text: "Allowed", color: Ink.lime)
+                        Rectangle().fill(accent).frame(width: 8, height: 8)
+                        MonoLabel(text: "Allowed", color: accent)
                     }
                 } else {
                     Shimmer(text: model.asked.contains(kind) ? "Waiting for System Settings…" : "Not allowed yet", t: t,
@@ -726,6 +748,7 @@ struct PermissionScene: View {
 }
 
 struct LookScene: View {
+    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
     var t: Double
     @Binding var theme: String
@@ -738,7 +761,12 @@ struct LookScene: View {
             Spacer(minLength: 20)
             HStack(spacing: 10) {
                 ForEach(Array(PipTheme.allCases.enumerated()), id: \.element) { index, look in
-                    Button { theme = look.rawValue } label: {
+                    Button {
+                        guard theme != look.rawValue else { return }
+                        model.themeFrom = PipTheme(rawValue: theme) ?? .classic
+                        model.themeChangedAt = Date()
+                        theme = look.rawValue
+                    } label: {
                         VStack(spacing: 12) {
                             PipMascot(phase: .idle, size: 72, animated: false, time: 0.3, theme: look)
                             Text(look.title).font(StageFont.body(12, .medium)).foregroundStyle(Ink.text)
@@ -746,7 +774,7 @@ struct LookScene: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 138)
                         .background(theme == look.rawValue ? Ink.raised : Ink.surface)
-                        .overlay(Rectangle().stroke(theme == look.rawValue ? Ink.lime : Ink.rule, lineWidth: 1))
+                        .overlay(Rectangle().stroke(theme == look.rawValue ? accent : Ink.rule, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -767,6 +795,7 @@ struct LookScene: View {
 }
 
 struct ShortcutScene: View {
+    @Environment(\.stageAccent) private var accent
     static let names = ["⌃": "control", "⌥": "option", "⌘": "command", "⇧": "shift", "⇪": "caps"]
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
@@ -795,7 +824,7 @@ struct ShortcutScene: View {
                         .padding(.horizontal, key.count > 1 ? 26 : 0)
                         .frame(minWidth: 84, minHeight: 84)
                         .background(Ink.surface)
-                        .overlay(Rectangle().stroke(model.shortcutTried ? Ink.lime : Ink.rule, lineWidth: 1))
+                        .overlay(Rectangle().stroke(model.shortcutTried ? accent : Ink.rule, lineWidth: 1))
                         .rise(t, 0.24 + Double(index) * 0.07)
                 }
             }
@@ -803,8 +832,8 @@ struct ShortcutScene: View {
             Group {
                 if model.shortcutTried {
                     HStack(spacing: 8) {
-                        Rectangle().fill(Ink.lime).frame(width: 8, height: 8)
-                        Text("That's it").font(StageFont.body(14)).foregroundStyle(Ink.lime)
+                        Rectangle().fill(accent).frame(width: 8, height: 8)
+                        Text("That's it").font(StageFont.body(14)).foregroundStyle(accent)
                     }
                 } else {
                     Shimmer(text: "Press \(state.shortcut) twice", t: t, font: StageFont.body(14))
@@ -824,6 +853,7 @@ struct ShortcutScene: View {
 }
 
 struct FirstScene: View {
+    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
     @ObservedObject var state: AppState
     var actions: OnboardingActions
@@ -840,7 +870,7 @@ struct FirstScene: View {
                 ForEach(Array(Self.ideas.enumerated()), id: \.offset) { index, idea in
                     Button { finish(idea) } label: {
                         HStack(spacing: 12) {
-                            Text("“").font(StageFont.display(20)).foregroundStyle(Ink.lime)
+                            Text("“").font(StageFont.display(20)).foregroundStyle(accent)
                             Text(idea).font(StageFont.body(15)).foregroundStyle(Ink.text)
                             Spacer()
                             Text("↗").font(StageFont.mono(12)).foregroundStyle(Ink.muted)
