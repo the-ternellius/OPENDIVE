@@ -57,6 +57,52 @@ enum Snapshots {
         .environment(\.colorScheme, .dark)
     }
 
+    /// The installer's window (660 × 420 points): the night sea, the name, and a pale glass shelf that holds Peep's
+    /// icon (x 170) and Applications (x 490), both at y 226 as scripts/dmg-settings.py places them. The shelf is light
+    /// on purpose: Finder draws icon names in black in any window with a background picture, even in Dark Mode.
+    static func dmgBackground() -> some View {
+        let accent = Color(red: 0.86, green: 0.33, blue: 0.36)
+        return ZStack {
+            DeepSeaView(time: 5, camera: SeaCamera(x: 0.05, y: 0.70, zoom: 1.35, turn: 0.0, glow: 0.75,
+                                                   focus: [0, -0.25, 0.6, 0.2], calm: 0.7),
+                        accent: PipTheme.classic.accent)
+            VStack(spacing: 6) {
+                Text("OpenPeeP").font(.system(size: 30, weight: .regular, design: .serif)).foregroundStyle(.white)
+                Text("Drag Peep to Applications").font(.system(size: 14, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+            }
+            .position(x: 330, y: 62)
+            // the shelf: frosted glass over the sea
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.95, green: 0.97, blue: 0.99).opacity(0.94),
+                                              Color(red: 0.86, green: 0.91, blue: 0.96).opacity(0.90)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [.white, .white.opacity(0.35)], startPoint: .top, endPoint: .bottom),
+                                  lineWidth: 1.2))
+                .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+                .frame(width: 540, height: 196)
+                .position(x: 330, y: 236)
+            // the way from the app to the Applications folder
+            Path { path in
+                path.move(to: CGPoint(x: 262, y: 226))
+                path.addLine(to: CGPoint(x: 396, y: 226))
+            }
+            .stroke(accent.opacity(0.8), style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [2, 9]))
+            Path { path in
+                path.move(to: CGPoint(x: 390, y: 218))
+                path.addLine(to: CGPoint(x: 400, y: 226))
+                path.addLine(to: CGPoint(x: 390, y: 234))
+            }
+            .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+            Text("First open: System Settings → Privacy & Security → Open Anyway")
+                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
+                .shadow(color: .black.opacity(0.9), radius: 4)
+                .position(x: 330, y: 382)
+        }
+        .frame(width: 660, height: 420)
+        .environment(\.colorScheme, .dark)
+    }
+
     static func menuBarIcon() -> NSImage? {
         let image = render(PipMascot(phase: .listening, size: 18, animated: false, time: 0.3), scale: 2)
         image?.size = NSSize(width: 18, height: 18)
@@ -151,6 +197,8 @@ enum Snapshots {
         write(render(overlay), to: folder.appendingPathComponent("overlay.png"))
         write(appIcon(scale: 1), to: folder.appendingPathComponent("app-icon.png"))
         write(render(socialCard(), scale: 1), to: folder.appendingPathComponent("og.png"))
+        write(render(dmgBackground(), scale: 1), to: folder.appendingPathComponent("dmg-background.png"))
+        write(render(dmgBackground(), scale: 2), to: folder.appendingPathComponent("dmg-background@2x.png"))
         writeSettings(to: folder.appendingPathComponent("settings.png"))
         OnboardingFilm.stills(to: folder)
         // the widget's Pip, alive: listening with rings, the "that's for me" hop, answering

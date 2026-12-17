@@ -81,7 +81,17 @@ Base MacBook with Apple M3 (16 GB), brain Claude Haiku 5.5, timed from the end o
 
 How: [docs/SPEED.md](docs/SPEED.md). Skydive's own timings, measured from stream recordings: [docs/SKYDIVE_TIMING.md](docs/SKYDIVE_TIMING.md).
 
-## Quick start
+## Install
+
+Build the installer and open it:
+
+```bash
+./scripts/build-dmg.sh   # → build/OpenPeeP-<version>.dmg, about 40 MB
+```
+
+Drag Peep to Applications. The brain is inside the app, so the Mac needs no Python, uv or Terminal. The installer is not notarized by Apple, so the first open goes through **System Settings → Privacy & Security → Open Anyway**. You can check the file against `build/SHA256SUMS`. The fast speech recognizer (`scripts/setup-asr.sh`, GPL) and the Dexter-1 hands are optional extras; Apple's recognizer works without them.
+
+## Quick start from source
 
 ```bash
 ./scripts/setup.sh   # harness + OPENDIVE.app

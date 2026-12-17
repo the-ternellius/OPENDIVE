@@ -26,6 +26,8 @@ dependencies = [
     "openai>=1.60",
     "websockets>=16.0,<17",
     "pillow>=10",
+    "numpy>=1.26",  # the shared-memory frame buffer (frame_share.py)
+    "keyring>=25",  # API keys live in the macOS Keychain (brains.py)
     "pyobjc-framework-Cocoa>=12.0,<13; sys_platform == 'darwin'",
     "pyobjc-framework-Quartz>=12.0,<13; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=12.0,<13; sys_platform == 'darwin'",

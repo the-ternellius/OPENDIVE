@@ -1,0 +1,58 @@
+#!/bin/zsh
+# Builds build/OpenPeeP-<version>.dmg: the app with its brain inside, so a Mac needs no Python, uv or Terminal.
+#   - a standalone CPython 3.12 (python-build-standalone, the one uv installs) in Contents/Resources/runtime
+#   - the harness and its runtime libraries in Contents/Resources/site
+#   - signed ad-hoc: a public build carries no personal certificate (and without a Developer ID it cannot be
+#     notarized anyway, so the first open goes through System Settings → Privacy & Security → Open Anyway)
+# Optional parts stay out and come on demand: the fast speech recognizer (GPL, scripts/setup-asr.sh; Apple's
+# recognizer works without it) and the Dexter-1 hands server.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/harness/pyproject.toml" | head -1)"
+STAGE="$ROOT/build/dmg"
+APP="$STAGE/OpenPeeP.app"
+DMG="$ROOT/build/OpenPeeP-$VERSION.dmg"
+PYVER="3.12"
+
+# 1. the app itself (the developer build keeps its own signature; only this copy is re-signed ad-hoc in step 4)
+"$ROOT/scripts/build-app.sh"
+rm -rf "$STAGE"; mkdir -p "$STAGE"
+cp -R "$ROOT/build/OPENDIVE.app" "$APP"
+/usr/libexec/PlistBuddy -c "Delete :OPENDIVEHarnessPath" "$APP/Contents/Info.plist"  # no source tree on other Macs
+RES="$APP/Contents/Resources"
+
+# 2. a standalone Python
+uv python install "$PYVER" > /dev/null
+PYBIN="$(uv python find --managed-python "$PYVER")"
+PYHOME="$(cd "$(dirname "$PYBIN")/.." && pwd)"
+mkdir -p "$RES/runtime"
+rsync -a --exclude 'lib/python3.*/test' --exclude 'lib/python3.*/idlelib' --exclude 'lib/python3.*/tkinter' \
+  --exclude 'lib/python3.*/turtledemo' --exclude 'lib/python3.*/ensurepip' --exclude 'lib/python3.*/lib2to3' \
+  --exclude 'lib/tcl*' --exclude 'lib/tk*' --exclude 'lib/itcl*' --exclude 'lib/thread*' --exclude 'include' \
+  --exclude 'share' --exclude '__pycache__' --exclude 'bin/idle*' --exclude 'bin/pydoc*' --exclude 'bin/2to3*' \
+  "$PYHOME/" "$RES/runtime/"
+[[ -x "$RES/runtime/bin/python3" ]] || ln -s "python$PYVER" "$RES/runtime/bin/python3"
+
+# 3. the harness and its runtime libraries (no dev tools, no optional groups)
+uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" "$ROOT/harness"
+find "$RES/site" -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} +
+rm -rf "$RES/site/bin"
+"$RES/runtime/bin/python3" -c "import sys; sys.path.insert(0, '$RES/site'); import opendive.server, opendive.planner; print('brain imports fine')"
+
+# 4. sign every Mach-O inside, then the app (ad-hoc)
+find "$RES/runtime" "$RES/site" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
+  while IFS= read -r -d '' f; do
+    if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign - "$f" > /dev/null 2>&1; fi
+  done
+codesign --force --deep --sign - "$APP" > /dev/null
+codesign --verify --deep --strict "$APP" && echo "signature ok (ad-hoc)"
+
+# 5. the installer window, drawn by the app
+"$APP/Contents/MacOS/OPENDIVE" --snapshot "$STAGE/art" > /dev/null
+tiffutil -cathidpicheck "$STAGE/art/dmg-background.png" "$STAGE/art/dmg-background@2x.png" -out "$STAGE/background.tiff" > /dev/null
+rm -f "$DMG"
+uvx --from 'dmgbuild==1.6.5' dmgbuild -s "$ROOT/scripts/dmg-settings.py" \
+  -D app="$APP" -D background="$STAGE/background.tiff" -D icon="$RES/AppIcon.icns" "OpenPeeP" "$DMG"
+(cd "$ROOT/build" && shasum -a 256 "$(basename "$DMG")" > SHA256SUMS)
+echo "Built $DMG ($(du -h "$DMG" | cut -f1)); $(cat "$ROOT/build/SHA256SUMS")"
