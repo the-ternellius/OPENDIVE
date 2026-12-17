@@ -539,6 +539,9 @@ class LinkServer:
                     asyncio.create_task(self.agent.speculate(text, pause=bool(message.get("pause"))))
             case "prewarm":
                 asyncio.create_task(self.agent.prewarm())
+            case "attention":  # the user turned to Pip: setup just finished, or the shortcut showed it
+                with contextlib.suppress(TypeError, ValueError):
+                    self.agent.attend(str(message.get("reason") or ""), float(message.get("seconds") or 30))
             case "confirm":
                 future = self.pending.get(str(message.get("id")))
                 if future is not None and not future.done():

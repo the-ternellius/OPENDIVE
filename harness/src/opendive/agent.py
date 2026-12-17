@@ -622,6 +622,8 @@ class Agent:
         # user's next words are most likely the answer. Taken as a new request on their own, they read as chatter
         # and were ignored ("Not for me?"), and Pip asked again
         self.asked: tuple[str, str, float] | None = None
+        # the user just opened Pip or finished setup: the next words are for Pip (why, since when, until when)
+        self.attention: tuple[str, float, float] | None = None
         self.progress: str | None = None  # the planner's checklist of the current (or last) long task
         self.progress_at = 0.0
         self.progress_app: str | None = None  # the app that checklist's work is in
@@ -741,6 +743,11 @@ class Agent:
             tail += (f'\n\nYou asked the user {ago:.0f} s ago: "{asked}" (after their request "{request}"). If these '
                      "words answer it, use them to finish that request; if they are a new request, do that. Either way "
                      "they are meant for you: never ignore them.")
+        attending = self._attending() if source == "voice" else None
+        if attending is not None:
+            reason, ago = attending
+            tail += (f"\n\nThe user {reason} {ago:.0f} s ago and is now talking to you: these words are meant for you, "
+                     "never ignore them. A greeting or a question gets one short spoken reply; a request, its steps.")
         if final and source == "voice":
             tail += "\n\nThe user has stopped talking: these words are the whole request, not a cut-off sentence."
         elif pause and source == "voice":
@@ -753,6 +760,23 @@ class Agent:
             tail += ("\n\nSpotlight is open now, waiting for a query: you opened it for the user's last words. "
                      'Words to find go into it: {"do":"spotlight","query":"…"} (not the browser).')
         return Turn("user", head + tail, ctx.image, head=len(head) if PREFIX_CACHE else None, previews=ctx.previews)
+
+    def attend(self, reason: str, seconds: float) -> None:
+        """The user turned to Pip (finished setup, pressed the shortcut): the next voice words are meant for Pip,
+        whoever they seem to be said to. The room-talk mode ends, and the planner is told not to ignore them."""
+        now = time.monotonic()
+        self.attention = (reason.strip()[:120] or "turned to you", now, now + max(1.0, min(seconds, 600.0)))
+        self.chatter_streak = 0
+        self.last_accepted_at = now
+
+    def _attending(self) -> tuple[str, float] | None:
+        if self.attention is None:
+            return None
+        reason, since, until = self.attention
+        if time.monotonic() > until:
+            self.attention = None
+            return None
+        return reason, time.monotonic() - since
 
     def _open_question(self) -> tuple[str, str, float] | None:
         if self.asked is None:
@@ -1281,6 +1305,8 @@ class Agent:
             state, summary = "error", privacy.redact(f"{type(error).__name__}: {error}")
         finally:
             if state != "ignored":
+                if source == "voice":
+                    self.attention = None
                 self.chatter_streak = 0
                 self.last_accepted_at = max(time.monotonic(), accepted_before)
                 record.outcome = record.outcome or summary

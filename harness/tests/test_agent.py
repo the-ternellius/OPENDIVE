@@ -2217,3 +2217,24 @@ async def test_typing_with_nothing_in_focus_goes_into_the_one_field_that_just_op
     desktop.paste_text = lambda text: pressed.append("PASTE")
     result = await agent.executor.run(parse_item({"do": "type", "text": "Team meeting Friday at 4pm"}), "Finder")
     assert result.ok and pressed == ["Create Quick Event"] and result.detail.startswith("typed")
+
+
+async def test_after_setup_or_the_shortcut_the_next_words_are_for_pip():
+    agent, desktop, planner, events, _ = make([['{"ignore":"chat"}'], ['{"ignore":"chat"}'],
+                                                ['{"title":"Hi"}', '{"say":"Yes, I hear you"}', '{"done":"ok"}'],
+                                                ['{"ignore":"chat"}']])
+    for phrase in ["we played that game all night", "and then the boss came back"]:
+        await agent.submit(phrase, "voice")
+        await agent.running
+    assert agent.chatting()
+    agent.attend("finished setting up Pip", 120)
+    assert not agent.chatting()  # the room-talk mode ends: Pip listens for real again
+    await agent.submit("hi, can you hear us?", "voice")
+    await agent.running
+    told = planner.seen_turns[2][-1].text
+    assert "never ignore them" in told and "finished setting up Pip" in told
+    assert agent.attention is None  # used up by the request that went through
+    await agent.submit("and then we went home", "voice")
+    await agent.running
+    told = planner.seen_turns[3][-1].text
+    assert "never ignore them" not in told  # later words are judged as usual

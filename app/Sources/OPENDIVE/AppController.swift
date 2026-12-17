@@ -128,6 +128,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         startOrStopVoice()
         if state.inputMode == .typing { panel.makeKey() }
         link.send(["type": "prewarm"])
+        // the user just brought Pip up: what they say next is for Pip, even "hi, can you hear us?"
+        link.send(["type": "attention", "reason": "just opened Pip", "seconds": 30])
     }
 
     private func hide() {
@@ -282,6 +284,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.state.connected = up
             if up {
+                if self.state.visible && !self.state.onboarding {  // Pip just started and is on screen: listen for real
+                    self.link.send(["type": "attention", "reason": "just started Pip", "seconds": 30])
+                }
                 // a (re)started harness remembers no drawings: show none, so nothing is left over from a past run
                 self.state.annotations.removeAll()
                 self.state.notes.removeAll()
@@ -566,6 +571,8 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.defaults.removeObject(forKey: OnboardingModel.stepKey)
                 self.onboardingWindow.close()
                 self.show()
+                // setup is over: the first words after it are for Pip, without having to say its name
+                self.link.send(["type": "attention", "reason": "just finished setting up Pip", "seconds": 120])
                 if let task {  // the first task runs once the stage is gone, so Pip sees the real desktop
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         self.link.send(["type": "task", "text": task, "source": "typed"])
