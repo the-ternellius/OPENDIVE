@@ -62,8 +62,8 @@ struct SeaCamera {
         case .ears: away(focus: [0, -0.18, 0.5, 0.24], calm: 0.6, glowA: [0, 0, 1, 0], spot: [0, 0.355, 0.95, 0])
         // the brain: a halftone field behind the glass panel, blue turning to Pip's colour
         case .brain: away(focus: [0, -0.32, 0.5, 0.12], calm: 0.5, glowA: [1, 0, 0, 0], spot: [0, 0.04, 1.25, 0])
-        // the eyes: an eclipse behind the demo screen
-        case .eyes: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 1, 0, 0], spot: [0.32, 0.0, 1.0, 0])
+        // the eyes: an eclipse in the shape of the demo screen, burning around its edge
+        case .eyes: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 1, 0, 0], spot: [0.315, 0.0, 1.0, 0])
         // the hands: a soft square of light behind the demo screen
         case .hands: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 0, 0, 1], spot: [0.32, 0.02, 1.0, 0])
         // the look: light rising from below, under the three Pips

@@ -128,26 +128,25 @@ static float3 dotsGlow(float2 q, float4 spot, float t, float3 accent) {
     return col * (dotMask * 1.5 * (0.25 + 0.75 * field) * shimmer + bloom);
 }
 
-/// An eclipse: a sphere dark at the top and lit from below (blue, sky, lavender, a warm base), a thin bright
-/// rim that burns warm all around and white along the top, and a halo outside it.
+/// An eclipse around the demo screen: a rounded rectangle the screen's shape, just outside its edge, with a thin rim
+/// that burns warm all round and white along the top, a halo that fades outward, and faint light inside it.
 static float3 orbGlow(float2 q, float4 spot, float t, float3 accent) {
     float2 p = (q - spot.xy) / spot.z;
-    const float R = 0.40;
-    float d = length(p);
-    float y = clamp(p.y / R, -1.0, 1.0);
-    float3 inner = mix(float3(0.015, 0.03, 0.08), float3(0.04, 0.30, 0.80), smoothstep(-0.55, 0.05, y));
-    inner = mix(inner, float3(0.45, 0.76, 1.00), smoothstep(0.05, 0.40, y));
-    inner = mix(inner, float3(0.90, 0.72, 0.95), smoothstep(0.40, 0.72, y));
-    inner = mix(inner, mix(float3(1.00, 0.60, 0.40), accent, 0.35), smoothstep(0.72, 1.00, y));
-    inner *= 0.55 + 0.45 * smoothstep(R, R * 0.35, d);
-    float inside = smoothstep(R + 0.006, R - 0.006, d);
-    float ring = exp(-pow((d - R) / 0.010, 2.0));
-    float halo = exp(-max(d - R, 0.0) / 0.075) * smoothstep(R - 0.02, R + 0.01, d);
-    float top = smoothstep(0.1, -0.95, y);
+    const float2 box = float2(0.432, 0.288);   // a little larger than the screen (0.41 × 0.266)
+    const float corner = 0.055;
+    float sd = sdRound(p, box, corner);
+    float y = clamp(p.y / box.y, -1.0, 1.0);
+    float top = smoothstep(0.15, -1.0, y);
     float3 warm = mix(float3(1.00, 0.48, 0.22), accent, 0.35);
     float3 rimCol = mix(warm, float3(1.00, 0.93, 0.86), top);
+    float ring = exp(-pow(sd / 0.006, 2.0));
+    float halo = exp(-max(sd, 0.0) / 0.07) * smoothstep(-0.02, 0.004, sd);
+    float wide = exp(-max(sd, 0.0) / 0.22) * smoothstep(-0.02, 0.01, sd);
+    // inside: the deep blue of the eclipse, lit from below, mostly hidden behind the screen
+    float3 inner = mix(float3(0.02, 0.05, 0.14), mix(float3(0.55, 0.45, 0.85), warm, 0.4), smoothstep(-0.2, 1.0, y));
+    float inside = smoothstep(0.004, -0.004, sd);
     float breathe = 0.92 + 0.08 * sin(t * 0.55);
-    return (inner * inside * 0.85 + rimCol * (ring * (0.55 + 1.3 * top) + halo * 0.45)) * breathe;
+    return (inner * inside * 0.45 + rimCol * (ring * (0.55 + 1.2 * top) + halo * 0.55) + warm * wide * 0.10) * breathe;
 }
 
 /// Light bars on a horizon: soft columns of colour rising from a bright line and mirrored below it, taller while
