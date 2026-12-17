@@ -16,6 +16,16 @@ fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
 cp "$BIN" "$APP/Contents/MacOS/OPENDIVE"
 
+# The night sea behind setup (app/Shaders/DeepSea.metal). With Xcode's Metal toolchain the shader is compiled here and
+# the prebuilt copy in app/Resources is refreshed; without it (`xcodebuild -downloadComponent MetalToolchain` adds
+# it) the prebuilt one is used.
+SHADER="$ROOT/app/Shaders/DeepSea.metal"
+PREBUILT="$ROOT/app/Resources/DeepSea.metallib"
+if [[ ! -f "$PREBUILT" || "$SHADER" -nt "$PREBUILT" ]] && xcrun -f metal > /dev/null 2>&1; then
+  xcrun metal -c "$SHADER" -o "$WORK/DeepSea.air" && xcrun metallib "$WORK/DeepSea.air" -o "$PREBUILT"
+fi
+if [[ -f "$PREBUILT" ]]; then cp "$PREBUILT" "$APP/Contents/Resources/DeepSea.metallib"; fi
+
 # Icon: Pip, rendered by the app itself
 "$BIN" --snapshot "$WORK/snapshots" > /dev/null
 ICONSET="$WORK/AppIcon.iconset"

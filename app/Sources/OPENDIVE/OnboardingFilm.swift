@@ -15,7 +15,7 @@ enum OnboardingFilm {
     }
 
     static let script: [Shot] = [
-        Shot(step: .wake, seconds: 3.4) { _, _, _ in },
+        Shot(step: .wake, seconds: 5.6) { _, _, _ in },
         Shot(step: .ears, seconds: 4.4) { model, state, t in
             model.granted[.microphone] = t > 1.0
             let words = ["Hi", "Pip,", "can", "you", "hear", "me?"]
@@ -54,7 +54,7 @@ enum OnboardingFilm {
             model.themeChangedAt = at < 0 ? nil : Date().addingTimeInterval(-(t - at))
         },
         Shot(step: .shortcut, seconds: 2.8) { model, _, t in model.shortcutTried = t > 1.5 },
-        Shot(step: .first, seconds: 3.9) { model, _, t in model.finishingAt = t > 2.0 ? Date() : nil },
+        Shot(step: .first, seconds: 6.6) { model, _, t in model.finishingAt = t > 4.7 ? Date() : nil },
     ]
 
     /// A stand-in desktop around the setup window: a soft wallpaper and the menu bar.
@@ -67,12 +67,13 @@ enum OnboardingFilm {
         .frame(width: size.width, height: size.height)
     }
 
-    static func frame(_ shot: Shot, previous: OnboardingStep?, t: Double, finale: Double?) -> some View {
+    static func frame(_ shot: Shot, previous: OnboardingStep?, t: Double, finale: Double?, sea: Double = 0) -> some View {
         let state = AppState()
         state.connected = true
         state.brains[0].model = "claude-haiku-5-5"
         let model = OnboardingModel(step: shot.step)
         model.previous = previous
+        model.moves = script.firstIndex { $0.step == shot.step } ?? 0
         shot.setup(model, state, t)
         let actions = OnboardingActions(checkBrain: { _, _, _ in }, useBrain: { _, _, _ in }, setDemo: { _ in },
                                         listen: {}, finish: { _ in }, later: {})
@@ -88,7 +89,7 @@ enum OnboardingFilm {
                     .offset(y: -(Double(size.height) / 2 - 66) * flight)
             } else {
                 OnboardingStage(state: state, model: model, meter: state.meter, actions: actions,
-                                frame: StageFrame(t: t, finale: finale))
+                                frame: StageFrame(t: t, finale: finale, sea: sea))
                     .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
             }
         }
@@ -117,17 +118,19 @@ enum OnboardingFilm {
             UserDefaults.standard.set(PipTheme.classic.rawValue, forKey: PipTheme.key)  // the film starts classic
             var index = 0
             var previous: OnboardingStep?
+            var clock = 0.0
             for shot in script {
                 let frames = Int(shot.seconds * fps)
                 for i in 0..<frames {
                     let t = Double(i) / fps
                     var finale: Double? = nil
-                    if shot.step == .first, t > 2.0 { finale = t - 2.0 }
-                    write(frame(shot, previous: previous, t: t, finale: finale),
+                    if shot.step == .first, t > 4.7 { finale = t - 4.7 }
+                    write(frame(shot, previous: previous, t: t, finale: finale, sea: clock + t),
                           to: folder.appendingPathComponent(String(format: "%05d.png", index)))
                     index += 1
                 }
                 previous = shot.step
+                clock += shot.seconds
             }
             print("wrote \(index) frames to \(folder.path)")
         }
@@ -138,10 +141,12 @@ enum OnboardingFilm {
         preservingTheme {
             UserDefaults.standard.set(PipTheme.classic.rawValue, forKey: PipTheme.key)
             var previous: OnboardingStep?
+            var clock = 0.0
             for shot in script {
-                let t = shot.step == .first ? 1.6 : shot.seconds - 0.2
+                let t = shot.step == .first ? 2.3 : shot.seconds - 0.2
+                defer { clock += shot.seconds }
                 let url = folder.appendingPathComponent("onboarding-\(shot.step.rawValue)-\(shot.step.code.lowercased().replacingOccurrences(of: " ", with: "-")).png")
-                write(frame(shot, previous: previous, t: t, finale: nil), to: url)
+                write(frame(shot, previous: previous, t: t, finale: nil, sea: clock + t), to: url)
                 print("wrote \(url.path)")
                 previous = shot.step
             }

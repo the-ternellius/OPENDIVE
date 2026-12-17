@@ -61,9 +61,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             defaults.set(true, forKey: OnboardingModel.doneKey)  // set up before the assistant existed: don't nag
         }
         if CommandLine.arguments.contains("--onboarding") {
-            onboardingWindow.show(from: .wake)  // `open OPENDIVE.app --args --onboarding`: setup again, on demand
+            showSetup(from: .wake)  // `open OPENDIVE.app --args --onboarding`: setup again, on demand
         } else if OnboardingModel.needed {
-            onboardingWindow.show()  // it asks for each permission with a reason instead of all prompts at once
+            showSetup()  // it asks for each permission with a reason instead of all prompts at once
         } else {
             requestPermissions()
         }
@@ -131,6 +131,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         link.send(["type": "prewarm"])
         // the user just brought Pip up: what they say next is for Pip, even "hi, can you hear us?"
         link.send(["type": "attention", "reason": "just opened Pip", "seconds": 30])
+    }
+
+    /// Setup takes the stage: Pip's pill steps out of sight (it still listens, for setup's voice check) and comes
+    /// back at the end, when the setup window flies up into it.
+    private func showSetup(from start: OnboardingStep? = nil) {
+        panel.orderOut(nil)
+        onboardingWindow.show(from: start)
     }
 
     private func hide() {
@@ -749,7 +756,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let settings = ClosureMenuItem(title: "Settings…") { [weak self] in self?.settingsWindow.show() }
         settings.keyEquivalent = ","
         menu.addItem(settings)
-        menu.addItem(ClosureMenuItem(title: "Setup Assistant…") { [weak self] in self?.onboardingWindow.show(from: .wake) })
+        menu.addItem(ClosureMenuItem(title: "Setup Assistant…") { [weak self] in self?.showSetup(from: .wake) })
         if defaults.bool(forKey: "demoMode") {
             menu.addItem(item("Demo mode", checked: true) { [weak self] in
                 self?.defaults.set(false, forKey: "demoMode")

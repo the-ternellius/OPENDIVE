@@ -86,6 +86,7 @@ final class OnboardingModel: ObservableObject {
     @Published var step: OnboardingStep
     @Published var previous: OnboardingStep?
     @Published var changedAt = Date()
+    @Published var moves = 0  // scene changes so far: the sea has travelled this many times
     @Published var finishingAt: Date?
     @Published var firstTask: String?
     @Published var checkSentAt: Date?
@@ -113,6 +114,7 @@ final class OnboardingModel: ObservableObject {
         guard next != step else { return }
         previous = step
         step = next
+        moves += 1
         changedAt = Date()
         UserDefaults.standard.set(next.rawValue, forKey: Self.stepKey)
     }

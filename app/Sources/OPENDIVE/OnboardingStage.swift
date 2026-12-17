@@ -47,8 +47,9 @@ struct Rise: ViewModifier {
     var duration = 0.56
 
     func body(content: Content) -> some View {
-        let p = Ease.outCubic(Ease.progress(t, delay, duration))
-        content.opacity(p).blur(radius: (1 - p) * 8).offset(y: (1 - p) * 14)
+        let p = Ease.outQuint(Ease.progress(t, delay, duration * 1.25))
+        content.opacity(Ease.outCubic(Ease.progress(t, delay, duration * 0.8)))
+            .blur(radius: (1 - p) * 10).offset(y: (1 - p) * 22).scaleEffect(0.97 + 0.03 * p)
     }
 }
 
@@ -139,71 +140,7 @@ struct Underwater: View {
     }
 }
 
-/// Frosted glass: a live material over the sea, or (offscreen, where materials don't draw) a deep tint.
-struct Glass: ViewModifier {
-    var radius: CGFloat = 24
-    @Environment(\.stageFilm) private var film
-
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        content
-            .background {
-                ZStack {
-                    if film {
-                        shape.fill(Color(hex: 0x123F66).opacity(0.72))
-                    } else {
-                        shape.fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
-                    }
-                    shape.fill(LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.04)],
-                                              startPoint: .top, endPoint: .bottom))
-                }
-            }
-            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.42), Color.white.opacity(0.08)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .shadow(color: Sea.deep.opacity(0.35), radius: 30, y: 16)
-    }
-}
-
-extension View {
-    func glass(_ radius: CGFloat = 24) -> some View { modifier(Glass(radius: radius)) }
-}
-
 // MARK: - controls
-
-struct PillPrimary: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { PillPrimaryLabel(configuration: configuration) }
-}
-
-private struct PillPrimaryLabel: View {
-    let configuration: ButtonStyleConfiguration
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.stageAccent) private var accent
-
-    var body: some View {
-        configuration.label
-            .font(StageFont.body(15, .semibold))
-            .foregroundStyle(Sea.ink)
-            .padding(.horizontal, 26)
-            .frame(height: 46)
-            .background(Capsule().fill(accent.opacity(enabled ? 1 : 0.35)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
-            .shadow(color: accent.opacity(enabled ? 0.45 : 0), radius: 18, y: 6)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-    }
-}
-
-struct PillSecondary: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(StageFont.body(15, .medium))
-            .foregroundStyle(Color.white.opacity(configuration.isPressed ? 0.6 : 0.92))
-            .padding(.horizontal, 22)
-            .frame(height: 46)
-            .background(Capsule().fill(Color.white.opacity(0.08)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
-            .contentShape(Capsule())
-    }
-}
 
 struct TextLink: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -290,6 +227,7 @@ struct Status: View {
 struct StageFrame {
     var t: Double           // seconds since the current scene began
     var finale: Double?     // seconds since the finale began
+    var sea: Double = 0     // seconds since setup opened: the sea's own clock
 }
 
 struct OnboardingStage: View {
@@ -301,15 +239,20 @@ struct OnboardingStage: View {
     @AppStorage(PipTheme.key) private var themeRaw = PipTheme.classic.rawValue
 
     static let size = CGSize(width: 1120, height: 720)
+    static let opened = Date()
+    /// How far the plankton rushes ahead each time the camera travels to the next scene (seconds of flow).
+    static let travel = 3.2
+    static let travelTime = 1.5
 
     var body: some View {
         if let frame {
-            stage(t: frame.t, finale: frame.finale)
+            stage(t: frame.t, finale: frame.finale, sea: frame.sea)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 60)) { timeline in
                 let now = timeline.date
                 stage(t: now.timeIntervalSince(model.changedAt),
-                      finale: model.finishingAt.map { now.timeIntervalSince($0) })
+                      finale: model.finishingAt.map { now.timeIntervalSince($0) },
+                      sea: now.timeIntervalSince(Self.opened))
             }
         }
     }
@@ -323,28 +266,46 @@ struct OnboardingStage: View {
         return model.themeFrom.accent.mix(now.accent, Ease.inOutCubic(Ease.progress(Date().timeIntervalSince(at), 0, 0.45)))
     }
 
-    private func stage(t: Double, finale: Double?) -> some View {
-        let clock = (finale ?? 0) + t + Double(model.step.rawValue) * 7  // the sea moves on, it never jumps
+    private func stage(t: Double, finale: Double?, sea: Double) -> some View {
         let dim = finale.map { Ease.inOutCubic(Ease.progress($0, 0, 0.4)) } ?? 0
+        // the camera travels through the sea from the last scene's view to this one's, and the plankton rushes past
+        let travel = Ease.inOutCubic(Ease.progress(t, 0, Self.travelTime))
+        let from = SeaCamera.of(model.previous ?? model.step)
+        var camera = SeaCamera.mix(from, SeaCamera.of(model.step), travel)
+        let rush = finale.map { pow(Ease.progress($0, 0, 1.2), 2) * 5 } ?? 0
+        if let finale {  // the finale: the wave surges toward the viewer and goes dark behind Pip's pill
+            let k = Ease.inOutCubic(Ease.progress(finale, 0, 0.9))
+            camera.zoom *= 1 + 0.6 * k
+            camera.glow *= 1 - 0.85 * k
+        }
+        let flow = sea + Self.travel * (Double(max(0, model.moves - 1)) + (model.moves > 0 ? travel : 0)) + rush
+        let voice = (model.step == .ears || model.step == .first) ? meter.level : 0
         return ZStack {
-            // the sea drains away first, so when the window shrinks around the pill nothing else is left in it
-            Underwater(t: clock)
-                .opacity(1 - (finale.map { Ease.inOutCubic(Ease.progress($0, 0.12, 0.33)) } ?? 0))
+            DeepSeaView(time: flow, camera: camera, energy: voice, accent: accent)
+                .opacity(1 - (finale.map { Ease.inOutCubic(Ease.progress($0, 0.2, 0.3)) } ?? 0))
             ZStack {
-                if let previous = model.previous, t < 0.3 {
-                    scene(previous, t: 12).opacity(1 - t / 0.3).blur(radius: t / 0.3 * 10).scaleEffect(1 - t / 0.3 * 0.02)
+                // the scene before: it lifts away, accelerating, while the next one rises in under it
+                if let previous = model.previous, t < 0.5 {
+                    let k = Ease.inOutCubic(Ease.progress(t, 0, 0.5))
+                    scene(previous, t: 12)
+                        .opacity(1 - k).blur(radius: k * 14).offset(y: -30 * k * k).scaleEffect(1 - 0.03 * k)
                         .allowsHitTesting(false)
                 }
-                scene(model.step, t: t - 0.12)
-                if model.step != .wake { dots(t: t).frame(maxHeight: .infinity, alignment: .top).padding(.top, 26) }
+                scene(model.step, t: t - 0.14)
+                if model.step != .wake {
+                    GlassProgress(index: model.step.rawValue, from: model.previous.map(\.rawValue).flatMap { $0 >= 1 ? $0 : nil },
+                                  count: OnboardingStep.counted, t: t)
+                        .rise(t, 0.05, duration: 0.4)
+                        .frame(maxHeight: .infinity, alignment: .top).padding(.top, 22)
+                }
             }
             .opacity(1 - dim)
             .blur(radius: dim * 12)
             // the finale: everything gives way to Pip's pill, which is what stays on screen
             if let finale {
-                HomePill(t: clock)
+                HomePill(t: sea)
                     .opacity(Ease.progress(finale, 0.1, 0.3))
-                    .scaleEffect(0.92 + 0.08 * Ease.outCubic(Ease.progress(finale, 0.1, 0.4)))
+                    .scaleEffect(0.92 + 0.08 * Ease.spring(Ease.progress(finale, 0.1, 0.5), bounce: 0.3))
             }
         }
         .frame(width: Self.size.width, height: Self.size.height)
@@ -352,18 +313,6 @@ struct OnboardingStage: View {
         .environment(\.stageAccent, accent)
         .environment(\.stageFilm, film)
         .environment(\.colorScheme, .dark)
-    }
-
-    private func dots(t: Double) -> some View {
-        HStack(spacing: 7) {
-            ForEach(1...OnboardingStep.counted, id: \.self) { i in
-                let current = i == model.step.rawValue
-                Capsule()
-                    .fill(current ? accent : Color.white.opacity(i < model.step.rawValue ? 0.7 : 0.25))
-                    .frame(width: current ? 22 : 6, height: 6)
-            }
-        }
-        .rise(t, 0, duration: 0.3)
     }
 
     @ViewBuilder private func scene(_ step: OnboardingStep, t: Double) -> some View {
@@ -376,14 +325,18 @@ struct OnboardingStage: View {
                                     points: ["Reads the window you are in", "Finds buttons and text by their names",
                                              "Looks only while it works for you"],
                                     privacy: "Screenshots go only to the brain you picked",
-                                    clip: "eyes", caption: "Pip reads the screen",
+                                    clip: "eyes", moments: [(0, "Finds Google among twelve sites"),
+                                                            (2.05, "Reads the calendar: Friday, 4 pm"),
+                                                            (5.55, "Sees both years and joins them")],
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
         case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give Pip a hand",
                                      line: "Lets Pip click, type and scroll for you",
                                      points: ["Presses buttons by name, not by guessing", "Types with real keys",
                                               "Esc twice stops it at any moment"],
                                      privacy: "Pip asks before anything you cannot undo",
-                                     clip: "hands", caption: "Pip clicks and types",
+                                     clip: "hands", moments: [(0, "Ticks off a reminder"),
+                                                              (2.9, "Opens a quick event in Calendar"),
+                                                              (5.3, "Places the text on the canvas")],
                                      next: { model.go(.look) }, back: { model.go(.eyes) })
         case .look: LookScene(model: model, t: t, theme: $themeRaw)
         case .shortcut: ShortcutScene(state: state, model: model, t: t)
@@ -416,28 +369,32 @@ struct WakeScene: View {
     var next: () -> Void
     var later: () -> Void
     @Environment(\.stageFilm) private var film
+    @Environment(\.stageAccent) private var accent
 
     var body: some View {
-        let rise = Ease.spring(Ease.progress(t, 0.2, 1.1), bounce: 0.1)
+        // Pip comes up out of the wave, says hello, then its hand flies a word into the sentence
+        let rise = Ease.spring(Ease.progress(t, 0.25, 1.2), bounce: 0.12)
         let phase: Phase = t < 1.3 ? .thinking : (t < 2.0 ? .listening : .done)
         return ZStack {
             VStack(spacing: 0) {
                 Spacer()
-                PipMascot(phase: phase, level: t < 2.0 ? 0.35 + sin(t * 9) * 0.2 : 0, size: 190,
-                          animated: !film, time: film ? t : nil)
-                    .offset(y: (1 - rise) * 520)
-                    .padding(.bottom, 26)
-                Statement(text: "Hi, I'm Pip", t: t, start: 1.25, size: 72)
+                ZStack {
+                    Halo(color: accent, t: t, size: 360).opacity(Ease.outCubic(Ease.progress(t, 0.5, 1.4)))
+                    PipMascot(phase: phase, level: t < 2.0 ? 0.35 + sin(t * 9) * 0.2 : 0, size: 170,
+                              animated: !film, time: film ? t : nil)
+                        .offset(y: (1 - rise) * 520)
+                }
+                .frame(height: 190)
+                .padding(.bottom, 18)
+                Statement(text: "Hi, I'm Pip", t: t, start: 1.2, size: 76)
                     .frame(width: 760)
-                Lead(text: "I hear you, see your screen and use your Mac for you, while you are still talking",
-                     t: t, delay: 1.75)
-                    .frame(width: 500)
-                    .padding(.top, 16)
+                ChipLine(t: t, start: 1.85)
+                    .padding(.top, 8)
                 Button("Let's go", action: next)
                     .buttonStyle(PillPrimary())
                     .keyboardShortcut(.defaultAction)
-                    .rise(t, 2.2)
-                    .padding(.top, 34)
+                    .rise(t, 3.0)
+                    .padding(.top, 26)
                 Spacer()
             }
             VStack {
@@ -447,7 +404,7 @@ struct WakeScene: View {
                     Spacer()
                     Button("Set up later", action: later).buttonStyle(TextLink())
                 }
-                .rise(t, 2.4)
+                .rise(t, 3.2)
                 .padding(.horizontal, 30).padding(.bottom, 24)
             }
         }
@@ -506,6 +463,9 @@ struct EarsScene: View {
             .padding(.leading, 22).padding(.trailing, allowed ? 22 : 6)
             .frame(width: 560, height: 62)
             .glass(31)
+            // the composer swells and glows with the voice, like a drop of water taking the sound
+            .shadow(color: accent.opacity(allowed ? 0.15 + 0.5 * meter.level : 0), radius: 18 + 26 * meter.level)
+            .scaleEffect(allowed ? 1 + 0.045 * meter.level : 1)
             .rise(t, 0.36)
             Privacy(text: "Speech becomes text on this Mac").padding(.top, 16).rise(t, 0.42)
             Spacer()
@@ -741,7 +701,7 @@ struct PermissionScene: View {
     var points: [String]
     var privacy: String
     var clip: String
-    var caption: String
+    var moments: [(Double, String)]
     var next: () -> Void
     var back: () -> Void
     @Environment(\.stageAccent) private var accent
@@ -795,9 +755,9 @@ struct PermissionScene: View {
                 .rise(t, 0.6)
             }
             .frame(width: 400, alignment: .leading)
-            DemoPanel(clip: clip, caption: caption, t: t, kind: kind, ok: ok)
-                .frame(width: 580, height: 362)
-                .rise(t, 0.16, duration: 0.8)
+            DemoPanel(clip: clip, moments: moments, t: t, kind: kind, ok: ok)
+                .frame(width: 590, height: 382)
+                .rise(t, 0.12, duration: 0.9)
         }
         .padding(.leading, 56).padding(.trailing, 44)
         .onChange(of: ok) { _, now in
@@ -830,10 +790,12 @@ enum OnboardingClips {
     }
 }
 
-/// Pip at work, in a glass frame: the demo clip on a loop (live) or the frame at `t` (film), else the drawing.
+/// Pip at work, set in a pane of liquid glass that hangs turned toward the text: the demo clip on a loop (live) or
+/// its frame at `t` (film), a caption that follows the clip's moments, and for the eyes a band of light that reads
+/// across the screen each time a new moment starts.
 struct DemoPanel: View {
     var clip: String
-    var caption: String
+    var moments: [(Double, String)]
     var t: Double
     var kind: PermissionKind
     var ok: Bool
@@ -841,11 +803,17 @@ struct DemoPanel: View {
     @Environment(\.stageAccent) private var accent
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-        ZStack(alignment: .topLeading) {
+        let url = OnboardingClips.url(clip)
+        let clipTime = film ? max(0, t) : (url.flatMap { ClipClock.time($0) } ?? max(0, t))
+        let local = moments.isEmpty ? 0 : clipTime.truncatingRemainder(dividingBy: 8.3)
+        let index = moments.lastIndex { $0.0 <= local } ?? 0
+        let since = local - (moments.isEmpty ? 0 : moments[index].0)
+        let screen = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let enter = Ease.spring(Ease.progress(t, 0.1, 1.2), bounce: 0.15)
+        return ZStack(alignment: .bottomLeading) {
             Group {
-                if let url = OnboardingClips.url(clip) {
-                    if film { FilmFrame(url: url, t: t) } else { LoopingVideo(url: url) }
+                if let url {
+                    if film { FilmFrame(url: url, t: max(0, t)) } else { LoopingVideo(url: url) }
                 } else {
                     ZStack {
                         LinearGradient(colors: [Sea.surface.opacity(0.35), Sea.upper.opacity(0.2)], startPoint: .top, endPoint: .bottom)
@@ -854,30 +822,77 @@ struct DemoPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // light on the glass
-            LinearGradient(colors: [Color.white.opacity(0.16), .clear, .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
-                .allowsHitTesting(false)
-            HStack(spacing: 8) {
-                Circle().fill(accent).frame(width: 7, height: 7).opacity(0.55 + 0.45 * (sin(t * 3) + 1) / 2)
-                Text(caption).font(StageFont.small(12)).foregroundStyle(.white)
+            .overlay {
+                if kind == .screen { ReadingLight(progress: Ease.inOutCubic(Ease.progress(since, 0.1, 1.5)), accent: accent) }
             }
-            .padding(.horizontal, 12).frame(height: 28)
-            .background(Capsule().fill(Sea.deep.opacity(0.65)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
-            .padding(14)
+            .clipShape(screen)
+            .overlay(screen.strokeBorder(Color.black.opacity(0.35), lineWidth: 1))
+            if !moments.isEmpty { caption(index: index, since: since).padding(14) }
             if ok {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(accent)
                     .background(Circle().fill(Sea.ink).padding(3))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .padding(14)
+                    .transition(.scale)
             }
         }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.5), Color.white.opacity(0.1)],
-                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1))
-        .shadow(color: accent.opacity(0.22), radius: 40)
-        .shadow(color: Sea.deep.opacity(0.5), radius: 30, y: 18)
-        .rotation3DEffect(.degrees(-7), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+        .padding(10)
+        .glass(26, clear: true)
+        .shadow(color: accent.opacity(0.25), radius: 50)
+        .rotation3DEffect(.degrees(-24 * (1 - enter) - 8 + 1.6 * sin(t * 0.45)), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
+        .rotation3DEffect(.degrees(1.2 * sin(t * 0.33 + 1)), axis: (x: 1, y: 0, z: 0), perspective: 0.55)
+        .offset(y: 4 * sin(t * 0.6))
+    }
+
+    /// What Pip is doing in the clip right now, in a glass chip; it changes with the clip's moment.
+    private func caption(index: Int, since: Double) -> some View {
+        let into = Ease.outCubic(Ease.progress(since, 0, 0.45))
+        return HStack(spacing: 8) {
+            Circle().fill(accent).frame(width: 7, height: 7).opacity(0.55 + 0.45 * (sin(t * 3) + 1) / 2)
+                .shadow(color: accent, radius: 4)
+            Text(moments[index].1)
+                .font(StageFont.small(12.5)).foregroundStyle(.white)
+                .opacity(into).blur(radius: (1 - into) * 5).offset(y: (1 - into) * 6)
+            Text("\(index + 1)/\(moments.count)").font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(Sea.faint)
+        }
+        .padding(.horizontal, 13).frame(height: 30)
+        .background(Capsule().fill(Sea.deep.opacity(0.55)))
+        .glassCapsule(clear: true, rim: 0.9)
+    }
+}
+
+/// A band of light that sweeps across the screen: Pip reading it.
+struct ReadingLight: View {
+    var progress: Double
+    var accent: Color
+
+    var body: some View {
+        GeometryReader { g in
+            let x = -160 + (g.size.width + 320) * progress
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: accent.opacity(0.10), location: 0.35),
+                                   .init(color: .white.opacity(0.28), location: 0.5), .init(color: Color(hex: 0x9FE3FF).opacity(0.12), location: 0.62),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+                .frame(width: 160)
+                .offset(x: x)
+                .opacity(progress > 0 && progress < 1 ? 1 : 0)
+                .blendMode(.plusLighter)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// The playing clips' clocks, so a caption can follow the frame that is on screen.
+@MainActor
+enum ClipClock {
+    final class Weak { weak var player: AVPlayer?; init(_ p: AVPlayer) { player = p } }
+    static var players: [URL: Weak] = [:]
+
+    static func time(_ url: URL) -> Double? {
+        guard let player = players[url]?.player else { return nil }
+        let seconds = CMTimeGetSeconds(player.currentTime())
+        return seconds.isFinite ? seconds : nil
     }
 }
 
@@ -899,6 +914,7 @@ final class LoopingVideoView: NSView {
         let player = AVQueuePlayer()
         player.isMuted = true
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        MainActor.assumeIsolated { ClipClock.players[url] = ClipClock.Weak(player) }
         playerLayer.player = player
         playerLayer.videoGravity = .resizeAspectFill
         layer?.addSublayer(playerLayer)
@@ -1020,12 +1036,13 @@ struct LookScene: View {
                     } label: {
                         VStack(spacing: 16) {
                             ZStack {
-                                Circle().fill(Color.white.opacity(picked ? 0.12 : 0.05))
-                                Circle().strokeBorder(picked ? look.accent : Color.white.opacity(0.3), lineWidth: picked ? 2 : 1)
-                                Ellipse().fill(Color.white.opacity(0.5)).frame(width: 46, height: 20).offset(x: -46, y: -62)
+                                Circle().fill(look.accent.opacity(picked ? 0.16 : 0))
+                                Circle().strokeBorder(look.accent.opacity(picked ? 0.9 : 0), lineWidth: 2)
                                 PipMascot(phase: picked ? .done : .typing, size: 110, animated: false, time: t, theme: look)
                             }
                             .frame(width: 190, height: 190)
+                            .modifier(GlassPane(shape: Circle(), clear: true, rim: picked ? 1.3 : 0.8))
+                            .scaleEffect(picked ? 1.04 : 0.96)
                             .shadow(color: picked ? look.accent.opacity(0.5) : .clear, radius: 26)
                             .offset(y: sin(t * 1.3 + Double(index) * 2) * 4)
                             Text(look.title).font(StageFont.body(14, picked ? .semibold : .regular))
@@ -1149,6 +1166,7 @@ struct FirstScene: View {
                 Spacer(minLength: 8)
                 Levels(level: meter.level, accent: accent)
                 Image(systemName: "mic.fill").font(.system(size: 16)).foregroundStyle(accent)
+                    .anchorPreference(key: GuideTargets.self, value: .bounds) { ["mic": $0] }
             }
             .padding(.leading, 14).padding(.trailing, 22)
             .frame(width: 640, height: 66)
@@ -1167,6 +1185,7 @@ struct FirstScene: View {
                         .frame(height: 36)
                         .glass(18)
                         .contentShape(Capsule())
+                        .anchorPreference(key: GuideTargets.self, value: .bounds) { index == 0 ? ["idea": $0] : [:] }
                     }
                     .buttonStyle(.plain)
                     .rise(t, 0.38 + Double(index) * 0.07)
@@ -1188,6 +1207,14 @@ struct FirstScene: View {
             }
             .padding(.horizontal, 30).padding(.bottom, 26)
             .rise(t, 0.62)
+        }
+        .overlayPreferenceValue(GuideTargets.self) { anchors in
+            // once, at the start: Pip's hand shows the two ways in, an idea to tap and the microphone
+            GeometryReader { g in
+                GuideCursor(t: t, idea: anchors["idea"].map { g[$0] }, mic: anchors["mic"].map { g[$0] }, size: g.size)
+                    .opacity(speaking || !typed.isEmpty ? 0 : 1)
+            }
+            .allowsHitTesting(false)
         }
         .onAppear {
             guard !film else { return }
