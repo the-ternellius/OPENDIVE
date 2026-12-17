@@ -325,18 +325,18 @@ struct OnboardingStage: View {
                                     points: ["Reads the window you are in", "Finds buttons and text by their names",
                                              "Looks only while it works for you"],
                                     privacy: "Screenshots go only to the brain you picked",
-                                    clip: "eyes", moments: [(0, "Finds Google among twelve sites"),
-                                                            (2.05, "Reads the calendar: Friday, 4 pm"),
-                                                            (5.55, "Sees both years and joins them")],
+                                    clip: "eyes", loop: 9.8, moments: [(0, "Finds Google among the favourites"),
+                                                                       (3.2, "Reads the calendar: Friday, 4 pm"),
+                                                                       (6.6, "Sees both years and joins them")],
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
         case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give Pip a hand",
                                      line: "Lets Pip click, type and scroll for you",
                                      points: ["Presses buttons by name, not by guessing", "Types with real keys",
                                               "Esc twice stops it at any moment"],
                                      privacy: "Pip asks before anything you cannot undo",
-                                     clip: "hands", moments: [(0, "Ticks off a reminder"),
-                                                              (2.9, "Opens a quick event in Calendar"),
-                                                              (5.3, "Places the text on the canvas")],
+                                     clip: "hands", loop: 9.5, moments: [(0, "Ticks off a reminder"),
+                                                                         (3.2, "Opens a quick event in Calendar"),
+                                                                         (6.3, "Places the text on the canvas")],
                                      next: { model.go(.look) }, back: { model.go(.eyes) })
         case .look: LookScene(model: model, t: t, theme: $themeRaw)
         case .shortcut: ShortcutScene(state: state, model: model, t: t)
@@ -701,6 +701,7 @@ struct PermissionScene: View {
     var points: [String]
     var privacy: String
     var clip: String
+    var loop: Double
     var moments: [(Double, String)]
     var next: () -> Void
     var back: () -> Void
@@ -755,7 +756,7 @@ struct PermissionScene: View {
                 .rise(t, 0.6)
             }
             .frame(width: 400, alignment: .leading)
-            DemoPanel(clip: clip, moments: moments, t: t, kind: kind, ok: ok)
+            DemoPanel(clip: clip, loop: loop, moments: moments, t: t, kind: kind, ok: ok)
                 .frame(width: 590, height: 382)
                 .rise(t, 0.12, duration: 0.9)
         }
@@ -795,6 +796,7 @@ enum OnboardingClips {
 /// across the screen each time a new moment starts.
 struct DemoPanel: View {
     var clip: String
+    var loop: Double
     var moments: [(Double, String)]
     var t: Double
     var kind: PermissionKind
@@ -805,7 +807,7 @@ struct DemoPanel: View {
     var body: some View {
         let url = OnboardingClips.url(clip)
         let clipTime = film ? max(0, t) : (url.flatMap { ClipClock.time($0) } ?? max(0, t))
-        let local = moments.isEmpty ? 0 : clipTime.truncatingRemainder(dividingBy: 8.3)
+        let local = clipTime.truncatingRemainder(dividingBy: loop)
         let index = moments.lastIndex { $0.0 <= local } ?? 0
         let since = local - (moments.isEmpty ? 0 : moments[index].0)
         let screen = RoundedRectangle(cornerRadius: 20, style: .continuous)
