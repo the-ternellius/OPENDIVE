@@ -20,7 +20,7 @@ button:active, .button:active { transform: scale(.96) }
 .skip:focus { top: 1rem }
 header, footer, nav { display: flex; align-items: center; gap: 30px }
 header, footer { padding: 14px 2.5%; max-width: 1680px; margin: auto; font-size: 14px; font-weight: 500 }
-header a, footer a, .watch, figcaption a, .chapters a { text-decoration: none }
+header a, footer a, .button, .watch, figcaption a, .chapters a { text-decoration: none }
 header .wordmark, footer .wordmark { font-weight: 600; font-size: 21px; letter-spacing: -.05em }
 .github { margin-left: auto }
 .button { display: inline-flex; align-items: center; background: #fafafa; color: #080808; border-radius: 30px; padding: 8px 18px }

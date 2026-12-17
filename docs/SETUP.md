@@ -4,23 +4,41 @@
 
 ## Install and run
 
+On an Apple Silicon Mac with macOS 14 or later, download [OpenPeeP-0.1.1.dmg](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/OpenPeeP-0.1.1.dmg) and [SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/SHA256SUMS) from the [official release](https://github.com/the-ternellius/OpenPeeP/releases/tag/v0.1.1). The app includes its own Python runtime and desktop agent.
+
+### Verify the download
+
+With both files in the same folder, open Terminal in that folder and run the following command.
+
 ```bash
+shasum -a 256 -c SHA256SUMS
+```
+
+Look for `OpenPeeP-0.1.1.dmg: OK`. If verification fails, discard the download. The checksum checks the file contents. The app is ad hoc signed and has not been notarized by Apple.
+
+Finish any active task before quitting an older copy. Open the DMG, drag OpenPeeP to Applications and launch it from there. If macOS blocks a build you trust, see [Apple’s guide to opening apps](https://support.apple.com/en-us/102445). You can also build from source.
+
+### Build from source
+
+On an Apple Silicon Mac with macOS 14 or later, install Xcode Command Line Tools and [uv](https://docs.astral.sh/uv/). Build from a clone or skip the first two lines if you are already in the repository.
+
+```bash
+git clone https://github.com/the-ternellius/OpenPeeP.git
+cd OpenPeeP
 ./scripts/setup.sh
 ```
 
-```bash
-ant auth login   # or ANTHROPIC_API_KEY=... in ~/.opendive/env
-```
+The script opens `build/OPENDIVE.app`.
 
-```bash
-cd harness && uv run opendive dexter-server   # the first run downloads the Dexter-1 server and weights
-```
+### First launch
 
-```bash
-open build/OPENDIVE.app
-```
+Choose **Try without a key** for a sample desktop, or connect a provider. Claude supports an API key or `ant auth login`. Ollama uses a local model. Hosted providers may receive screen context and charge for usage.
 
-The app starts the harness by itself (`uv run opendive serve`). Allow **OpenPeeP** in System Settings → Privacy & Security under Accessibility, Screen Recording, Microphone and Speech Recognition. To check that everything is ready:
+Allow Screen Recording and Accessibility for desktop control. For voice, allow the microphone and, if requested, Speech Recognition. Choose **Continue with typing** to skip microphone access. Review your first request, then run it or finish setup without running it. Reopen **Setup Assistant** from the menu bar later.
+
+For a self-contained installer, run `./scripts/build-dmg.sh`. See [installer details](../README.md#get-started). Optional gestures require a separate Dexter server. To start it from the repository root, run `cd harness && uv run opendive dexter-server`. The first run downloads weights.
+
+To check the installation from the repository root, run the following.
 
 ```bash
 cd harness && uv run opendive doctor
@@ -89,6 +107,14 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 | DeepSeek · V4.1 Flash | $0.15 / $0.60 per 1M tokens off-peak (2x at peak); cached input almost free | the Dec 14, 2026 Flash update, tuned for agents and computer use, sees images; thinking is turned off |
 | Local · Ollama | free | works offline, but is weaker and shares memory with Dexter |
 
+## Long sessions
+
+One session can contain many requests. The limits below apply to one task. The harness checks them between rounds, so an in-flight call can still finish later. Three consecutive rounds without a successful action stop the loop. Press Esc twice to stop manually.
+
+For a supervised long test, change both limits in `~/.opendive/env` before restarting the app. For example, `OPENDIVE_MAX_TASK_S=21600` and `OPENDIVE_MAX_ROUNDS=1200` allow up to six hours or 1,200 rounds, whichever comes first. Shorter rounds may reach the count first. Watch provider costs and use disposable data. Remove these overrides to return to defaults.
+
+Say “continue” or “продолжи” in the same app to recover the last unfinished checklist within eight hours. Keep the harness running. This feature does not restore a session after a crash or restart. See [session context](ARCHITECTURE.md#session-context).
+
 ## Environment variables (`~/.opendive/env`)
 
 | Variable | Default | What it does |
@@ -99,6 +125,8 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 | `OPENDIVE_BASE_URL` / `OPENDIVE_API_KEY` | — | for `openai`; without a key, a local ollama is used |
 | `OPENDIVE_EFFORT` | `low` | planner effort |
 | `OPENDIVE_LOG_TEXT` | `0` | `1`: logs and the task journal also keep requests, plans and screen text |
+| `OPENDIVE_MAX_ROUNDS` | `60` | maximum planner rounds per task |
+| `OPENDIVE_MAX_TASK_S` | `900` | elapsed seconds per task, checked between rounds |
 | `OPENDIVE_IDLE_FPS` | `30` | capture rate while Peep waits (`0`: always the full rate) |
 | `OPENDIVE_REASONING_EFFORT` | — | for OpenAI-compatible hosts, e.g. `none` for Qwen on Cerebras/Groq |
 | `OPENDIVE_VISION` | `1` | whether to attach a screen frame |

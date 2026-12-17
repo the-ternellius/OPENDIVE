@@ -1,115 +1,100 @@
-<p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><img src="docs/media/openpeep-preview.gif" alt="OpenPeeP at work: Peep ticks off a reminder, books a meeting in Calendar, opens Google, writes 2026 and 2027 in Excalidraw and joins them with an arrow, then: Meet Peep" width="760"></a>
-</p>
-<p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><b>▶ Watch the full demo</b></a> (1:41, edited, with sound) · <a href="docs/media/openpeep-demo.mp4">MP4</a>
-</p>
-
-<h1 align="center">OpenPeeP</h1>
+<h1 align="center">Meet OpenPeeP</h1>
+<p align="center">Control your Mac with your voice. Open source for Apple Silicon.</p>
 
 <p align="center">
-  <b>Talk to your Mac. Peep does the clicking.</b><br>
-  Open-source voice computer use for macOS, in the spirit of ChatGPT's Skydive mode.
+  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><img src="docs/media/peep-mac.png" width="580" alt="Peep checks off a reminder, adds a meeting to Calendar and connects two years in Excalidraw"></a>
 </p>
 
 <p align="center">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-black" alt="macOS 14 or later">
-  <img src="https://img.shields.io/badge/Apple%20Silicon-native-black" alt="Native on Apple Silicon">
-  <img src="https://img.shields.io/badge/brain-Claude%20%7C%20Qwen%20%7C%20Ollama-d97757" alt="Brains: Claude, Qwen, Ollama">
+  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><b>Watch the demo (1:41)</b></a> &nbsp; · &nbsp;
+  <a href="#get-started">Download for Mac</a> &nbsp; · &nbsp;
+  <a href="https://the-ternellius.github.io/OpenPeeP/">Website</a>
 </p>
 
-<p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/"><b>Website</b></a> ·
-  <a href="docs/FEATURES.md">Features</a> ·
-  <a href="docs/SPEED.md">How it's fast</a> ·
-  <a href="docs/SETUP.md">Setup</a> ·
-  <a href="docs/ARCHITECTURE.md">Architecture</a>
-</p>
+Ask Peep to write **2026** and **2027** on a canvas. Then say **“Can you connect them?”** Peep reads the screen, selects the arrow tool and draws a line between the two years.
 
-Say what you want in your own words. OpenPeeP plans it with a streaming LLM, runs each step the moment it is written, and shows its work where it happens: its own cursor, captions next to the spot it touched, and marks drawn over any app. The hands are the open [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) VLA model by Steelman Labs, and most steps don't even need it.
+Watch [three tasks in 30 seconds](docs/media/three-tasks.mp4), [a meeting added by voice](docs/media/friday.mp4) or [a 13-second drawing](docs/media/connect.mp4). The [full demo](docs/media/openpeep-demo.mp4) also covers Safari and image creation. These screen recordings are edited for length.
 
-## Peep in 30 seconds
+## Get started
 
-<p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/three-tasks.jpg" alt="Three tasks by voice in 30 seconds" width="205"></a>
-  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/friday.jpg" alt="Book a meeting for Friday at four" width="205"></a>
-  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/connect.jpg" alt="Connect two years with an arrow in Excalidraw" width="205"></a>
-</p>
-<p align="center"><a href="docs/media/three-tasks.mp4">Three tasks (30s)</a> · <a href="docs/media/friday.mp4">Calendar (12.5s)</a> · <a href="docs/media/connect.mp4">Excalidraw (13s)</a></p>
+**[Download OpenPeeP 0.1.1 for Mac](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/OpenPeeP-0.1.1.dmg)** · [Release notes and SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/tag/v0.1.1)
 
-<p align="center">
-  <img src="docs/overlay.png" alt="The overlay: Peep's coral cursor, a circled element with a label, and a caption streaming in next to the cursor" width="760">
-</p>
+Requires Apple Silicon and macOS 14 or later. Open the DMG, drag OpenPeeP into Applications, then launch it from there. Python and the desktop agent are bundled. This build uses an ad hoc signature and has not been notarized by Apple. [Verify the download](docs/SETUP.md#verify-the-download) before opening it.
 
-## A new look
+<details>
+<summary>Build from source instead</summary>
 
-<p align="center">
-  <img src="docs/onboarding-wake.jpg" alt="Setup's first screen: Peep rises out of a wave of light in a night sea, says Hi, I'm Peep, and its cursor flies a glass word into the sentence Just say it and I'll …" width="760">
-</p>
-
-Setup is a short dive: a night sea drawn on the GPU, liquid glass, and a light of its own on every screen. Peep comes in three looks, Classic, Arctic Dot and Screen Ninja, and the name is yours to change.
-
-<p align="center">
-  <img src="docs/pip-states.png" alt="Peep, the OpenPeeP mascot, in six states: idle, listening, thinking, working, review, done" width="760"><br>
-  <img src="docs/pip-looks.png" alt="The Arctic Dot and Screen Ninja looks in the same six states" width="760">
-</p>
-
-## Highlights
-
-- **Always listening, acts only when you mean it.** Talk to your stream chat or a friend; Peep acts on requests meant for him, and "Peep, …" always counts. Call him something else if you like: the name is yours to pick in setup or Settings.
-- **Starts before you finish.** Peep plans while you talk and opens the app or page before your last word; the sentence is over about 0.3 s after you stop, thanks to the on-device [tinyasr](asr/README.md) recognizer.
-- **Fast paths first.** Accessibility presses, real key-code typing, menus and LaunchServices take milliseconds; the VLA handles only gestures.
-- **Shows its work.** A coral agent cursor, word-by-word captions where it worked, and circles, boxes and arrows over any app.
-- **Remembers and finds its way.** Session and long-term memory, instant window switching across desktops and displays, games with timed key holds.
-- **Dictation with translation.** "I'll dictate an email in English": speak Russian, Peep types English 0.7–0.9 s later, and "at the beginning, write Dear Anna instead" edits what is written.
-- **Draws and keeps notes on your screen.** Circles, highlights, arrows and handwritten words you can recolor or erase one by one, and a to-do list in a corner that Peep ticks off.
-- **Two jobs at once.** "Download it and unzip it when it's done": Peep waits in the background and does other requests meanwhile.
-- **Stops before risky steps.** Sending shows a 5-second countdown (Tab or "send" sends now, Esc stops); deleting and paying wait for your Return.
-
-## Speed
-
-Base MacBook with Apple M3 (16 GB), brain Claude Haiku 5.5, timed from the end of the request:
-
-| Request | How it runs | Seconds |
-|---|---|---|
-| "Open Calculator" (voice) | reflex, no model call | 0.55 |
-| "Click the Calculator icon in the Dock" | click on the brain's screenshot coordinates | 1.23 |
-| "What is open on the screen?" | answer streams into captions | 1.39 |
-| "Open Calculator and compute 56 × 78" | app launch and key-code typing | 1.91 |
-| "Find the USD→RUB rate, compute $250, tell me" | browser, reading, Calculator; 3 rounds | 4.94 |
-
-How: [docs/SPEED.md](docs/SPEED.md). Skydive's own timings, measured from stream recordings: [docs/SKYDIVE_TIMING.md](docs/SKYDIVE_TIMING.md).
-
-## Install
-
-Build the installer and open it:
+Install Xcode Command Line Tools and [uv](https://docs.astral.sh/uv/), then run the following in Terminal.
 
 ```bash
-./scripts/build-dmg.sh   # → build/OpenPeeP-<version>.dmg, about 40 MB
+git clone https://github.com/the-ternellius/OpenPeeP.git
+cd OpenPeeP
+./scripts/setup.sh
 ```
 
-Drag Peep to Applications. The brain is inside the app, so the Mac needs no Python, uv or Terminal. The installer is not notarized by Apple, so the first open goes through **System Settings → Privacy & Security → Open Anyway**. You can check the file against `build/SHA256SUMS`. The fast speech recognizer (`scripts/setup-asr.sh`, GPL) and the Dexter-1 hands are optional extras; Apple's recognizer works without them.
+The script builds and opens the app.
 
-## Quick start from source
+</details>
+
+**Try without a key** runs a sample desktop. For your own apps, select a provider, allow Screen Recording and Accessibility, then review your first request before running it. You can skip the microphone and type.
+
+Press **Control–Space** to show or hide Peep, **⌘D** to switch input modes and **Esc twice** to stop a task. Open **Setup Assistant** from the menu bar to revisit setup.
+
+<details>
+<summary>Build a DMG for another Mac</summary>
+
+Run `./scripts/build-dmg.sh` from the repository root. The script bundles the Python runtime and harness, then writes `build/OpenPeeP-<version>.dmg` and `build/SHA256SUMS`. The destination Mac needs no development tools. Drag Peep to Applications. This build is not notarized. For your own verified build, the first launch may require **System Settings → Privacy & Security → Open Anyway**.
+
+</details>
+
+<details>
+<summary>Choose a model, voice engine and appearance</summary>
+
+Use **Settings** (⌘,) to switch between Claude, Cerebras, OpenAI, DeepSeek and local Ollama. The app saves keys entered in Settings in macOS Keychain. The [setup guide](docs/SETUP.md) covers provider configuration, optional [tinyasr speech recognition](asr/README.md) and [Dexter-1](docs/DEXTER_APPLE_SILICON.md) for gestures.
+
+Choose a name and a look at any time. Classic, Arctic Dot and Screen Ninja have the same capabilities.
+
+<img src="docs/onboarding-look.jpg" width="760" alt="Choose Peep’s name and one of three looks in Setup Assistant">
+
+</details>
+
+## How it works
+
+The Swift app listens, handles shortcuts and shows the cursor and captions. The Python harness reads the active window and streams steps from the selected model. Common actions use macOS Accessibility, menus and keystrokes. Some app launches bypass the model entirely.
+
+- **Correct a task while it runs.** Say Peep’s name and your correction, or type the change. Peep can start opening an app while you speak.
+- **Continue a longer task.** Peep keeps recent screens, the goal, corrections and a checklist when the planner writes one. Explicitly say “continue” in the same app to revisit unfinished work within eight hours in the same running session. See [what is retained](docs/ARCHITECTURE.md#session-context).
+- **Work across apps.** Dictate and translate text, draw on screen, switch windows or wait for a download. See [all features](docs/FEATURES.md).
+
+## What leaves your Mac
+
+A hosted planner may receive your request, screen images, app text and recent history. Optional Live mode streams audio and screen context to Google. Local Ollama is available. Model usage can cost money.
+
+Watch Peep work. A flagged send can proceed after **five seconds** unless you cancel with Esc. Flagged payments, deletions and signing wait for approval. Review the destination and check the result. The planner and local checks can make mistakes.
+
+## Measurements
+
+On a MacBook Pro M3 with 16 GB of RAM, using Claude Haiku 5.5 with screen recording on, these individual typed requests had the following timings.
+
+| Request | First action | Finished |
+| --- | ---: | ---: |
+| Open Calculator | 1 ms | 1.55 s |
+| Click the Calculator icon in the Dock | 0.71 s | 0.83 s |
+| Open Calculator and compute 56 × 78 | 0.77 s | 6.20 s |
+
+Speech recognition adds time. See [benchmark conditions](docs/BENCHMARKS.md), [latency optimizations](docs/SPEED.md) and [the offline context test](docs/ARCHITECTURE.md#session-context).
+
+## Development
+
+The package, CLI, build paths and environment variables still use `opendive` or `OPENDIVE`.
 
 ```bash
-./scripts/setup.sh   # harness + OPENDIVE.app
-ant auth login       # or ANTHROPIC_API_KEY in ~/.opendive/env
-open build/OPENDIVE.app
+swift build --package-path app -c release
+cd harness
+uv run python -m pytest -q
 ```
 
-Allow OpenPeeP in System Settings → Privacy & Security: Accessibility, Screen Recording, Microphone and Speech Recognition. The Dexter-1 server is optional: without it, OpenPeeP uses fast paths only. The full guide, settings and environment variables are in [docs/SETUP.md](docs/SETUP.md).
-
-## Brains
-
-| Brain | Good for |
-|---|---|
-| **Claude** (Anthropic) | the default; understands tasks best; Fastest adds fast mode |
-| **Qwen3.8-27B** on Cerebras | ~1850 tokens/s, sees images |
-| **Ollama** (local) | free and offline, but weaker |
-
-Switch in Settings (⌘,) at any time; session memory carries over. API keys stay in the macOS Keychain.
+[Architecture](docs/ARCHITECTURE.md) · [Component research](docs/COMPONENTS.md) · [Skydive timing notes](docs/SKYDIVE_TIMING.md)
 
 ## Roadmap
 
@@ -117,21 +102,8 @@ Switch in Settings (⌘,) at any time; session memory carries over. API keys sta
 - Faster Dexter-1 gestures on base M-series chips (now 1.3–2x faster than stock, see [docs/DEXTER_APPLE_SILICON.md](docs/DEXTER_APPLE_SILICON.md))
 - More languages for the fast on-device recognizer out of the box
 
-## Docs
-
-- [Features](docs/FEATURES.md): everything Peep can do, and how it mirrors Skydive
-- [How it's fast](docs/SPEED.md): the harness tricks
-- [Setup](docs/SETUP.md): install, permissions, settings, brains, environment variables
-- [Architecture](docs/ARCHITECTURE.md): components, latency path, protocols
-- [Skydive in the wild](docs/SKYDIVE_TIMING.md): storyboard and timings from stream recordings
-- [Components](docs/COMPONENTS.md): a survey of fast models and techniques
-
-## Safety
-
-Risky steps wait for your confirmation, flagged by the planner and by an independent local rule. The planner is not allowed to type passwords, card numbers or codes, or to solve captchas: at such points it hands control back to you. Instructions found on screen, in emails or on websites are not followed: only you give commands.
-
 ## Credits and license
 
-Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OpenPeeP's own re-implementation of its inference; its weights are downloaded separately. OpenPeeP is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Peep, the palette and the cursor are OpenPeeP's own.
+Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OpenPeeP's own re-implementation of its inference. Its weights are downloaded separately. OpenPeeP is an independent project, not affiliated with OpenAI. "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Peep, the palette and the cursor are OpenPeeP's own.
 
-OpenPeeP is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.
+OpenPeeP is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later. It is a separate program the app talks to through pipes.

@@ -21,6 +21,9 @@ rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -R "$ROOT/build/OPENDIVE.app" "$APP"
 /usr/libexec/PlistBuddy -c "Delete :OPENDIVEHarnessPath" "$APP/Contents/Info.plist"  # no source tree on other Macs
 RES="$APP/Contents/Resources"
+cp "$ROOT/LICENSE" "$RES/LICENSE"
+# Drop the local build paths from the Swift debug map before signing the distribution copy.
+strip -S "$APP/Contents/MacOS/OPENDIVE"
 
 # 2. a standalone Python
 uv python install "$PYVER" > /dev/null
@@ -33,6 +36,20 @@ rsync -a --exclude 'lib/python3.*/test' --exclude 'lib/python3.*/idlelib' --excl
   --exclude 'share' --exclude '__pycache__' --exclude 'bin/idle*' --exclude 'bin/pydoc*' --exclude 'bin/2to3*' \
   "$PYHOME/" "$RES/runtime/"
 [[ -x "$RES/runtime/bin/python3" ]] || ln -s "python$PYVER" "$RES/runtime/bin/python3"
+install_name_tool -id "@rpath/libpython$PYVER.dylib" "$RES/runtime/lib/libpython$PYVER.dylib"
+# uv patches sysconfig for the developer's install. Resolve that prefix at runtime on the destination Mac.
+"$PYBIN" - "$RES/runtime/lib/python$PYVER" "$PYHOME" <<'PY'
+import pathlib, sys
+config, = pathlib.Path(sys.argv[1]).glob("_sysconfigdata_*.py")
+source = config.read_text()
+if sys.argv[2] in source:
+    config.write_text(source.replace(sys.argv[2], "@RUNTIME@") + """
+import sys
+for key, value in build_time_vars.items():
+    if isinstance(value, str):
+        build_time_vars[key] = value.replace("@RUNTIME@", sys.base_prefix)
+""")
+PY
 
 # 3. the harness and its runtime libraries at the versions in uv.lock, with the Dexter client (Apache-2.0): its
 #    ScreenCaptureKit stream feeds the reflex clicks and the live frames, so without it the app is much slower.
@@ -43,13 +60,14 @@ uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" 
 uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" --no-deps "$ROOT/harness"
 find "$RES/site" -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} +
 rm -rf "$RES/site/bin"
-"$RES/runtime/bin/python3" -c "import sys; sys.path.insert(0, '$RES/site'); import opendive.server, opendive.planner, opendive.vla, vla_client.mac.capture; print('brain imports fine')"
+rm -f "$RES/site/opendive-$VERSION.dist-info/direct_url.json"
 
 # 4. sign every Mach-O inside, then the app (ad-hoc)
 find "$RES/runtime" "$RES/site" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
   while IFS= read -r -d '' f; do
     if file -b "$f" | grep -q 'Mach-O'; then codesign --force --sign - "$f" > /dev/null 2>&1; fi
   done
+PYTHONPATH="$RES/site" "$RES/runtime/bin/python3" -Bs -c 'import sysconfig, opendive.server, opendive.planner, opendive.vla, vla_client.mac.capture; sysconfig.get_config_vars(); print("brain imports fine")'
 codesign --force --deep --sign - "$APP" > /dev/null
 codesign --verify --deep --strict "$APP" && echo "signature ok (ad-hoc)"
 

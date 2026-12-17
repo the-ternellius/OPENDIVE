@@ -5,6 +5,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/build/OPENDIVE.app"
 WORK="$ROOT/build/work"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/harness/pyproject.toml" | head -1)"
+[[ -n "$VERSION" ]] || { echo "Missing project version" >&2; exit 1; }
 
 cd "$ROOT/app"
 swift build -c release
@@ -16,7 +18,7 @@ fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK"
 cp "$BIN" "$APP/Contents/MacOS/OPENDIVE"
 
-# The night sea behind setup (app/Shaders/DeepSea.metal). With Xcode's Metal toolchain the shader is compiled here and
+# The sea used in installer artwork (app/Shaders/DeepSea.metal). With Xcode's Metal toolchain the shader is compiled here and
 # the prebuilt copy in app/Resources is refreshed; without it (`xcodebuild -downloadComponent MetalToolchain` adds
 # it) the prebuilt one is used.
 SHADER="$ROOT/app/Shaders/DeepSea.metal"
@@ -52,8 +54,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>OpenPeeP</string>
   <key>CFBundleExecutable</key><string>OPENDIVE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>2</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
