@@ -35,7 +35,7 @@
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
-  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="site.css?v=2">
   <script defer src="site.js"></script>
 </head>
 <body>
@@ -136,27 +136,27 @@
         </svg>
         <button id="motion" class="icon" aria-label="Pause animation" hidden><span aria-hidden="true">Ⅱ</span></button>
       </div>
-      <a class="watch" href="#demo" data-start="0"><span aria-hidden="true">▶</span> Watch the demo <span>1:46</span></a>
+      <a class="watch" href="#demo" data-start="0"><span aria-hidden="true">▶</span> Watch the demo <span>1:41</span></a>
     </section>
     <section id="demo">
       <h2>What can Peep do?</h2>
       <p>Ask Peep to add a meeting for Friday at four. When it opens Calendar, you can still change your mind. Say “Make that five” or press Esc twice to stop.</p>
       <div class="player">
-        <video id="film" aria-label="OpenPeeP on a Mac, with English captions" controls preload="none" width="1440" height="900" playsinline poster="media/demo-calendar.jpg">
-          <source src="media/openpeep-demo.mp4" type="video/mp4">
-          <track kind="captions" srclang="en" label="English" src="media/demo.en.vtt">
-          <a href="media/openpeep-demo.mp4">Watch the MP4</a>
+        <video id="film" aria-label="OpenPeeP on a Mac, with English captions" controls preload="none" width="1920" height="1080" playsinline poster="media/openpeep-demo.jpg?v=2">
+          <source src="media/openpeep-demo.mp4?v=2" type="video/mp4">
+          <track kind="captions" srclang="en" label="English" src="media/demo.en.vtt?v=2">
+          <a href="media/openpeep-demo.mp4?v=2">Watch the MP4</a>
         </video>
         <div class="chapters" aria-label="Scenes" role="group">
 
-          <a href="media/openpeep-demo.mp4#t=0" data-start="0" aria-current="true"><span class="time">0:00</span> Reminders</a>
-          <a href="media/openpeep-demo.mp4#t=17" data-start="17"><span class="time">0:17</span> Calendar</a>
-          <a href="media/openpeep-demo.mp4#t=33" data-start="33"><span class="time">0:33</span> Safari</a>
-          <a href="media/openpeep-demo.mp4#t=40" data-start="40"><span class="time">0:40</span> Image creation</a>
-          <a href="media/openpeep-demo.mp4#t=76" data-start="76"><span class="time">1:16</span> Excalidraw</a>
+          <a href="media/openpeep-demo.mp4?v=2#t=0" data-start="0" aria-current="true"><span class="time">0:00</span> Reminders</a>
+          <a href="media/openpeep-demo.mp4?v=2#t=16" data-start="16"><span class="time">0:16</span> Calendar</a>
+          <a href="media/openpeep-demo.mp4?v=2#t=35" data-start="35"><span class="time">0:35</span> Safari</a>
+          <a href="media/openpeep-demo.mp4?v=2#t=42" data-start="42"><span class="time">0:42</span> Image creation</a>
+          <a href="media/openpeep-demo.mp4?v=2#t=70" data-start="70"><span class="time">1:10</span> Excalidraw</a>
         </div>
       </div>
-      <p class="fine">Recorded on a Mac. The demo has been edited for length. <a href="media/openpeep-demo.mp4" download>Download the video</a></p>
+      <p class="fine">Recorded on a Mac and edited for length. We cut a retry and show the wait for the image at 2× speed. <a href="media/openpeep-demo.mp4?v=2" download>Download the video</a></p>
     </section>
     <section id="how">
       <h2>How it works</h2>
@@ -164,12 +164,16 @@
       <p>Follow up as you would in a conversation. In the drawing below, “Can you connect them?” refers to the two years Peep just added.</p>
       <div id="clips">
         <figure>
-          <video controls playsinline preload="none" poster="media/friday.jpg" aria-label="Friday at four, a meeting in Calendar. Open captions." width="720" height="1280" src="media/friday.mp4"></video>
-          <figcaption><a href="media/friday.mp4">Calendar ↗</a><time datetime="PT12.5S">12.5s</time></figcaption>
+          <video controls playsinline preload="none" poster="media/three-tasks.jpg" aria-label="A reminder, a meeting and a drawing. Open captions." width="1080" height="1920" src="media/three-tasks.mp4"></video>
+          <figcaption><a href="media/three-tasks.mp4">Three tasks ↗</a><time datetime="PT30S">30s</time></figcaption>
         </figure>
         <figure>
-          <video controls playsinline preload="none" poster="media/connect.jpg" aria-label="Drawing an arrow by voice in Excalidraw. Open captions." width="720" height="1280" src="media/connect.mp4"></video>
-          <figcaption><a href="media/connect.mp4">Excalidraw ↗</a><time datetime="PT13S">13s</time></figcaption>
+          <video controls playsinline preload="none" poster="media/friday.jpg?v=2" aria-label="Friday at four, a meeting in Calendar. Open captions." width="1080" height="1920" src="media/friday.mp4?v=2"></video>
+          <figcaption><a href="media/friday.mp4?v=2">Calendar ↗</a><time datetime="PT12.5S">12.5s</time></figcaption>
+        </figure>
+        <figure>
+          <video controls playsinline preload="none" poster="media/connect.jpg?v=2" aria-label="Drawing an arrow by voice in Excalidraw. Open captions." width="1080" height="1920" src="media/connect.mp4?v=2"></video>
+          <figcaption><a href="media/connect.mp4?v=2">Excalidraw ↗</a><time datetime="PT13S">13s</time></figcaption>
         </figure>
       </div>
       <p class="fine">Edited clips with English captions. The desk is a 3D render. The actions are screen recordings.</p>

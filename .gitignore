@@ -23,6 +23,8 @@ frames/
 *.safetensors
 *.gguf
 
-# Small, reviewed edits for GitHub Pages
+# Published edits for GitHub Pages
+!docs/media/openpeep-demo.mp4
+!docs/media/three-tasks.mp4
 !docs/media/friday.mp4
 !docs/media/connect.mp4

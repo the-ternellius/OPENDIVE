@@ -2,7 +2,7 @@
   <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><img src="docs/media/openpeep-preview.gif" alt="OpenPeeP at work: Peep ticks off a reminder, books a meeting in Calendar, opens Google, writes 2026 and 2027 in Excalidraw and joins them with an arrow, then: Meet Peep" width="760"></a>
 </p>
 <p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><b>▶ Watch the full demo</b></a> (1:46, real speed, with sound) · <a href="docs/media/openpeep-demo.mp4">MP4</a>
+  <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><b>▶ Watch the full demo</b></a> (1:41, edited, with sound) · <a href="docs/media/openpeep-demo.mp4">MP4</a>
 </p>
 
 <h1 align="center">OpenPeeP</h1>
@@ -29,14 +29,14 @@
 
 Say what you want in your own words. OpenPeeP plans it with a streaming LLM, runs each step the moment it is written, and shows its work where it happens: its own cursor, captions next to the spot it touched, and marks drawn over any app. The hands are the open [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) VLA model by Steelman Labs, and most steps don't even need it.
 
-## Peep in 20 seconds
+## Peep in 30 seconds
 
 <p align="center">
-  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/peep-reminders.jpg" alt="Clip: Peep creates the reminder the user asks for, then ticks it off when told to" width="300"></a>
-  &nbsp;
-  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/peep-any-app.jpg" alt="Clip: one voice, any app: Reminders, Calendar, Safari and Excalidraw" width="300"></a>
+  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/three-tasks.jpg" alt="Three tasks by voice in 30 seconds" width="205"></a>
+  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/friday.jpg" alt="Book a meeting for Friday at four" width="205"></a>
+  <a href="https://the-ternellius.github.io/OpenPeeP/#clips"><img src="docs/media/connect.jpg" alt="Connect two years with an arrow in Excalidraw" width="205"></a>
 </p>
-<p align="center">Real recordings at real speed, captions in the user's own words. Play them on <a href="https://the-ternellius.github.io/OpenPeeP/#clips">the website</a> or as files: <a href="docs/media/peep-reminders.mp4">reminders</a>, <a href="docs/media/peep-any-app.mp4">any app</a>.</p>
+<p align="center"><a href="docs/media/three-tasks.mp4">Three tasks (30s)</a> · <a href="docs/media/friday.mp4">Calendar (12.5s)</a> · <a href="docs/media/connect.mp4">Excalidraw (13s)</a></p>
 
 <p align="center">
   <img src="docs/overlay.png" alt="The overlay: Peep's coral cursor, a circled element with a label, and a caption streaming in next to the cursor" width="760">
