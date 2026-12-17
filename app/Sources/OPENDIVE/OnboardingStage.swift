@@ -808,7 +808,7 @@ struct DemoPanel: View {
         let local = moments.isEmpty ? 0 : clipTime.truncatingRemainder(dividingBy: 8.3)
         let index = moments.lastIndex { $0.0 <= local } ?? 0
         let since = local - (moments.isEmpty ? 0 : moments[index].0)
-        let screen = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let screen = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let enter = Ease.spring(Ease.progress(t, 0.1, 1.2), bounce: 0.15)
         return ZStack(alignment: .bottomLeading) {
             Group {
@@ -826,7 +826,6 @@ struct DemoPanel: View {
                 if kind == .screen { ReadingLight(progress: Ease.inOutCubic(Ease.progress(since, 0.1, 1.5)), accent: accent) }
             }
             .clipShape(screen)
-            .overlay(screen.strokeBorder(Color.black.opacity(0.35), lineWidth: 1))
             if !moments.isEmpty { caption(index: index, since: since).padding(14) }
             if ok {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 28)).foregroundStyle(accent)
@@ -836,11 +835,10 @@ struct DemoPanel: View {
                     .transition(.scale)
             }
         }
-        .padding(10)
-        .glass(26, clear: true)
-        .shadow(color: accent.opacity(0.25), radius: 50)
-        .rotation3DEffect(.degrees(-24 * (1 - enter) - 8 + 1.6 * sin(t * 0.45)), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
-        .rotation3DEffect(.degrees(1.2 * sin(t * 0.33 + 1)), axis: (x: 1, y: 0, z: 0), perspective: 0.55)
+        .overlay { Rim(shape: screen, strength: 1.1).allowsHitTesting(false) }
+        .shadow(color: accent.opacity(0.22), radius: 46)
+        .shadow(color: Color.black.opacity(0.45), radius: 30, y: 16)
+        .scaleEffect(0.94 + 0.06 * enter)
         .offset(y: 4 * sin(t * 0.6))
     }
 

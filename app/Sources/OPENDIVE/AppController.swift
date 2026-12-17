@@ -123,7 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     private func show() {
         state.visible = true
-        panel.orderFrontRegardless()
+        if !state.onboarding { panel.orderFrontRegardless() }  // during setup the pill waits for the finale
         overlay.window.orderFrontRegardless()
         registerModeShortcut()
         startOrStopVoice()

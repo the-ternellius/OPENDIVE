@@ -228,13 +228,13 @@ struct GlassProgress: View {
     @Environment(\.stageAccent) private var accent
 
     var body: some View {
-        let pitch = 16.0
+        let pitch = 21.0
         let start = Double(from ?? index)
         let p = Ease.spring(Ease.progress(t, 0.05, 0.8), bounce: 0.22)
         let pos = start + (Double(index) - start) * p
         let travel = sin(.pi * Ease.clamp(Ease.progress(t, 0.05, 0.55))) * (from == nil || from == index ? 0 : 1)
         let stretch = 14 * travel
-        let width = pitch * Double(count - 1) + 24
+        let width = pitch * Double(count - 1) + 30
         return ZStack(alignment: .leading) {
             HStack(spacing: pitch - 6) {
                 ForEach(1...count, id: \.self) { i in
@@ -246,7 +246,7 @@ struct GlassProgress: View {
                 .fill(LinearGradient(colors: [accent.mix(.white, 0.35), accent], startPoint: .top, endPoint: .bottom))
                 .frame(width: 20 + stretch, height: 10)
                 .shadow(color: accent.opacity(0.8), radius: 8)
-                .offset(x: 12 + 3 + (pos - 1) * pitch - 7 - stretch / 2)
+                .offset(x: 12 + 3 + (pos - 1) * pitch - (20 + stretch) / 2)  // centred on the dot
         }
         .frame(width: width, height: 24, alignment: .leading)
         .glassCapsule(clear: true, rim: 0.9)

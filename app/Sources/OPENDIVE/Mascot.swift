@@ -121,6 +121,10 @@ struct PipMascot: View {
         tube.addLine(to: p(0.90, 0.13))
         ctx.stroke(tube, with: .color(Palette.tealDark), style: StrokeStyle(lineWidth: inner * 0.085, lineCap: .round))
         ctx.stroke(tube, with: .color(Palette.teal), style: StrokeStyle(lineWidth: inner * 0.06, lineCap: .round))
+        // light running along the tube, like on a glass rod
+        var sheen = ctx
+        sheen.translateBy(x: -inner * 0.013, y: -inner * 0.004)
+        sheen.stroke(tube, with: .color(.white.opacity(0.42)), style: StrokeStyle(lineWidth: inner * 0.016, lineCap: .round))
         ctx.fill(Path(roundedRect: r(0.855, 0.20, 0.09, 0.045), cornerRadius: inner * 0.01), with: .color(.white.opacity(0.9)))
 
         // body: a droplet, point up, diving down
@@ -133,13 +137,46 @@ struct PipMascot: View {
         body.closeSubpath()
         ctx.fill(body, with: .linearGradient(Gradient(colors: [Palette.coralTop, Palette.coralBottom]),
                                               startPoint: p(0.5, 0.05), endPoint: p(0.5, 0.97)))
-        // glossy highlight
-        ctx.fill(Path(ellipseIn: r(0.22, 0.24, 0.22, 0.14)), with: .color(.white.opacity(0.38)))
-        ctx.fill(Path(ellipseIn: r(0.20, 0.42, 0.06, 0.05)), with: .color(.white.opacity(0.30)))
+        // liquid glass: everything below stays inside the drop
+        var glass = ctx
+        glass.clip(to: body)
+        // light gathered at the bottom, as in a drop of water
+        glass.fill(body, with: .radialGradient(Gradient(colors: [Color(red: 1, green: 0.86, blue: 0.72).opacity(0.55), .clear]),
+                                                center: p(0.5, 0.98), startRadius: 0, endRadius: inner * 0.42))
+        // the rim: a thick edge that catches light on the upper left and a warm glow on the lower right
+        glass.stroke(body, with: .linearGradient(Gradient(stops: [.init(color: .white.opacity(0.75), location: 0),
+                                                                   .init(color: .white.opacity(0.12), location: 0.4),
+                                                                   .init(color: .clear, location: 0.6),
+                                                                   .init(color: Color(red: 1, green: 0.8, blue: 0.7).opacity(0.6), location: 1)]),
+                                                  startPoint: p(0.12, 0.12), endPoint: p(0.88, 0.95)),
+                     lineWidth: inner * 0.075)
+        // a soft crescent of light that follows the drop's upper left curve
+        glass.drawLayer { layer in
+            layer.addFilter(.blur(radius: inner * 0.018))
+            var crescent = Path()
+            crescent.move(to: p(0.45, 0.15))
+            crescent.addQuadCurve(to: p(0.20, 0.50), control: p(0.24, 0.27))
+            layer.stroke(crescent, with: .color(.white.opacity(0.62)), style: StrokeStyle(lineWidth: inner * 0.05, lineCap: .round))
+        }
+        // and the sharp highlight on its crown
+        var glint = Path()
+        glint.move(to: p(0.46, 0.13))
+        glint.addQuadCurve(to: p(0.33, 0.27), control: p(0.37, 0.17))
+        glass.stroke(glint, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: inner * 0.022, lineCap: .round))
+        // a hairline of light on the outside of the edge
+        ctx.stroke(body, with: .linearGradient(Gradient(colors: [.white.opacity(0.55), .clear]),
+                                               startPoint: p(0.2, 0.1), endPoint: p(0.6, 0.6)), lineWidth: inner * 0.012)
 
         // mask strap and frame
         ctx.fill(Path(roundedRect: r(0.09, 0.50, 0.82, 0.07), cornerRadius: inner * 0.03), with: .color(Palette.navy))
-        ctx.fill(Path(roundedRect: r(0.19, 0.40, 0.62, 0.25), cornerRadius: inner * 0.12), with: .color(Palette.navy))
+        let frame = Path(roundedRect: r(0.19, 0.40, 0.62, 0.25), cornerRadius: inner * 0.12)
+        ctx.fill(frame, with: .color(Palette.navy))
+        // the mask's rim, glassy too: lit along the top, deep along the bottom
+        var rim = ctx
+        rim.clip(to: frame)
+        rim.stroke(frame, with: .linearGradient(Gradient(colors: [.white.opacity(0.38), .clear, Color(red: 0.35, green: 0.55, blue: 0.9).opacity(0.35)]),
+                                                startPoint: p(0.5, 0.40), endPoint: p(0.5, 0.65)),
+                   lineWidth: inner * 0.03)
 
         // lenses
         let lensR: CGFloat = 0.092
@@ -149,6 +186,10 @@ struct PipMascot: View {
             ctx.fill(Path(ellipseIn: rect), with: .linearGradient(Gradient(colors: [Palette.glassTop, Palette.glassBottom]),
                                                                     startPoint: CGPoint(x: rect.midX, y: rect.minY),
                                                                     endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+            ctx.stroke(Path(ellipseIn: rect.insetBy(dx: inner * 0.005, dy: inner * 0.005)),
+                       with: .linearGradient(Gradient(colors: [.white.opacity(0.9), Palette.glassBottom.opacity(0.2)]),
+                                             startPoint: CGPoint(x: rect.minX, y: rect.minY), endPoint: CGPoint(x: rect.maxX, y: rect.maxY)),
+                       lineWidth: inner * 0.012)
         }
 
         // eyes
@@ -180,9 +221,10 @@ struct PipMascot: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: center.x + pupilR * 0.15, y: center.y - pupilR * 0.75,
                                                 width: pupilR * 0.6, height: pupilR * 0.6)), with: .color(.white))
             }
-            // glass glint
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 0.07 * inner, y: c.y - 0.075 * inner, width: 0.035 * inner, height: 0.05 * inner)),
-                     with: .color(.white.opacity(0.75)))
+            // glass glint: a curved sliver of light along the lens' upper left
+            var sliver = Path()
+            sliver.addArc(center: c, radius: lensR * inner * 0.74, startAngle: .degrees(200), endAngle: .degrees(255), clockwise: false)
+            ctx.stroke(sliver, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: inner * 0.016, lineCap: .round))
         }
 
         // cheeks and smile
