@@ -34,11 +34,16 @@ rsync -a --exclude 'lib/python3.*/test' --exclude 'lib/python3.*/idlelib' --excl
   "$PYHOME/" "$RES/runtime/"
 [[ -x "$RES/runtime/bin/python3" ]] || ln -s "python$PYVER" "$RES/runtime/bin/python3"
 
-# 3. the harness and its runtime libraries (no dev tools, no optional groups)
-uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" "$ROOT/harness"
+# 3. the harness and its runtime libraries at the versions in uv.lock, with the Dexter client (Apache-2.0): its
+#    ScreenCaptureKit stream feeds the reflex clicks and the live frames, so without it the app is much slower.
+#    No dev tools.
+uv export --project "$ROOT/harness" --frozen --no-default-groups --group dexter --no-emit-project --no-hashes \
+  --quiet -o "$STAGE/requirements.txt"
+uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" -r "$STAGE/requirements.txt"
+uv pip install --quiet --python "$RES/runtime/bin/python3" --target "$RES/site" --no-deps "$ROOT/harness"
 find "$RES/site" -type d \( -name tests -o -name test -o -name __pycache__ \) -prune -exec rm -rf {} +
 rm -rf "$RES/site/bin"
-"$RES/runtime/bin/python3" -c "import sys; sys.path.insert(0, '$RES/site'); import opendive.server, opendive.planner; print('brain imports fine')"
+"$RES/runtime/bin/python3" -c "import sys; sys.path.insert(0, '$RES/site'); import opendive.server, opendive.planner, opendive.vla, vla_client.mac.capture; print('brain imports fine')"
 
 # 4. sign every Mach-O inside, then the app (ad-hoc)
 find "$RES/runtime" "$RES/site" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 |
