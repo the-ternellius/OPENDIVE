@@ -573,6 +573,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             later: { [weak self] in
                 self?.onboardingWindow.close()
                 self?.show()
+            },
+            finishing: { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self?.onboardingWindow.flyHome() }
             }
         )
     }

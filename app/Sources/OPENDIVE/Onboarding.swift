@@ -75,6 +75,7 @@ struct OnboardingActions {
     var listen: () -> Void
     var finish: (_ task: String?) -> Void  // closes the stage; a chosen first task runs once Pip is home
     var later: () -> Void  // closes the stage without marking setup done: it offers itself again next launch
+    var finishing: () -> Void = {}  // the finale began: the window flies home as Pip's pill
 }
 
 @MainActor

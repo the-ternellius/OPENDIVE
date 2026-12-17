@@ -2,20 +2,23 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
-// The first-run stage: the desktop dims and blurs, Pip arrives, and one card walks through setup. Every scene is a
-// function of its own clock `t`, so the film renderer can draw any instant (see `OnboardingFilm`).
+// The first run, between Perplexity's glass and Skydive's sky: Pip's own world is under water, light falls from the
+// surface and glass bubbles rise through it. One window, scenes that dissolve into each other, serif statements,
+// frosted glass panels and pill buttons in Pip's colour. Every scene is a function of its clock `t`, so the film
+// renderer (`OnboardingFilm`) can draw any instant offscreen.
 
-enum Ink {
-    static let bg = Color(hex: 0x121412)
-    static let surface = Color(hex: 0x1C1F1C)
-    static let raised = Color(hex: 0x242824)
-    static let rule = Color(hex: 0x2A2E2A)
-    static let text = Color(hex: 0xE4E7E0)
-    static let muted = Color(hex: 0x9DA49C)
-    static let coral = Color(hex: 0xE08B6D)
+enum Sea {
+    static let surface = Color(hex: 0x8ED2F0)
+    static let upper = Color(hex: 0x2C82BA)
+    static let mid = Color(hex: 0x0F4673)
+    static let deep = Color(hex: 0x06182B)
+    static let ink = Color(hex: 0x081A2A)       // text on Pip-coloured pills
+    static let soft = Color.white.opacity(0.74)
+    static let faint = Color.white.opacity(0.52)
 }
 
 private struct StageAccentKey: EnvironmentKey { static let defaultValue = PipTheme.classic.accent }
+private struct FilmKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// The stage's active colour: the chosen Pip's colour, blended over 0.45 s when the look changes.
@@ -23,122 +26,261 @@ extension EnvironmentValues {
         get { self[StageAccentKey.self] }
         set { self[StageAccentKey.self] = newValue }
     }
+
+    /// Drawn offscreen for the film: no AppKit-backed views and no live materials.
+    var stageFilm: Bool {
+        get { self[FilmKey.self] }
+        set { self[FilmKey.self] = newValue }
+    }
 }
 
 enum StageFont {
-    static func display(_ size: CGFloat) -> Font { .system(size: size, weight: .bold).width(.expanded) }
+    static func statement(_ size: CGFloat) -> Font { .system(size: size, weight: .regular, design: .serif) }
     static func body(_ size: CGFloat = 16, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
-    static func mono(_ size: CGFloat = 11) -> Font { .system(size: size, weight: .medium, design: .monospaced) }
+    static func small(_ size: CGFloat = 13) -> Font { .system(size: size) }
 }
 
 /// Enter: rise out of a blur. Headline, subtitle and controls follow each other by about 80 ms.
 struct Rise: ViewModifier {
     var t: Double
     var delay: Double
-    var duration = 0.52
+    var duration = 0.56
 
     func body(content: Content) -> some View {
         let p = Ease.outCubic(Ease.progress(t, delay, duration))
-        content.opacity(p).blur(radius: (1 - p) * 8).offset(y: (1 - p) * 12)
+        content.opacity(p).blur(radius: (1 - p) * 8).offset(y: (1 - p) * 14)
     }
 }
 
 extension View {
-    func rise(_ t: Double, _ delay: Double, duration: Double = 0.52) -> some View {
+    func rise(_ t: Double, _ delay: Double, duration: Double = 0.56) -> some View {
         modifier(Rise(t: t, delay: delay, duration: duration))
     }
 }
 
-/// Small registration crosses in the corners of a panel.
-struct PlusMarks: View {
-    var inset: CGFloat = 10
-    var color = Color(hex: 0x3A403A)
+// MARK: - the sea
+
+/// Pip's world: a deep blue gradient, slow shafts of light from the surface, glass bubbles rising, drifting specks.
+struct Underwater: View {
+    var t: Double
+
+    private struct Bubble { let x: Double; let r: Double; let speed: Double; let phase: Double; let far: Bool }
+    private static let bubbles: [Bubble] = [
+        Bubble(x: 0.08, r: 70, speed: 14, phase: 0.10, far: true), Bubble(x: 0.88, r: 120, speed: 10, phase: 0.55, far: true),
+        Bubble(x: 0.72, r: 46, speed: 22, phase: 0.30, far: false), Bubble(x: 0.18, r: 24, speed: 34, phase: 0.80, far: false),
+        Bubble(x: 0.93, r: 16, speed: 40, phase: 0.20, far: false), Bubble(x: 0.30, r: 9, speed: 52, phase: 0.45, far: false),
+        Bubble(x: 0.62, r: 12, speed: 48, phase: 0.92, far: false), Bubble(x: 0.81, r: 7, speed: 60, phase: 0.66, far: false),
+        Bubble(x: 0.05, r: 11, speed: 44, phase: 0.37, far: false), Bubble(x: 0.47, r: 150, speed: 7, phase: 0.05, far: true),
+        Bubble(x: 0.40, r: 6, speed: 58, phase: 0.15, far: false), Bubble(x: 0.97, r: 30, speed: 26, phase: 0.74, far: false),
+    ]
 
     var body: some View {
-        GeometryReader { g in
-            ForEach(0..<4, id: \.self) { i in
-                let x = i % 2 == 0 ? inset : g.size.width - inset
-                let y = i < 2 ? inset : g.size.height - inset
-                Path { p in
-                    p.move(to: CGPoint(x: x - 5, y: y)); p.addLine(to: CGPoint(x: x + 5, y: y))
-                    p.move(to: CGPoint(x: x, y: y - 5)); p.addLine(to: CGPoint(x: x, y: y + 5))
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+                Gradient(stops: [.init(color: Sea.upper, location: 0), .init(color: Sea.mid, location: 0.45),
+                                 .init(color: Sea.deep, location: 1)]),
+                startPoint: .zero, endPoint: CGPoint(x: 0, y: h)))
+            // the lit surface far above
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .radialGradient(Gradient(colors: [Sea.surface.opacity(0.55), Sea.surface.opacity(0)]),
+                                               center: CGPoint(x: w * 0.5, y: -h * 0.15), startRadius: 0, endRadius: h * 0.62))
+            // shafts of light, swaying slowly
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: 26))
+                for i in 0..<6 {
+                    let base = w * (0.12 + Double(i) * 0.16) + sin(t * 0.13 + Double(i) * 1.9) * w * 0.03
+                    let spread = w * (0.05 + 0.02 * Double(i % 3))
+                    var ray = Path()
+                    ray.move(to: CGPoint(x: base - 10, y: -20))
+                    ray.addLine(to: CGPoint(x: base + 18, y: -20))
+                    ray.addLine(to: CGPoint(x: base + spread + h * 0.12, y: h * 0.95))
+                    ray.addLine(to: CGPoint(x: base - spread + h * 0.12, y: h * 0.95))
+                    ray.closeSubpath()
+                    let a = 0.05 + 0.035 * (sin(t * 0.4 + Double(i) * 2.3) + 1) / 2
+                    layer.fill(ray, with: .linearGradient(Gradient(colors: [Color.white.opacity(a), .clear]),
+                                                          startPoint: CGPoint(x: base, y: 0), endPoint: CGPoint(x: base, y: h)))
                 }
-                .stroke(color, lineWidth: 1)
+            }
+            // far bubbles out of focus, near ones sharp
+            context.drawLayer { layer in
+                layer.addFilter(.blur(radius: 9))
+                for b in Self.bubbles where b.far { draw(b, in: &layer, w: w, h: h) }
+            }
+            for b in Self.bubbles where !b.far { draw(b, in: &context, w: w, h: h) }
+            // marine snow
+            for i in 0..<46 {
+                let seed = Double(i) * 12.9898
+                let fx = (sin(seed) * 43758.5453).truncatingRemainder(dividingBy: 1)
+                let fy = (sin(seed * 1.7) * 24634.6345).truncatingRemainder(dividingBy: 1)
+                let x = abs(fx) * w + sin(t * 0.2 + seed) * 8
+                let y = (abs(fy) * h + t * (4 + Double(i % 5))).truncatingRemainder(dividingBy: h)
+                let r = 0.8 + Double(i % 3) * 0.5
+                context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: r * 2, height: r * 2)),
+                             with: .color(.white.opacity(0.08 + 0.06 * Double(i % 4))))
             }
         }
-        .allowsHitTesting(false)
+    }
+
+    private func draw(_ b: Bubble, in context: inout GraphicsContext, w: Double, h: Double) {
+        let travel = h + b.r * 4
+        let y = h + b.r * 2 - (t * b.speed + b.phase * travel).truncatingRemainder(dividingBy: travel)
+        let x = b.x * w + sin(t * 0.7 + b.phase * 9) * (6 + b.r * 0.08)
+        let rect = CGRect(x: x - b.r, y: y - b.r, width: b.r * 2, height: b.r * 2)
+        let circle = Path(ellipseIn: rect)
+        context.fill(circle, with: .radialGradient(Gradient(colors: [Color.white.opacity(0.03), Color.white.opacity(0.16)]),
+                                                   center: CGPoint(x: x, y: y), startRadius: b.r * 0.2, endRadius: b.r))
+        context.stroke(circle, with: .color(.white.opacity(0.34)), lineWidth: max(0.8, b.r * 0.025))
+        let glint = CGRect(x: x - b.r * 0.62, y: y - b.r * 0.66, width: b.r * 0.46, height: b.r * 0.28)
+        context.fill(Path(ellipseIn: glint), with: .color(.white.opacity(0.62)))
+        var rim = Path()
+        rim.addArc(center: CGPoint(x: x, y: y), radius: b.r * 0.82, startAngle: .degrees(20), endAngle: .degrees(80), clockwise: false)
+        context.stroke(rim, with: .color(.white.opacity(0.22)), lineWidth: max(0.8, b.r * 0.04))
     }
 }
 
-struct MonoLabel: View {
-    var text: String
-    var color = Ink.muted
+/// Frosted glass: a live material over the sea, or (offscreen, where materials don't draw) a deep tint.
+struct Glass: ViewModifier {
+    var radius: CGFloat = 24
+    @Environment(\.stageFilm) private var film
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                ZStack {
+                    if film {
+                        shape.fill(Color(hex: 0x123F66).opacity(0.72))
+                    } else {
+                        shape.fill(.ultraThinMaterial).environment(\.colorScheme, .dark)
+                    }
+                    shape.fill(LinearGradient(colors: [Color.white.opacity(0.14), Color.white.opacity(0.04)],
+                                              startPoint: .top, endPoint: .bottom))
+                }
+            }
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.42), Color.white.opacity(0.08)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .shadow(color: Sea.deep.opacity(0.35), radius: 30, y: 16)
+    }
+}
+
+extension View {
+    func glass(_ radius: CGFloat = 24) -> some View { modifier(Glass(radius: radius)) }
+}
+
+// MARK: - controls
+
+struct PillPrimary: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { PillPrimaryLabel(configuration: configuration) }
+}
+
+private struct PillPrimaryLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.stageAccent) private var accent
 
     var body: some View {
-        Text(text.uppercased()).font(StageFont.mono(11)).tracking(2).foregroundStyle(color)
+        configuration.label
+            .font(StageFont.body(15, .semibold))
+            .foregroundStyle(Sea.ink)
+            .padding(.horizontal, 26)
+            .frame(height: 46)
+            .background(Capsule().fill(accent.opacity(enabled ? 1 : 0.35)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+            .shadow(color: accent.opacity(enabled ? 0.45 : 0), radius: 18, y: 6)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
 }
 
-struct PrimaryStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { PrimaryLabel(configuration: configuration) }
-}
-
-private struct PrimaryLabel: View {
-    @Environment(\.stageAccent) private var accent
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            HStack(spacing: 10) {
-                configuration.label.font(StageFont.body(15, .semibold))
-                Text("⏎").font(StageFont.mono(12))
-            }
-            .foregroundStyle(Ink.bg)
-            .padding(.horizontal, 20)
-            .frame(height: 42)
-            .background(accent.opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.3))
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
-        }
-}
-
-struct GhostStyle: ButtonStyle {
+struct PillSecondary: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(StageFont.body(14, .medium))
-            .foregroundStyle(Ink.text.opacity(configuration.isPressed ? 0.6 : 1))
-            .padding(.horizontal, 16)
-            .frame(height: 42)
-            .overlay(Rectangle().stroke(Ink.rule, lineWidth: 1))
+            .font(StageFont.body(15, .medium))
+            .foregroundStyle(Color.white.opacity(configuration.isPressed ? 0.6 : 0.92))
+            .padding(.horizontal, 22)
+            .frame(height: 46)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.28), lineWidth: 1))
+            .contentShape(Capsule())
+    }
+}
+
+struct TextLink: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(StageFont.small(13))
+            .foregroundStyle(Sea.faint.opacity(configuration.isPressed ? 0.5 : 1))
             .contentShape(Rectangle())
     }
 }
 
-struct LinkStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(StageFont.body(13))
-            .foregroundStyle(Ink.muted.opacity(configuration.isPressed ? 0.6 : 1))
-            .contentShape(Rectangle())
-    }
-}
-
-/// Text with a soft light band sweeping across it, for work in progress ("Checking key…").
+/// Text with a soft light band sweeping across it, for work in progress ("Checking the key…").
 struct Shimmer: View {
     var text: String
     var t: Double
-    var font = StageFont.body(13)
+    var font = StageFont.small(13)
 
     var body: some View {
-        Text(text).font(font).foregroundStyle(Ink.muted)
+        Text(text).font(font).foregroundStyle(Sea.faint)
             .overlay(
                 GeometryReader { g in
                     let x = (t.truncatingRemainder(dividingBy: 1.6) / 1.6) * (g.size.width + 80) - 40
-                    LinearGradient(colors: [.clear, Ink.text, .clear], startPoint: .leading, endPoint: .trailing)
+                    LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: 60)
                         .offset(x: x)
                 }
                 .mask(Text(text).font(font))
             )
+    }
+}
+
+struct Statement: View {
+    var text: String
+    var t: Double
+    var start = 0.05
+    var size: CGFloat = 46
+
+    var body: some View {
+        RevealText(text: text, t: t, start: start, stagger: 0.06, duration: 0.6, font: StageFont.statement(size),
+                   color: .white, alignment: .center)
+    }
+}
+
+struct Lead: View {
+    var text: String
+    var t: Double
+    var delay = 0.2
+
+    var body: some View {
+        Text(text).font(StageFont.body(17)).foregroundStyle(Sea.soft)
+            .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            .rise(t, delay)
+    }
+}
+
+struct Privacy: View {
+    var text: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "lock.fill").font(.system(size: 10))
+            Text(text).font(StageFont.small(12))
+        }
+        .foregroundStyle(Sea.faint)
+    }
+}
+
+struct Status: View {
+    var ok: Bool
+    var text: String
+    @Environment(\.stageAccent) private var accent
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "circle.dotted").font(.system(size: 13))
+                .foregroundStyle(ok ? accent : Sea.faint)
+            Text(text).font(StageFont.small(13)).foregroundStyle(ok ? .white : Sea.faint)
+        }
     }
 }
 
@@ -156,7 +298,9 @@ struct OnboardingStage: View {
     @ObservedObject var meter: AudioMeter
     var actions: OnboardingActions
     var frame: StageFrame? = nil
-    var stageSize: CGSize? = nil
+    @AppStorage(PipTheme.key) private var themeRaw = PipTheme.classic.rawValue
+
+    static let size = CGSize(width: 1120, height: 720)
 
     var body: some View {
         if let frame {
@@ -180,339 +324,199 @@ struct OnboardingStage: View {
     }
 
     private func stage(t: Double, finale: Double?) -> some View {
-        let fade = finale.map { 1 - Ease.inOutCubic(Ease.progress($0, 0.35, 0.5)) } ?? 1
+        let clock = (finale ?? 0) + t + Double(model.step.rawValue) * 7  // the sea moves on, it never jumps
+        let dim = finale.map { Ease.inOutCubic(Ease.progress($0, 0, 0.4)) } ?? 0
         return ZStack {
-            // the dim over the desktop, with slow light under it
+            // the sea drains away first, so when the window shrinks around the pill nothing else is left in it
+            Underwater(t: clock)
+                .opacity(1 - (finale.map { Ease.inOutCubic(Ease.progress($0, 0.12, 0.33)) } ?? 0))
             ZStack {
-                Ink.bg.opacity(0.78)
-                Aurora(t: (finale ?? 0) + t * 0.6 + Double(model.step.rawValue) * 3,
-                       colors: [accent.opacity(0.10), Ink.coral.opacity(0.08), Color(hex: 0x2F45C8).opacity(0.07)],
-                       base: .clear, intensity: 0.8)
-            }
-            .opacity(Ease.outCubic(Ease.progress(model.step == .wake ? t : 1, 0, 0.6)) * fade)
-            .ignoresSafeArea()
-
-            if model.step == .wake {
-                WakeScene(model: model, t: t, film: film, primary: { model.go(.ears) }, later: actions.later)
-                    .opacity(fade)
-            } else {
-                if model.previous == .wake, t < 0.45 {
-                    let p = Ease.inOutCubic(Ease.progress(t, 0, 0.45))
-                    WakeScene(model: model, t: 9, film: film, primary: {}, later: {})
-                        .opacity(1 - p).blur(radius: p * 14).scaleEffect(1 + p * 0.04).offset(y: -p * 30)
+                if let previous = model.previous, t < 0.3 {
+                    scene(previous, t: 12).opacity(1 - t / 0.3).blur(radius: t / 0.3 * 10).scaleEffect(1 - t / 0.3 * 0.02)
                         .allowsHitTesting(false)
                 }
-                card(t: t, finale: finale)
+                scene(model.step, t: t - 0.12)
+                if model.step != .wake { dots(t: t).frame(maxHeight: .infinity, alignment: .top).padding(.top, 26) }
+            }
+            .opacity(1 - dim)
+            .blur(radius: dim * 12)
+            // the finale: everything gives way to Pip's pill, which is what stays on screen
+            if let finale {
+                HomePill(t: clock)
+                    .opacity(Ease.progress(finale, 0.1, 0.3))
+                    .scaleEffect(0.92 + 0.08 * Ease.outCubic(Ease.progress(finale, 0.1, 0.4)))
             }
         }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .environment(\.stageAccent, accent)
+        .environment(\.stageFilm, film)
+        .environment(\.colorScheme, .dark)
     }
 
-    // MARK: card
-
-    private func card(t: Double, finale: Double?) -> some View {
-        // the finale: the card shrinks into Pip's home at the top center of the screen
-        let f = finale.map { Ease.inOutCubic(Ease.progress($0, 0, 0.55)) } ?? 0
-        let height = (stageSize?.height ?? NSScreen.main?.frame.height ?? 900)
-        let travel = -(height / 2 - 40)
-        let arrive = Ease.outCubic(Ease.progress(model.previous == .wake ? t : 1, 0.15, 0.6))
-        return VStack(spacing: 0) {
-            progress(t: t)
-            HStack(spacing: 0) {
-                ZStack(alignment: .topLeading) {
-                    if let previous = model.previous, t < 0.18, previous != .wake {
-                        sceneBody(previous, t: 10).opacity(1 - t / 0.18).blur(radius: t / 0.18 * 8).offset(y: -t / 0.18 * 10)
-                            .allowsHitTesting(false)
-                    }
-                    sceneBody(model.step, t: t - 0.08)
-                }
-                .frame(width: 452, alignment: .topLeading)
-                .frame(maxHeight: .infinity, alignment: .topLeading)
-                .padding(.leading, 48).padding(.top, 40).padding(.bottom, 36)
-                Spacer(minLength: 0)
-                preview(t: t)
-                    .frame(width: 330)
-                    .frame(maxHeight: .infinity)
-                    .padding(24)
-            }
-        }
-        .frame(width: 880, height: 560)
-        .background(Ink.bg)
-        .overlay(Rectangle().stroke(Ink.rule, lineWidth: 1))
-        .overlay(PlusMarks(inset: 14))
-        .shadow(color: .black.opacity(0.45), radius: 40, y: 20)
-        .scaleEffect((0.96 + 0.04 * arrive) * (1 - 0.94 * f))
-        .opacity(arrive * (1 - Ease.progress(finale ?? 0, 0.3, 0.25)))
-        .blur(radius: (1 - arrive) * 10)
-        .offset(y: travel * f)
-    }
-
-    private func progress(t: Double) -> some View {
-        let current = model.step.rawValue
-        return HStack(spacing: 4) {
+    private func dots(t: Double) -> some View {
+        HStack(spacing: 7) {
             ForEach(1...OnboardingStep.counted, id: \.self) { i in
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Ink.rule)
-                        if i < current {
-                            Rectangle().fill(accent)
-                        } else if i == current {
-                            // the current segment fills in four steps: the one digital tic
-                            let p = (Ease.progress(t, 0.1, 0.4) * 4).rounded(.down) / 4
-                            Rectangle().fill(accent).frame(width: g.size.width * p)
-                        }
-                    }
-                }
-                .frame(height: 3)
+                let current = i == model.step.rawValue
+                Capsule()
+                    .fill(current ? accent : Color.white.opacity(i < model.step.rawValue ? 0.7 : 0.25))
+                    .frame(width: current ? 22 : 6, height: 6)
             }
         }
-        .padding(.horizontal, 24).padding(.top, 20)
+        .rise(t, 0, duration: 0.3)
     }
 
-    // MARK: scenes
-
-    @ViewBuilder private func sceneBody(_ step: OnboardingStep, t: Double) -> some View {
+    @ViewBuilder private func scene(_ step: OnboardingStep, t: Double) -> some View {
         switch step {
-        case .wake: EmptyView()
+        case .wake: WakeScene(t: t, next: { model.go(.ears) }, later: actions.later)
         case .ears: EarsScene(state: state, model: model, meter: meter, actions: actions, t: t)
-        case .brain: BrainScene(state: state, model: model, actions: actions, t: t, film: film)
+        case .brain: BrainScene(state: state, model: model, actions: actions, t: t)
         case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Let Pip see your screen",
-                                    subtitle: "So Pip knows what you mean by “this” and finds what you name",
-                                    points: ["Reads the window you are in", "Finds buttons and text by name",
+                                    line: "So Pip knows what you mean by “this”",
+                                    points: ["Reads the window you are in", "Finds buttons and text by their names",
                                              "Looks only while it works for you"],
                                     privacy: "Screenshots go only to the brain you picked",
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
         case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give Pip a hand",
-                                     subtitle: "Lets Pip click, type and scroll for you",
+                                     line: "Lets Pip click, type and scroll for you",
                                      points: ["Presses buttons by name, not by guessing", "Types with real keys",
                                               "Esc twice stops it at any moment"],
                                      privacy: "Pip asks before anything you cannot undo",
                                      next: { model.go(.look) }, back: { model.go(.eyes) })
-        case .look: LookScene(model: model, t: t, theme: themeBinding, film: film)
+        case .look: LookScene(model: model, t: t, theme: $themeRaw)
         case .shortcut: ShortcutScene(state: state, model: model, t: t)
-        case .first: FirstScene(model: model, state: state, actions: actions, t: t)
+        case .first: FirstScene(model: model, actions: actions, t: t)
         }
-    }
-
-    @AppStorage(PipTheme.key) private var themeRaw = PipTheme.classic.rawValue
-    private var themeBinding: Binding<String> { $themeRaw }
-
-    // MARK: preview
-
-    private func preview(t: Double) -> some View {
-        ZStack {
-            Ink.surface
-            PlusMarks(inset: 10)
-            VStack(spacing: 22) {
-                Spacer(minLength: 0)
-                PipMascot(phase: previewPhase, level: meter.level, size: 150, animated: !film, time: film ? t : nil)
-                readout(t: t)
-                Spacer(minLength: 0)
-            }
-            .padding(20)
-            VStack {
-                HStack {
-                    MonoLabel(text: "PIP-01 · \(model.step.code)")
-                    Spacer()
-                    MonoLabel(text: "\(model.step.rawValue)/\(OnboardingStep.counted)")
-                }
-                Spacer()
-            }
-            .padding(16)
-        }
-    }
-
-    private var previewPhase: Phase {
-        switch model.step {
-        case .wake: return .idle
-        case .ears:
-            if !state.onboardingHeard.isEmpty { return .done }
-            return model.granted[.microphone] == true ? .listening : .confirming
-        case .brain:
-            let check = state.brainChecks[model.selected]
-            if model.demo || model.brainReady { return .done }
-            return check != nil && check?.ok == nil ? .thinking : .idle
-        case .eyes: return model.granted[.screen] == true ? .done : .confirming
-        case .hands: return model.granted[.accessibility] == true ? .done : .confirming
-        case .look: return [.idle, .listening, .acting, .done][Int(Date().timeIntervalSince1970 / 1.4) % 4]
-        case .shortcut: return model.shortcutTried ? .done : .idle
-        case .first: return .listening
-        }
-    }
-
-    @ViewBuilder private func readout(t: Double) -> some View {
-        let rows: [(String, String)] = {
-            switch model.step {
-            case .ears:
-                let device = AVCaptureDevice.default(for: .audio)?.localizedName ?? "Default"
-                return [("MIC", model.granted[.microphone] == true ? device : "Not allowed yet"),
-                        ("SPEECH", "On this Mac")]
-            case .brain:
-                let info = state.brains.first { $0.id == model.selected }
-                return [("BRAIN", model.demo ? "Demo" : info?.label ?? "—"),
-                        ("MODEL", model.demo ? "Canned plan" : info?.model ?? "—"),
-                        ("LATENCY", model.latency.map { "\($0) ms" } ?? "—")]
-            case .eyes: return [("SCREEN", model.granted[.screen] == true ? "Allowed" : "Waiting")]
-            case .hands: return [("HANDS", model.granted[.accessibility] == true ? "Allowed" : "Waiting")]
-            case .look: return [("LOOK", (PipTheme(rawValue: themeRaw) ?? .classic).title)]
-            case .shortcut: return [("SHORTCUT", state.shortcut)]
-            case .first: return [("STATE", "Ready")]
-            default: return []
-            }
-        }()
-        VStack(spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                HStack {
-                    MonoLabel(text: row.0)
-                    Spacer()
-                    Text(row.1).font(StageFont.mono(12)).foregroundStyle(Ink.text).lineLimit(1)
-                }
-                .padding(.vertical, 9)
-                .overlay(alignment: .top) { if index > 0 { Rectangle().fill(Ink.rule).frame(height: 1) } }
-                .rise(t, 0.2 + Double(index) * 0.06)
-            }
-        }
-        .padding(.horizontal, 6)
     }
 }
 
-// MARK: - scene pieces
-
-struct SceneHeader: View {
+/// Where Pip lives after setup: the pill at the top of the screen. The finale ends on it.
+struct HomePill: View {
     var t: Double
-    var label: String
-    var title: String
-    var subtitle: String
+    @Environment(\.stageAccent) private var accent
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            MonoLabel(text: label).rise(t, 0)
-            RevealText(text: title, t: t, start: 0.06, stagger: 0.05, duration: 0.5, font: StageFont.display(34), color: Ink.text)
-            Text(subtitle).font(StageFont.body(16)).foregroundStyle(Ink.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .rise(t, 0.17)
+        HStack(spacing: 12) {
+            PipMascot(phase: .done, size: 34, animated: false, time: t)
+            Text("I'm up here whenever you need me").font(StageFont.body(15, .medium)).foregroundStyle(.white)
         }
+        .padding(.leading, 10).padding(.trailing, 22)
+        .frame(height: 54)
+        .glass(27)
+        .overlay(Capsule().strokeBorder(accent.opacity(0.6), lineWidth: 1))
     }
 }
 
-struct Privacy: View {
-    var text: String
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "lock").font(.system(size: 11))
-            Text(text).font(StageFont.body(12))
-        }
-        .foregroundStyle(Ink.muted)
-    }
-}
+// MARK: - scenes
 
 struct WakeScene: View {
-    @ObservedObject var model: OnboardingModel
-    @Environment(\.stageAccent) private var accent
     var t: Double
-    var film: Bool
-    var primary: () -> Void
+    var next: () -> Void
     var later: () -> Void
+    @Environment(\.stageFilm) private var film
 
     var body: some View {
-        let drop = Ease.spring(Ease.progress(t, 0.25, 0.9), bounce: 0.12)
-        let phase: Phase = t < 1.15 ? .thinking : (t < 1.9 ? .listening : .done)
+        let rise = Ease.spring(Ease.progress(t, 0.2, 1.1), bounce: 0.1)
+        let phase: Phase = t < 1.3 ? .thinking : (t < 2.0 ? .listening : .done)
         return ZStack {
-            VStack(spacing: 30) {
-                PipMascot(phase: phase, level: t < 1.9 ? 0.35 + sin(t * 9) * 0.2 : 0, size: 168,
+            VStack(spacing: 0) {
+                Spacer()
+                PipMascot(phase: phase, level: t < 2.0 ? 0.35 + sin(t * 9) * 0.2 : 0, size: 190,
                           animated: !film, time: film ? t : nil)
-                    .offset(y: (1 - drop) * -420)
-                    .opacity(Ease.progress(t, 0.2, 0.2))
-                VStack(spacing: 14) {
-                    RevealText(text: "Hi, I'm Pip", t: t, start: 1.15, stagger: 0.09, duration: 0.6,
-                               font: StageFont.display(56), color: Ink.text, alignment: .center)
-                        .frame(width: 720)
-                    Text("I hear you, see your screen and use your Mac for you, while you are still talking")
-                        .font(StageFont.body(18)).foregroundStyle(Ink.muted)
-                        .multilineTextAlignment(.center).frame(width: 520)
-                        .rise(t, 1.65)
-                }
-                Button("Let's go", action: primary)
-                    .buttonStyle(PrimaryStyle())
+                    .offset(y: (1 - rise) * 520)
+                    .padding(.bottom, 26)
+                Statement(text: "Hi, I'm Pip", t: t, start: 1.25, size: 72)
+                    .frame(width: 760)
+                Lead(text: "I hear you, see your screen and use your Mac for you, while you are still talking",
+                     t: t, delay: 1.75)
+                    .frame(width: 500)
+                    .padding(.top, 16)
+                Button("Let's go", action: next)
+                    .buttonStyle(PillPrimary())
                     .keyboardShortcut(.defaultAction)
-                    .rise(t, 2.15)
+                    .rise(t, 2.2)
+                    .padding(.top, 34)
+                Spacer()
             }
             VStack {
                 Spacer()
                 HStack {
-                    MonoLabel(text: "PIP-01 · SETUP").rise(t, 2.3)
+                    Text("Setup takes about two minutes").font(StageFont.small(12)).foregroundStyle(Sea.faint)
                     Spacer()
-                    Button("Set up later", action: later).buttonStyle(LinkStyle()).rise(t, 2.3)
+                    Button("Set up later", action: later).buttonStyle(TextLink())
                 }
-                .padding(32)
+                .rise(t, 2.4)
+                .padding(.horizontal, 30).padding(.bottom, 24)
             }
         }
     }
 }
 
 struct EarsScene: View {
-    @Environment(\.stageAccent) private var accent
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
     @ObservedObject var meter: AudioMeter
     var actions: OnboardingActions
     var t: Double
+    @Environment(\.stageAccent) private var accent
+    @Environment(\.stageFilm) private var film
 
     var body: some View {
         let allowed = model.granted[.microphone] == true
         let heard = state.onboardingHeard
         let live = heard.isEmpty ? state.transcript : heard
         let quiet = allowed && live.isEmpty && (model.listeningSince.map { Date().timeIntervalSince($0) > 5 } ?? false)
-        return VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: "01 · Ears", title: "Say hi to Pip",
-                        subtitle: allowed ? "Say anything, for example “Hi Pip”. Words appear as you speak"
-                                          : "Pip needs the microphone to hear what you ask")
-            Spacer(minLength: 18)
-            ZStack(alignment: .topLeading) {
-                Rectangle().fill(Ink.surface)
-                if allowed {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if live.isEmpty {
-                            Text(quiet ? "Can't hear you. Check the input in Control Center" : "Listening…")
-                                .font(StageFont.body(17)).foregroundStyle(quiet ? Ink.coral : Ink.muted)
-                        } else {
-                            Text(live).font(StageFont.display(24)).foregroundStyle(Ink.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !heard.isEmpty {
-                            HStack(spacing: 8) {
-                                Rectangle().fill(accent).frame(width: 8, height: 8)
-                                MonoLabel(text: "Pip heard you", color: accent)
-                            }
-                        }
-                    }
-                    .padding(20)
+        return VStack(spacing: 0) {
+            Spacer().frame(height: 92)
+            Statement(text: "Say hi to Pip", t: t, size: 52)
+            Lead(text: allowed ? "Say anything. Your words appear as you speak" : "Pip needs the microphone to hear what you ask",
+                 t: t).frame(width: 520).padding(.top, 12)
+            Spacer()
+            // what you said, large, as you say it
+            Group {
+                if !live.isEmpty {
+                    Text(live).font(StageFont.statement(36)).foregroundStyle(.white)
+                        .multilineTextAlignment(.center).frame(width: 720)
                 } else {
-                    Text("macOS asks once. You can change it later in System Settings")
-                        .font(StageFont.body(14)).foregroundStyle(Ink.muted).padding(20)
+                    PipMascot(phase: allowed ? .listening : .confirming, level: meter.level, size: 120,
+                              animated: !film, time: film ? t : nil)
                 }
             }
-            .frame(height: 150)
-            .rise(t, 0.25)
-            Spacer(minLength: 18)
-            Privacy(text: "Speech becomes text on this Mac").rise(t, 0.3)
-            Spacer(minLength: 22)
-            HStack(spacing: 12) {
-                Button("Back") { model.go(.wake) }.buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
+            .frame(height: 130)
+            .rise(t, 0.3)
+            Spacer().frame(height: 28)
+            // the composer, as Pip will look at the top of the screen
+            HStack(spacing: 14) {
+                Image(systemName: allowed ? "mic.fill" : "mic.slash").font(.system(size: 16))
+                    .foregroundStyle(allowed ? accent : Sea.faint)
+                Text(allowed ? (quiet ? "Can't hear you. Check the input in Control Center" : (heard.isEmpty ? "Listening…" : "Pip heard you"))
+                             : "Allow the microphone to talk to Pip")
+                    .font(StageFont.body(16)).foregroundStyle(quiet ? accent : Sea.soft)
                 Spacer()
-                if allowed && heard.isEmpty {
-                    Button("Skip") { model.go(.brain) }.buttonStyle(LinkStyle())
-                }
                 if allowed {
-                    Button("Continue") { model.go(.brain) }.buttonStyle(PrimaryStyle())
-                        .keyboardShortcut(.defaultAction).disabled(heard.isEmpty)
+                    Levels(level: meter.level, accent: accent)
                 } else {
-                    Button("Allow microphone") { model.request(.microphone) }.buttonStyle(PrimaryStyle())
-                        .keyboardShortcut(.defaultAction)
+                    Button("Allow") { model.request(.microphone) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                        .scaleEffect(0.86)
                 }
             }
-            .rise(t, 0.33)
+            .padding(.leading, 22).padding(.trailing, allowed ? 22 : 6)
+            .frame(width: 560, height: 62)
+            .glass(31)
+            .rise(t, 0.36)
+            Privacy(text: "Speech becomes text on this Mac").padding(.top, 16).rise(t, 0.42)
+            Spacer()
+            HStack {
+                Button("Back") { model.go(.wake) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
+                Spacer()
+                if allowed {
+                    if heard.isEmpty { Button("Skip") { model.go(.brain) }.buttonStyle(TextLink()).padding(.trailing, 14) }
+                    Button("Continue") { model.go(.brain) }.buttonStyle(PillPrimary())
+                        .keyboardShortcut(.defaultAction).disabled(heard.isEmpty)
+                }
+            }
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.5)
         }
         .onAppear { if allowed { start() } }
         .onChange(of: allowed) { _, now in if now { start() } }
@@ -524,87 +528,120 @@ struct EarsScene: View {
     }
 }
 
+/// A small live level meter, as on a voice composer.
+struct Levels: View {
+    var level: Double
+    var accent: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<5, id: \.self) { i in
+                let shape = [0.4, 0.75, 1.0, 0.75, 0.4][i]
+                Capsule().fill(accent)
+                    .frame(width: 3, height: max(4, 22 * shape * min(1, 0.2 + level * 1.5)))
+            }
+        }
+        .frame(height: 22)
+    }
+}
+
 struct BrainScene: View {
-    @Environment(\.stageAccent) private var accent
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
     var actions: OnboardingActions
     var t: Double
-    var film: Bool
+    @Environment(\.stageAccent) private var accent
+    @Environment(\.stageFilm) private var film
 
     var body: some View {
         let info = state.brains.first { $0.id == model.selected }
         let check = state.brainChecks[model.selected]
         let checking = check != nil && check?.ok == nil && model.checkSentAt != nil
-        return VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: "02 · Brain", title: "Pick Pip's brain",
-                        subtitle: "Who does the thinking. You can switch any time")
-            Spacer(minLength: 16)
-            VStack(spacing: 0) {
-                ForEach(Array(state.brains.enumerated()), id: \.element.id) { index, brain in
-                    row(title: short(brain), note: tag(brain), picked: !model.demo && model.selected == brain.id) {
-                        model.demo = false
-                        model.selected = brain.id
-                        model.key = ""
-                        model.latency = nil
-                        model.brainReady = state.brainChecks[brain.id]?.ok == true
+        return VStack(spacing: 0) {
+            Spacer().frame(height: 80)
+            Statement(text: "Pick Pip's brain", t: t, size: 48)
+            Lead(text: "The model that understands you and plans each step. Switch any time", t: t)
+                .frame(width: 560).padding(.top, 10)
+            Spacer().frame(height: 30)
+            HStack(alignment: .top, spacing: 0) {
+                VStack(spacing: 4) {
+                    ForEach(Array(state.brains.enumerated()), id: \.element.id) { index, brain in
+                        row(title: short(brain), note: tag(brain), picked: !model.demo && model.selected == brain.id) {
+                            model.demo = false
+                            model.selected = brain.id
+                            model.key = ""
+                            model.latency = nil
+                            model.brainReady = state.brainChecks[brain.id]?.ok == true
+                        }
+                        .rise(t, 0.28 + Double(index) * 0.035)
                     }
-                    .rise(t, 0.22 + Double(index) * 0.03)
+                    row(title: "Try without a key", note: "A demo that touches nothing", picked: model.demo) {
+                        model.demo = true
+                        actions.setDemo(true)
+                    }
+                    .rise(t, 0.28 + Double(state.brains.count) * 0.035)
                 }
-                row(title: "Try without a key", note: "Demo, touches nothing", picked: model.demo) {
-                    model.demo = true
-                    actions.setDemo(true)
-                }
-                .rise(t, 0.22 + Double(state.brains.count) * 0.03)
-            }
-            .overlay(Rectangle().stroke(Ink.rule, lineWidth: 1))
-            Spacer(minLength: 14)
-            if !model.demo, let info {
-                HStack(spacing: 10) {
-                    keyField(info)
-                    if let url = info.keyURL.flatMap(URL.init(string:)) {
-                        if film {
-                            Text("Get a key ↗").font(StageFont.body(13)).foregroundStyle(Ink.muted)
-                        } else {
-                            Button("Get a key ↗") { NSWorkspace.shared.open(url) }.buttonStyle(LinkStyle())
+                .frame(width: 400)
+                .padding(14)
+                Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1).padding(.vertical, 18)
+                VStack(alignment: .leading, spacing: 16) {
+                    if model.demo {
+                        Text("Pip shows a sample plan on a sample request, and does not touch your apps")
+                            .font(StageFont.body(15)).foregroundStyle(Sea.soft).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    } else if let info {
+                        Text(info.note).font(StageFont.small(13)).foregroundStyle(Sea.faint)
+                            .fixedSize(horizontal: false, vertical: true)
+                        keyField(info)
+                        if let url = info.keyURL.flatMap(URL.init(string:)) {
+                            if film {
+                                Text("Get a key ↗").font(StageFont.small(13)).foregroundStyle(Sea.soft)
+                            } else {
+                                Button("Get a key ↗") { NSWorkspace.shared.open(url) }.buttonStyle(TextLink())
+                            }
+                        }
+                        Spacer()
+                        Group {
+                            if checking {
+                                Shimmer(text: "Checking the key with a real request…", t: t)
+                            } else if check?.ok == true || model.brainReady {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Status(ok: true, text: "It works")
+                                    if let latency = model.latency {
+                                        Text("\(latency) ms").font(StageFont.statement(34)).foregroundStyle(.white)
+                                        Text("from question to first word").font(StageFont.small(12)).foregroundStyle(Sea.faint)
+                                    }
+                                }
+                            } else if let check, check.ok == false {
+                                Text(check.detail).font(StageFont.small(13)).foregroundStyle(accent).lineLimit(3)
+                            } else {
+                                Privacy(text: "Your key stays in this Mac's Keychain")
+                            }
                         }
                     }
                 }
-                .rise(t, 0.4)
-                Spacer(minLength: 10)
-                Group {
-                    if checking {
-                        Shimmer(text: "Checking the key with a real request…", t: t)
-                    } else if let check, check.ok == true || model.brainReady {
-                        HStack(spacing: 8) {
-                            Rectangle().fill(accent).frame(width: 8, height: 8)
-                            Text("Works\(model.latency.map { " · answered in \($0) ms" } ?? "")")
-                                .font(StageFont.body(13)).foregroundStyle(accent)
-                        }
-                    } else if let check, check.ok == false {
-                        Text(check.detail).font(StageFont.body(13)).foregroundStyle(Ink.coral).lineLimit(2)
-                    } else {
-                        Privacy(text: "Your key stays in this Mac's Keychain")
-                    }
-                }
-                .frame(height: 18, alignment: .leading)
-            } else {
-                Privacy(text: "Demo mode shows a sample plan and never touches your apps")
+                .frame(width: 330, alignment: .leading)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(22)
             }
-            Spacer(minLength: 16)
-            HStack(spacing: 12) {
-                Button("Back") { model.go(.ears) }.buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
+            .frame(width: 790, height: 330)
+            .glass(26)
+            .rise(t, 0.24)
+            Spacer()
+            HStack {
+                Button("Back") { model.go(.ears) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
                 if model.demo || model.brainReady {
-                    Button("Continue") { model.go(.eyes) }.buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
+                    Button("Continue") { model.go(.eyes) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Set up later") { model.go(.eyes) }.buttonStyle(LinkStyle())
-                    Button(checking ? "Checking" : "Check") { send(info) }
-                        .buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
+                    Button("Set up later") { model.go(.eyes) }.buttonStyle(TextLink()).padding(.trailing, 14)
+                    Button(checking ? "Checking" : "Check the key") { send(info) }
+                        .buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
                         .disabled(checking || !state.connected)
                 }
             }
-            .rise(t, 0.45)
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.5)
         }
         .onChange(of: check) { _, now in
             guard let now, now.ok == true, !model.brainReady, let info else { return }
@@ -624,9 +661,7 @@ struct BrainScene: View {
         actions.checkBrain(info.id, info.model, key.isEmpty ? nil : key)
     }
 
-    private func short(_ brain: BrainInfo) -> String {
-        brain.label.replacingOccurrences(of: " (Anthropic)", with: "")
-    }
+    private func short(_ brain: BrainInfo) -> String { brain.label.replacingOccurrences(of: " (Anthropic)", with: "") }
 
     private func tag(_ brain: BrainInfo) -> String {
         switch brain.id {
@@ -640,15 +675,18 @@ struct BrainScene: View {
     private func row(title: String, note: String, picked: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Rectangle().fill(picked ? accent : Color.clear).frame(width: 8, height: 8)
-                    .overlay(Rectangle().stroke(picked ? accent : Ink.muted.opacity(0.6), lineWidth: 1))
-                Text(title).font(StageFont.body(14, picked ? .semibold : .regular)).foregroundStyle(Ink.text)
+                ZStack {
+                    Circle().strokeBorder(picked ? accent : Color.white.opacity(0.35), lineWidth: 1.5)
+                    if picked { Circle().fill(accent).padding(4) }
+                }
+                .frame(width: 16, height: 16)
+                Text(title).font(StageFont.body(14, picked ? .semibold : .regular)).foregroundStyle(.white)
                 Spacer()
-                Text(note).font(StageFont.body(12)).foregroundStyle(Ink.muted)
+                Text(note).font(StageFont.small(12)).foregroundStyle(Sea.faint)
             }
             .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(picked ? Ink.raised : Color.clear)
+            .frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(picked ? 0.1 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -656,150 +694,222 @@ struct BrainScene: View {
 
     @ViewBuilder private func keyField(_ info: BrainInfo) -> some View {
         let placeholder = info.hasKey ? "Saved. Paste a new key to replace it"
-                                      : (info.needsKey ? "Paste your API key" : "Optional key (or ant auth login)")
+                                      : (info.needsKey ? "Paste your API key" : "Key, or sign in with ant auth login")
         ZStack(alignment: .leading) {
-            Rectangle().fill(Ink.surface)
             if film {
-                Text(model.key.isEmpty ? placeholder : String(repeating: "•", count: min(model.key.count, 28)))
-                    .font(StageFont.mono(13)).foregroundStyle(model.key.isEmpty ? Ink.muted : Ink.text).padding(.horizontal, 12)
+                Text(model.key.isEmpty ? placeholder : String(repeating: "•", count: min(model.key.count, 26)))
+                    .font(StageFont.body(14)).foregroundStyle(model.key.isEmpty ? Sea.faint : .white)
             } else {
                 SecureField(placeholder, text: $model.key)
-                    .textFieldStyle(.plain).font(StageFont.mono(13)).foregroundStyle(Ink.text)
-                    .padding(.horizontal, 12)
+                    .textFieldStyle(.plain).font(StageFont.body(14)).foregroundStyle(.white)
                     .onSubmit { send(info) }
             }
         }
-        .frame(height: 36)
-        .overlay(Rectangle().stroke(Ink.rule, lineWidth: 1))
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 42, maxHeight: 42, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Sea.deep.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
     }
 }
 
+/// A Perplexity-style permission card: what it enables (drawn), one line, three points, one privacy promise and a
+/// live status. Granted in System Settings, it moves on by itself.
 struct PermissionScene: View {
-    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
     var kind: PermissionKind
     var t: Double
     var title: String
-    var subtitle: String
+    var line: String
     var points: [String]
     var privacy: String
     var next: () -> Void
     var back: () -> Void
+    @Environment(\.stageAccent) private var accent
 
     var body: some View {
         let ok = model.granted[kind] == true
-        let label = kind == .screen ? "03 · Eyes" : "04 · Hands"
-        return VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: label, title: title, subtitle: subtitle)
-            Spacer(minLength: 18)
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(points.enumerated()), id: \.offset) { index, point in
-                    HStack(spacing: 12) {
-                        Text(String(format: "%02d", index + 1)).font(StageFont.mono(11)).foregroundStyle(Ink.muted)
-                        Text(point).font(StageFont.body(15)).foregroundStyle(Ink.text)
+        return VStack(spacing: 0) {
+            Spacer()
+            VStack(spacing: 0) {
+                PermissionArt(kind: kind, t: t, ok: ok, accent: accent)
+                    .frame(height: 190)
+                    .frame(maxWidth: .infinity)
+                    .background(LinearGradient(colors: [Sea.surface.opacity(0.28), Sea.upper.opacity(0.1)],
+                                               startPoint: .top, endPoint: .bottom))
+                VStack(alignment: .leading, spacing: 14) {
+                    RevealText(text: title, t: t, start: 0.15, stagger: 0.05, duration: 0.55, font: StageFont.statement(32),
+                               color: .white)
+                    Text(line).font(StageFont.body(15)).foregroundStyle(Sea.soft).rise(t, 0.28)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(accent)
+                                    .padding(.top, 3)
+                                Text(point).font(StageFont.body(14)).foregroundStyle(.white)
+                            }
+                            .rise(t, 0.34 + Double(index) * 0.05)
+                        }
                     }
-                    .rise(t, 0.24 + Double(index) * 0.05)
+                    .padding(.top, 4)
+                    Privacy(text: privacy).rise(t, 0.5)
+                    Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1).padding(.vertical, 2)
+                    HStack {
+                        if ok {
+                            Status(ok: true, text: "\(kind.title) is allowed")
+                        } else if model.asked.contains(kind) {
+                            Shimmer(text: "Waiting for System Settings…", t: t)
+                        } else {
+                            Status(ok: false, text: "Not allowed yet")
+                        }
+                        Spacer()
+                        if ok {
+                            Button("Continue", action: next).buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                        } else {
+                            Button(model.asked.contains(kind) ? "Open System Settings" : "Allow") { model.request(kind) }
+                                .buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
+                        }
+                    }
+                    .rise(t, 0.55)
+                    if kind == .screen && model.asked.contains(.screen) && !ok {
+                        Text("If macOS asks to quit and reopen Pip, do it. Setup continues right here")
+                            .font(StageFont.small(12)).foregroundStyle(Sea.faint)
+                    }
                 }
+                .padding(26)
             }
-            Spacer(minLength: 18)
+            .frame(width: 520)
+            .glass(26)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .rise(t, 0.08, duration: 0.7)
+            Spacer()
             HStack {
-                Text(kind.title).font(StageFont.body(14, .semibold)).foregroundStyle(Ink.text)
+                Button("Back", action: back).buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                if ok {
-                    HStack(spacing: 8) {
-                        Rectangle().fill(accent).frame(width: 8, height: 8)
-                        MonoLabel(text: "Allowed", color: accent)
-                    }
-                } else {
-                    Shimmer(text: model.asked.contains(kind) ? "Waiting for System Settings…" : "Not allowed yet", t: t,
-                            font: StageFont.mono(11))
-                }
+                if !ok { Button("Later", action: next).buttonStyle(TextLink()) }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 42)
-            .background(Ink.surface)
-            .rise(t, 0.4)
-            Spacer(minLength: 12)
-            if kind == .screen && model.asked.contains(.screen) && !ok {
-                Text("If macOS asks to quit and reopen Pip, do it: setup continues right here")
-                    .font(StageFont.body(12)).foregroundStyle(Ink.muted)
-            } else {
-                Privacy(text: privacy).rise(t, 0.45)
-            }
-            Spacer(minLength: 20)
-            HStack(spacing: 12) {
-                Button("Back", action: back).buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
-                Spacer()
-                if ok {
-                    Button("Continue", action: next).buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
-                } else {
-                    Button("Later", action: next).buttonStyle(LinkStyle())
-                    Button(model.asked.contains(kind) ? "Open System Settings" : "Allow") { model.request(kind) }
-                        .buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
-                }
-            }
-            .rise(t, 0.5)
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.6)
         }
         .onChange(of: ok) { _, now in
-            // granted in System Settings: a beat to see it, then on
-            if now { DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { if model.granted[kind] == true { next() } } }
+            if now { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { if model.granted[kind] == true { next() } } }
+        }
+    }
+}
+
+/// What the permission enables, drawn in glass: a screen with a scanning light, or a cursor pressing a button.
+struct PermissionArt: View {
+    var kind: PermissionKind
+    var t: Double
+    var ok: Bool
+    var accent: Color
+
+    var body: some View {
+        ZStack {
+            if kind == .screen {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.white.opacity(0.1))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.4), lineWidth: 1))
+                    .overlay(alignment: .topLeading) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(0..<4, id: \.self) { i in
+                                Capsule().fill(Color.white.opacity(0.35)).frame(width: [120, 160, 90, 140][i], height: 6)
+                            }
+                        }
+                        .padding(18)
+                    }
+                    .overlay {
+                        GeometryReader { g in
+                            let y = (sin(t * 1.4) + 1) / 2 * g.size.height
+                            Rectangle().fill(LinearGradient(colors: [.clear, accent.opacity(0.8), .clear],
+                                                            startPoint: .leading, endPoint: .trailing))
+                                .frame(height: 2).offset(y: y).shadow(color: accent, radius: 8)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .frame(width: 230, height: 140)
+                    .rotation3DEffect(.degrees(12), axis: (x: 1, y: -0.4, z: 0))
+            } else {
+                let press = t.truncatingRemainder(dividingBy: 2.2) / 2.2
+                let down = press > 0.55 && press < 0.7
+                let move = Ease.inOutCubic(min(1, press / 0.55))
+                Capsule().fill(down ? accent : Color.white.opacity(0.14))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.45), lineWidth: 1))
+                    .overlay(Text("Send").font(StageFont.body(15, .semibold)).foregroundStyle(down ? Sea.ink : .white))
+                    .frame(width: 150, height: 48)
+                    .scaleEffect(down ? 0.96 : 1)
+                Image(systemName: "cursorarrow")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(.white)
+                    .shadow(color: Sea.deep.opacity(0.5), radius: 6, y: 3)
+                    .offset(x: 60 - move * 40, y: 50 - move * 36)
+            }
+            if ok {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 30)).foregroundStyle(accent)
+                    .background(Circle().fill(Sea.ink).padding(3))
+                    .offset(x: 120, y: -56)
+            }
         }
     }
 }
 
 struct LookScene: View {
-    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
     var t: Double
     @Binding var theme: String
-    var film: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: "05 · Look", title: "Make Pip yours",
-                        subtitle: "Pick a look. It changes only the drawing, never what Pip can do")
-            Spacer(minLength: 20)
-            HStack(spacing: 10) {
+        VStack(spacing: 0) {
+            Spacer().frame(height: 92)
+            Statement(text: "Make Pip yours", t: t, size: 52)
+            Lead(text: "Pick a look. It changes only the drawing, never what Pip can do", t: t).padding(.top, 12)
+            Spacer()
+            HStack(spacing: 34) {
                 ForEach(Array(PipTheme.allCases.enumerated()), id: \.element) { index, look in
+                    let picked = theme == look.rawValue
                     Button {
                         guard theme != look.rawValue else { return }
                         model.themeFrom = PipTheme(rawValue: theme) ?? .classic
                         model.themeChangedAt = Date()
                         theme = look.rawValue
                     } label: {
-                        VStack(spacing: 12) {
-                            PipMascot(phase: .idle, size: 72, animated: false, time: 0.3, theme: look)
-                            Text(look.title).font(StageFont.body(12, .medium)).foregroundStyle(Ink.text)
+                        VStack(spacing: 16) {
+                            ZStack {
+                                Circle().fill(Color.white.opacity(picked ? 0.12 : 0.05))
+                                Circle().strokeBorder(picked ? look.accent : Color.white.opacity(0.3), lineWidth: picked ? 2 : 1)
+                                Ellipse().fill(Color.white.opacity(0.5)).frame(width: 46, height: 20).offset(x: -46, y: -62)
+                                PipMascot(phase: picked ? .done : .typing, size: 110, animated: false, time: t, theme: look)
+                            }
+                            .frame(width: 190, height: 190)
+                            .shadow(color: picked ? look.accent.opacity(0.5) : .clear, radius: 26)
+                            .offset(y: sin(t * 1.3 + Double(index) * 2) * 4)
+                            Text(look.title).font(StageFont.body(14, picked ? .semibold : .regular))
+                                .foregroundStyle(picked ? .white : Sea.soft)
                         }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 138)
-                        .background(theme == look.rawValue ? Ink.raised : Ink.surface)
-                        .overlay(Rectangle().stroke(theme == look.rawValue ? accent : Ink.rule, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .rise(t, 0.24 + Double(index) * 0.06)
+                    .rise(t, 0.3 + Double(index) * 0.08)
                 }
             }
-            Spacer(minLength: 16)
-            Privacy(text: "Change it any time: Settings → Pip → Look").rise(t, 0.42)
-            Spacer(minLength: 20)
-            HStack(spacing: 12) {
-                Button("Back") { model.go(.hands) }.buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
+            Privacy(text: "Change it any time in Settings").padding(.top, 30).rise(t, 0.5)
+            Spacer()
+            HStack {
+                Button("Back") { model.go(.hands) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Continue") { model.go(.shortcut) }.buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
+                Button("Continue") { model.go(.shortcut) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
             }
-            .rise(t, 0.48)
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.55)
         }
     }
 }
 
 struct ShortcutScene: View {
-    @Environment(\.stageAccent) private var accent
-    static let names = ["⌃": "control", "⌥": "option", "⌘": "command", "⇧": "shift", "⇪": "caps"]
+    static let names = ["⌃": "control", "⌥": "option", "⌘": "command", "⇧": "shift", "⇪": "caps lock"]
     @ObservedObject var state: AppState
     @ObservedObject var model: OnboardingModel
     var t: Double
+    @Environment(\.stageAccent) private var accent
 
     var body: some View {
         let keys = state.shortcut.map { String($0) }.reduce(into: [String]()) { parts, ch in
@@ -811,88 +921,99 @@ struct ShortcutScene: View {
                 parts.append(ch)
             }
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: "06 · Shortcut", title: "Your shortcut to Pip",
-                        subtitle: "Show or hide Pip from anywhere. Try it now")
-            Spacer(minLength: 22)
-            HStack(spacing: 10) {
+        return VStack(spacing: 0) {
+            Spacer().frame(height: 92)
+            Statement(text: "Your shortcut to Pip", t: t, size: 52)
+            Lead(text: "Show or hide Pip from anywhere. Try it now", t: t).padding(.top, 12)
+            Spacer()
+            HStack(spacing: 18) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
-                    VStack(spacing: 6) {
-                        Text(key).font(StageFont.display(key.count > 1 ? 22 : 28)).foregroundStyle(Ink.text)
-                        if let name = Self.names[key] { MonoLabel(text: name) }
+                    VStack(alignment: key.count > 1 ? .leading : .center, spacing: 10) {
+                        Text(key).font(.system(size: key.count > 1 ? 30 : 44, weight: .regular)).foregroundStyle(.white)
+                        if let name = Self.names[key] { Text(name).font(StageFont.small(13)).foregroundStyle(Sea.soft) }
                     }
-                        .padding(.horizontal, key.count > 1 ? 26 : 0)
-                        .frame(minWidth: 84, minHeight: 84)
-                        .background(Ink.surface)
-                        .overlay(Rectangle().stroke(model.shortcutTried ? accent : Ink.rule, lineWidth: 1))
-                        .rise(t, 0.24 + Double(index) * 0.07)
+                    .padding(.horizontal, key.count > 1 ? 34 : 0)
+                    .frame(minWidth: 150, minHeight: 150)
+                    .glass(30)
+                    .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .strokeBorder(model.shortcutTried ? accent : .clear, lineWidth: 2))
+                    .shadow(color: model.shortcutTried ? accent.opacity(0.5) : .clear, radius: 24)
+                    .offset(y: sin(t * 1.1 + Double(index) * 1.6) * 5)
+                    .rise(t, 0.3 + Double(index) * 0.1, duration: 0.7)
                 }
             }
-            Spacer(minLength: 16)
             Group {
                 if model.shortcutTried {
-                    HStack(spacing: 8) {
-                        Rectangle().fill(accent).frame(width: 8, height: 8)
-                        Text("That's it").font(StageFont.body(14)).foregroundStyle(accent)
-                    }
+                    Status(ok: true, text: "That's it")
                 } else {
-                    Shimmer(text: "Press \(state.shortcut) twice", t: t, font: StageFont.body(14))
+                    Shimmer(text: "Press \(state.shortcut) twice: Pip hides, then comes back", t: t, font: StageFont.body(15))
                 }
             }
-            .rise(t, 0.4)
-            Spacer(minLength: 20)
-            HStack(spacing: 12) {
-                Button("Back") { model.go(.look) }.buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
+            .padding(.top, 34)
+            .rise(t, 0.5)
+            Spacer()
+            HStack {
+                Button("Back") { model.go(.look) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Continue") { model.go(.first) }.buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
+                Button("Continue") { model.go(.first) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
             }
-            .rise(t, 0.46)
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.55)
         }
         .onChange(of: state.visible) { _, _ in model.shortcutTried = true }
     }
 }
 
 struct FirstScene: View {
-    @Environment(\.stageAccent) private var accent
     @ObservedObject var model: OnboardingModel
-    @ObservedObject var state: AppState
     var actions: OnboardingActions
     var t: Double
+    @Environment(\.stageAccent) private var accent
 
     static let ideas = ["Open Calculator and work out 18% of 64", "Make a note that says hello", "What is on my screen?"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SceneHeader(t: t, label: "07 · First task", title: "Ask Pip to do something",
-                        subtitle: "Pick one, or close this and just say what you want")
-            Spacer(minLength: 18)
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(spacing: 0) {
+            Spacer().frame(height: 92)
+            Statement(text: "Ask Pip to do something", t: t, size: 52)
+            Lead(text: "Pick one to watch Pip work, or close this and just say what you want", t: t).padding(.top, 12)
+            Spacer()
+            HStack(spacing: 14) {
+                PipMascot(phase: .listening, level: 0.2, size: 34, animated: false, time: t)
+                Text("Ask Pip anything…").font(StageFont.body(17)).foregroundStyle(Sea.faint)
+                Spacer()
+                Image(systemName: "mic.fill").font(.system(size: 16)).foregroundStyle(accent)
+            }
+            .padding(.leading, 14).padding(.trailing, 22)
+            .frame(width: 600, height: 64)
+            .glass(32)
+            .rise(t, 0.28)
+            VStack(spacing: 10) {
                 ForEach(Array(Self.ideas.enumerated()), id: \.offset) { index, idea in
                     Button { finish(idea) } label: {
-                        HStack(spacing: 12) {
-                            Text("“").font(StageFont.display(20)).foregroundStyle(accent)
-                            Text(idea).font(StageFont.body(15)).foregroundStyle(Ink.text)
-                            Spacer()
-                            Text("↗").font(StageFont.mono(12)).foregroundStyle(Ink.muted)
+                        HStack(spacing: 10) {
+                            Image(systemName: "sparkle").font(.system(size: 12)).foregroundStyle(accent)
+                            Text(idea).font(StageFont.body(15)).foregroundStyle(.white)
                         }
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .background(Ink.surface)
-                        .contentShape(Rectangle())
+                        .padding(.horizontal, 18)
+                        .frame(height: 40)
+                        .glass(20)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .rise(t, 0.24 + Double(index) * 0.06)
+                    .rise(t, 0.38 + Double(index) * 0.07)
                 }
             }
-            Spacer(minLength: 16)
-            Privacy(text: "Esc twice stops Pip at any moment").rise(t, 0.44)
-            Spacer(minLength: 20)
-            HStack(spacing: 12) {
-                Button("Back") { model.go(.shortcut) }.buttonStyle(GhostStyle()).keyboardShortcut(.cancelAction)
+            .padding(.top, 22)
+            Privacy(text: "Esc twice stops Pip at any moment").padding(.top, 24).rise(t, 0.6)
+            Spacer()
+            HStack {
+                Button("Back") { model.go(.shortcut) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Finish") { finish(nil) }.buttonStyle(PrimaryStyle()).keyboardShortcut(.defaultAction)
+                Button("Finish") { finish(nil) }.buttonStyle(PillPrimary()).keyboardShortcut(.defaultAction)
             }
-            .rise(t, 0.5)
+            .padding(.horizontal, 30).padding(.bottom, 26)
+            .rise(t, 0.62)
         }
     }
 
@@ -900,8 +1021,9 @@ struct FirstScene: View {
         guard model.finishingAt == nil else { return }
         model.firstTask = task
         model.finishingAt = Date()
-        // the card flies home, then the stage goes and the real widget takes over
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { actions.finish(task) }
+        actions.finishing()
+        // the window flies home as Pip's pill, then the real widget takes over
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { actions.finish(task) }
     }
 }
 
@@ -912,10 +1034,35 @@ final class StageWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
+/// The window's root: the stage scaled into the window, and, once the finale is under way, only Pip's pill, so the
+/// window can shrink around it and fly to the top of the screen.
+struct StageRoot: View {
+    @ObservedObject var model: OnboardingModel
+    let stage: OnboardingStage
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: model.finishingAt == nil)) { timeline in
+            let flying = model.finishingAt.map { timeline.date.timeIntervalSince($0) > 0.45 } ?? false
+            if flying {
+                HomePill(t: timeline.date.timeIntervalSinceReferenceDate)
+                    .environment(\.stageAccent, PipTheme.current.accent)
+                    .environment(\.colorScheme, .dark)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GeometryReader { g in
+                    let s = min(g.size.width / OnboardingStage.size.width, g.size.height / OnboardingStage.size.height)
+                    stage
+                        .scaleEffect(s)
+                        .frame(width: g.size.width, height: g.size.height)
+                }
+            }
+        }
+    }
+}
+
 @MainActor
 final class OnboardingWindow {
     private var window: StageWindow?
-    private var blur: NSVisualEffectView?
     private let state: AppState
     private let actions: OnboardingActions
     let model = OnboardingModel()
@@ -927,6 +1074,16 @@ final class OnboardingWindow {
 
     var isOpen: Bool { window?.isVisible == true }
 
+    private var visible: NSRect { (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900) }
+
+    /// Centred, at the stage's size, or smaller on small screens.
+    private var homeFrame: NSRect {
+        let size = OnboardingStage.size
+        let scale = min(1, (visible.width - 80) / size.width, (visible.height - 60) / size.height)
+        let w = size.width * scale, h = size.height * scale
+        return NSRect(x: visible.midX - w / 2, y: visible.midY - h / 2, width: w, height: h)
+    }
+
     func show(from start: OnboardingStep? = nil) {
         if let start {
             model.previous = nil
@@ -934,57 +1091,53 @@ final class OnboardingWindow {
             model.changedAt = Date()
         }
         model.finishingAt = nil
-        let screen = NSScreen.main ?? NSScreen.screens.first
-        let frame = screen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         if window == nil {
-            let window = StageWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            let window = StageWindow(contentRect: homeFrame, styleMask: [.borderless], backing: .buffered, defer: false)
             window.isOpaque = false
             window.backgroundColor = .clear
-            window.hasShadow = false
-            window.level = .normal  // System Settings must be able to come in front of it
+            window.hasShadow = true
+            window.isMovableByWindowBackground = true
             window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             window.isReleasedWhenClosed = false
-            let container = NSView(frame: CGRect(origin: .zero, size: frame.size))
-            let blur = NSVisualEffectView(frame: container.bounds)
-            blur.material = .fullScreenUI
-            blur.blendingMode = .behindWindow
-            blur.state = .active
-            blur.appearance = NSAppearance(named: .darkAqua)
-            blur.autoresizingMask = [.width, .height]
-            container.addSubview(blur)
-            let host = NSHostingView(rootView: OnboardingStage(state: state, model: model, meter: state.meter, actions: actions))
-            host.frame = container.bounds
-            host.autoresizingMask = [.width, .height]
-            container.addSubview(host)
-            window.contentView = container
+            let stage = OnboardingStage(state: state, model: model, meter: state.meter, actions: actions)
+            window.contentView = NSHostingView(rootView: StageRoot(model: model, stage: stage))
             self.window = window
-            self.blur = blur
         }
-        window?.setFrame(frame, display: true)
-        blur?.alphaValue = 0
+        window?.setFrame(homeFrame, display: true)
+        window?.alphaValue = 0
         state.onboarding = true
         model.refresh()
         model.watch()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.6
-            blur?.animator().alphaValue = 1
+            context.duration = 0.5
+            window?.animator().alphaValue = 1
+        }
+    }
+
+    /// The finale: the window shrinks around Pip's pill and rises to the top centre of the screen.
+    func flyHome() {
+        guard let window else { return }
+        let full = (NSScreen.main ?? NSScreen.screens.first)?.frame ?? visible
+        let pill = NSRect(x: full.midX - 200, y: visible.maxY - 70, width: 400, height: 64)
+        window.hasShadow = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.75
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.6, 0, 0.2, 1)
+            window.animator().setFrame(pill, display: true)
         }
     }
 
     func close() {
         model.stopWatching()
         state.onboarding = false
+        guard let window else { return }
         NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.35
-            blur?.animator().alphaValue = 0
-            window?.animator().alphaValue = 0
-        }, completionHandler: { [weak self] in
-            Task { @MainActor in
-                self?.window?.orderOut(nil)
-                self?.window?.alphaValue = 1
-            }
+            context.duration = 0.3
+            window.animator().alphaValue = 0
+        }, completionHandler: {
+            Task { @MainActor in window.orderOut(nil) }
         })
     }
 }

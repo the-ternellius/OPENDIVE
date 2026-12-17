@@ -54,19 +54,17 @@ enum OnboardingFilm {
             model.themeChangedAt = at < 0 ? nil : Date().addingTimeInterval(-(t - at))
         },
         Shot(step: .shortcut, seconds: 2.8) { model, _, t in model.shortcutTried = t > 1.5 },
-        Shot(step: .first, seconds: 3.4) { model, _, t in model.finishingAt = t > 2.0 ? Date() : nil },
+        Shot(step: .first, seconds: 3.9) { model, _, t in model.finishingAt = t > 2.0 ? Date() : nil },
     ]
 
-    /// A stand-in desktop for the stage to dim: a wallpaper and two windows (the live stage blurs the real one).
+    /// A stand-in desktop around the setup window: a soft wallpaper and the menu bar.
     static func desktop() -> some View {
-        ZStack {
-            LinearGradient(colors: [Color(hex: 0x2B3A4A), Color(hex: 0x6C5A4E), Color(hex: 0xC9A27E)],
+        ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(hex: 0x9DB7CC), Color(hex: 0xC9B8A8), Color(hex: 0xE7D2BE)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-            RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.95)).frame(width: 620, height: 420).offset(x: -280, y: 40)
-            RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.18)).frame(width: 520, height: 360).offset(x: 320, y: -60)
+            Rectangle().fill(Color.white.opacity(0.35)).frame(height: 26)
         }
         .frame(width: size.width, height: size.height)
-        .blur(radius: 18)
     }
 
     static func frame(_ shot: Shot, previous: OnboardingStep?, t: Double, finale: Double?) -> some View {
@@ -78,10 +76,21 @@ enum OnboardingFilm {
         shot.setup(model, state, t)
         let actions = OnboardingActions(checkBrain: { _, _, _ in }, useBrain: { _, _, _ in }, setDemo: { _ in },
                                         listen: {}, finish: { _ in }, later: {})
+        // the finale: after 0.45 s only Pip's pill remains, and it flies to the top of the screen
+        let flight = finale.map { Ease.inOutCubic(Ease.progress($0, 0.45, 0.75)) }
         return ZStack {
             desktop()
-            OnboardingStage(state: state, model: model, meter: state.meter, actions: actions,
-                            frame: StageFrame(t: t, finale: finale), stageSize: size)
+            if let flight, flight > 0 {
+                HomePill(t: t)
+                    .environment(\.stageAccent, PipTheme.current.accent)
+                    .environment(\.stageFilm, true)
+                    .environment(\.colorScheme, .dark)
+                    .offset(y: -(Double(size.height) / 2 - 66) * flight)
+            } else {
+                OnboardingStage(state: state, model: model, meter: state.meter, actions: actions,
+                                frame: StageFrame(t: t, finale: finale))
+                    .shadow(color: .black.opacity(0.35), radius: 40, y: 20)
+            }
         }
         .frame(width: size.width, height: size.height)
         .environment(\.colorScheme, .dark)
