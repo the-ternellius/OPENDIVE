@@ -1,0 +1,136 @@
+:root {
+  color-scheme: dark;
+  --secondary: #a4a4a4;
+  --rule: #303030;
+  --ease: 150ms cubic-bezier(.2,0,0,1);
+  font: 17px/1.58 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  color: #fafafa;
+  background: black;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box }
+body, figure, h1, h2, h3, p { margin: 0 }
+a { color: inherit; text-underline-offset: .21em; text-decoration-color: #777 }
+a, button { transition: color var(--ease), opacity var(--ease) }
+button { background: none; border: 0; color: inherit; padding: 0; font: inherit; cursor: pointer }
+a:hover, button:hover { color: #bbb }
+:focus-visible { outline: 2px solid #ffab97; outline-offset: 4px }
+button:active, .button:active { transform: scale(.96) }
+.skip { position: absolute; left: 1rem; top: -8rem; background: #111; padding: 8px; z-index: 1 }
+.skip:focus { top: 1rem }
+header, footer, nav { display: flex; align-items: center; gap: 30px }
+header, footer { padding: 14px 2.5%; max-width: 1680px; margin: auto; font-size: 14px; font-weight: 500 }
+header a, footer a, .watch, figcaption a, .chapters a { text-decoration: none }
+header .wordmark, footer .wordmark { font-weight: 600; font-size: 21px; letter-spacing: -.05em }
+.github { margin-left: auto }
+.button { display: inline-flex; align-items: center; background: #fafafa; color: #080808; border-radius: 30px; padding: 8px 18px }
+.button:hover { color: #000; opacity: .85 }
+section { width: min(680px, 100% - 44px); margin: 0 auto clamp(72px, 8vw, 124px); scroll-margin-top: 40px }
+.intro { text-align: center; width: 100%; padding: clamp(56px, 10vh, 118px) 0 0 }
+.intro p { color: #dadada; line-height: 1.4; margin: 0 16px }
+.intro .meta { font-size: 14px; color: var(--secondary) }
+h1, h2, h3 { font-weight: 500; letter-spacing: -.038em; line-height: 1.14; text-wrap: balance }
+h1 { margin: 24px auto; font-size: clamp(39px, 4vw, 54px) }
+h2 { font-size: clamp(30px, 3vw, 38px); margin-bottom: 24px }
+h3 { margin-top: 32px; font-size: 21px; letter-spacing: -.025em }
+h3 + p { margin-top: 10px }
+p { text-wrap: pretty; color: #e3e3e3; margin-top: 20px; letter-spacing: -.01em }
+p.fine, figcaption { font-size: 14px; color: var(--secondary); line-height: 1.55 }
+.watch { display: inline-flex; align-items: center; gap: 9px; font-size: 15px; padding: 10px }
+.watch span:first-child { font-size: 12px }
+.watch span:last-child { color: var(--secondary); font-variant-numeric: tabular-nums }
+.scene { width: min(99%, 626px); margin: clamp(18px, 4vh, 50px) auto 18px; position: relative }
+#stage { width: 100%; display: block; font-size: 12px; fill: #f5f5f7; letter-spacing: -.02em }
+#stage .app { text-anchor: middle; font-weight: 500; font-size: 10px }
+.icon { position: absolute; right: -5%; bottom: -6px; height: 40px; width: 40px; color: #ccc;
+  background: #1c1c1c; border-radius: 50%; font-size: 14px }
+.icon:hover { color: white }
+.cursor { transform: translate(519px,287px) }
+.scene.live .cursor { animation: travel 11s infinite }
+.scene.live .reminders, .scene.live .calendar, .scene.live .browser, .scene.live .drawing {
+  transform-box: fill-box; transform-origin: center; animation: focus 11s infinite;
+}
+.scene.live .calendar { animation-delay: -8.25s }
+.scene.live .browser { animation-delay: -5.5s }
+.scene.live .drawing { animation-delay: -2.75s }
+.scene.live .check { animation: tick 11s infinite }
+.scene.live .event { animation: book 11s infinite }
+.scene.live .arrow { stroke-dasharray: 84; animation: join 11s infinite }
+.scene.live.paused #stage * { animation-play-state: paused }
+@keyframes focus {
+  0%, 25%, 100% { transform: scale(.95); opacity: .91 }
+  8%, 18% { transform: scale(1.09); opacity: 1 }
+}
+@keyframes travel {
+  0%, 100% { transform: translate(346px,293px) }
+  5% { transform: translate(205px,183px) }
+  10%, 12%, 16% { transform: translate(93px,128px) }
+  11% { transform: translate(93px,128px) scale(.8) }
+  23% { transform: translate(294px,56px) }
+  30% { transform: translate(432px,99px) }
+  36%, 38%, 42% { transform: translate(445px,123px) }
+  37% { transform: translate(445px,123px) scale(.8) }
+  51% { transform: translate(305px,276px) }
+  58%, 60%, 64% { transform: translate(72px,294px) }
+  59% { transform: translate(72px,294px) scale(.8) }
+  74% { transform: translate(364px,333px) }
+  78% { transform: translate(493px,237px) }
+  81% { transform: translate(466px,289px) }
+  88%, 92% { transform: translate(530px,285px) }
+}
+@keyframes tick { 0%, 10%, 100% { opacity: 0 } 11%, 96% { opacity: 1 } }
+@keyframes book { 0%, 36%, 100% { opacity: 0 } 38%, 96% { opacity: 1 } }
+@keyframes join { 0%, 81%, 100% { stroke-dashoffset: 84 } 88%, 96% { stroke-dashoffset: 0 } }
+video { display: block; width: 100%; height: auto; background: #1f1f1f; border-radius: 13px;
+  outline: 1px solid #ffffff1a; outline-offset: -1px }
+.player { margin: 32px -14% 0 }
+.chapters, figcaption, .terminal div { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap }
+.chapters { gap: 4px 16px; margin-top: 10px; font-size: 14px; color: var(--secondary) }
+.chapters a { padding: 8px 0 }
+.chapters a[aria-current], .chapters a:hover, figcaption a { color: white }
+time, .time { font-variant-numeric: tabular-nums; margin-right: 6px }
+#clips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; margin-top: 32px; scroll-margin-top: 24px }
+figcaption { margin-top: 10px }
+kbd { font: inherit; white-space: nowrap; color: white }
+table { width: 100%; border-collapse: collapse; margin: 28px 0 0; font-size: 16px; text-align: right; font-variant-numeric: tabular-nums }
+th, td { padding: 13px 0; border-bottom: 1px solid var(--rule); font-weight: inherit }
+th:first-child { text-align: left; padding-right: 12px; width: 52% }
+thead { color: var(--secondary); font-size: .88em }
+.terminal { margin-top: 24px; padding: 16px 21px 20px; background: #171717; border-radius: 13px; font-size: 14px }
+.terminal div { color: var(--secondary) }
+#copy { color: white; padding: 4px 0 }
+pre { margin: 15px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.75 ui-monospace, Menlo, monospace }
+footer { border-top: 1px solid var(--rule); padding-block: 36px; flex-wrap: wrap; color: #c9c9c9 }
+footer .wordmark { margin-right: auto; color: white }
+@media (max-width: 940px) { .player { margin-inline: 0 } }
+@media (max-width: 780px) {
+  header, footer { padding-inline: 20px; gap: 18px; font-size: 13px }
+  header .wordmark { font-size: 19px }
+  nav { display: none }
+  .icon { right: 2%; bottom: -48px; background: transparent }
+  .button { padding: 8px 14px }
+  .intro { padding-top: 64px; margin-bottom: 94px }
+  .scene { margin: 38px auto 28px }
+  h1 { margin: 19px 0 }
+  #clips { gap: 14px }
+  .chapters { justify-content: flex-start }
+  .chapters a { padding-block: 6px }
+  footer .wordmark { width: 100% }
+  header { gap: 14px }
+}
+@media (max-width: 530px) {
+  #clips { grid-template-columns: 1fr; gap: 36px; max-width: 330px; margin-inline: auto }
+  .terminal { padding: 14px }
+  pre { font-size: 13px }
+  table { font-size: 14px }
+  th:first-child { width: 44% }
+  header { padding-inline: 14px; gap: 10px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}
+@media (min-width: 781px) and (max-height: 790px) {
+  .intro { padding-top: 6vh }
+  .scene { margin-block: 20px 10px; max-width: 580px }
+  h1 { font-size: 46px; margin-block: 20px }
+}

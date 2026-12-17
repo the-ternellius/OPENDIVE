@@ -4,21 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OpenPeeP: open-source voice computer use for macOS</title>
-  <meta name="description" content="Talk to your Mac and Peep does the clicking. OpenPeeP is a free, open-source voice agent for macOS that opens apps, clicks, types and answers in captions, inspired by ChatGPT's Skydive mode.">
+  <meta name="description" content="Control your Mac with your voice. Watch OpenPeeP add a meeting to Calendar and draw a diagram in Excalidraw, then build it from source.">
   <link rel="canonical" href="https://the-ternellius.github.io/OpenPeeP/">
-  <!-- Google Search Console: paste the google-site-verification meta tag on the next line -->
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="OpenPeeP">
-  <meta property="og:title" content="OpenPeeP: talk to your Mac, Peep does the clicking">
-  <meta property="og:description" content="Free, open-source voice computer use for macOS. Simple commands finish in about half a second.">
+  <meta property="og:title" content="Meet OpenPeeP">
+  <meta property="og:description" content="Use your voice to schedule a meeting, draw a diagram or tick off a reminder on your Mac.">
   <meta property="og:url" content="https://the-ternellius.github.io/OpenPeeP/">
   <meta property="og:image" content="https://the-ternellius.github.io/OpenPeeP/og.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Peep, a coral droplet diver in a mask, next to the words: OpenPeeP. Talk to your Mac. Peep does the clicking.">
+  <meta property="og:image:alt" content="Peep above the words OpenPeeP. Control your Mac with your voice.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="theme-color" content="#D6F5F2">
+  <meta name="theme-color" content="#000000">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <script type="application/ld+json">
@@ -36,331 +35,186 @@
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
   }
   </script>
-  <style>
-    :root {
-      --surface: #E3F8F5;
-      --surface-low: #A6E3E1;
-      --shallows: #1D7A94;
-      --midwater: #145C7A;
-      --deep: #0C2F4C;
-      --seabed: #061626;
-      --ink: #1A294A;
-      --ink-soft: #33466B;
-      --foam: #F2FAFB;
-      --foam-soft: #C4E3EA;
-      --coral-top: #FFB86B;
-      --coral-bottom: #FF5C8A;
-      --teal: #3FD8CA;
-      --rounded: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
-      --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-      --measure: 34rem;
-    }
-    *, *::before, *::after { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body {
-      margin: 0;
-      font: 400 1.0625rem/1.6 var(--text);
-      color: var(--foam);
-      background: linear-gradient(var(--shallows) 0%, var(--midwater) 30%, var(--deep) 62%, var(--seabed) 100%);
-      -webkit-font-smoothing: antialiased;
-    }
-    img { max-width: 100%; height: auto; display: block; }
-    a { color: inherit; }
-    :focus-visible { outline: 3px solid var(--teal); outline-offset: 3px; border-radius: 6px; }
-    .skip { position: absolute; left: -999px; top: 0; }
-    .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--ink); color: var(--foam); padding: .5rem 1rem; }
-    .wrap { width: min(68rem, 100% - 3rem); margin-inline: auto; }
-
-    /* the surface: light water, dark ink */
-    .surface {
-      position: relative;
-      color: var(--ink);
-      background: linear-gradient(var(--surface) 0%, #C9F0EC 55%, var(--surface-low) 100%);
-      overflow: hidden;
-    }
-    nav { display: flex; align-items: center; gap: 1.75rem; padding-block: 1.25rem; }
-    .brand { display: flex; align-items: center; gap: .6rem; text-decoration: none; margin-right: auto;
-      font: 800 1.25rem/1 var(--rounded); letter-spacing: .01em; }
-    .brand img { width: 36px; height: 36px; }
-    nav .link { text-decoration: none; font-weight: 600; color: var(--ink-soft); }
-    nav .link:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
-    .hero { display: grid; grid-template-columns: 1.25fr .75fr; align-items: center; gap: 2rem;
-      padding-block: 3.5rem 9rem; }
-    h1 { font: 800 clamp(2.6rem, 6vw, 4.4rem)/1.02 var(--rounded); letter-spacing: -.02em; margin: 0 0 1.25rem; }
-    .lede { font-size: 1.25rem; line-height: 1.5; color: var(--ink-soft); max-width: var(--measure); margin: 0 0 2rem; }
-    .actions { display: flex; flex-wrap: wrap; gap: .875rem; margin-bottom: 1.5rem; }
-    .button { display: inline-flex; align-items: center; gap: .55rem; padding: .85rem 1.35rem; border-radius: 999px;
-      font: 700 1.05rem/1 var(--rounded); text-decoration: none; transition: transform .15s ease, box-shadow .15s ease; }
-    .button.primary { color: #fff; background: linear-gradient(135deg, var(--coral-top), var(--coral-bottom));
-      box-shadow: 0 6px 18px rgba(255, 92, 138, .35); }
-    .button.primary:hover { transform: translateY(-1px); box-shadow: 0 9px 22px rgba(255, 92, 138, .45); }
-    .button.secondary { color: var(--ink); background: rgba(255, 255, 255, .55); box-shadow: inset 0 0 0 2px rgba(26, 41, 74, .25); }
-    .button.secondary:hover { background: rgba(255, 255, 255, .8); }
-    .button svg { width: 20px; height: 20px; }
-    .fineprint { font-size: .95rem; color: var(--ink-soft); margin: 0; max-width: var(--measure); }
-
-    .pip { position: relative; justify-self: center; width: min(100%, 300px); }
-    .pip img { width: 100%; animation: bob 3.4s ease-in-out infinite; filter: drop-shadow(0 18px 24px rgba(26, 41, 74, .18)); }
-    .bubble { position: absolute; border: 2.5px solid rgba(255, 255, 255, .9); border-radius: 50%; opacity: 0;
-      left: 81%; top: 14%; animation: rise 4.2s ease-in infinite; }
-    .bubble:nth-of-type(1) { width: 14px; height: 14px; }
-    .bubble:nth-of-type(2) { width: 10px; height: 10px; animation-delay: 1.4s; left: 84%; }
-    .bubble:nth-of-type(3) { width: 18px; height: 18px; animation-delay: 2.8s; left: 79%; }
-    @keyframes bob { 50% { transform: translateY(-10px) rotate(-2deg); } }
-    @keyframes rise {
-      0% { transform: translate(0, 0); opacity: 0; }
-      15% { opacity: 1; }
-      100% { transform: translate(8px, -120px); opacity: 0; }
-    }
-    .waterline { position: absolute; left: 0; right: 0; bottom: -1px; width: 100%; height: 120px; pointer-events: none; }
-
-    /* under water: dark water, foam text */
-    section { padding-block: 5.5rem; }
-    h2 { font: 800 clamp(2rem, 4vw, 2.75rem)/1.1 var(--rounded); letter-spacing: -.015em; margin: 0 0 1rem; }
-    .intro { color: var(--foam-soft); font-size: 1.15rem; max-width: var(--measure); margin: 0 0 3rem; }
-    .steps { list-style: none; counter-reset: step; padding: 0; margin: 0 0 4rem;
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.5rem; }
-    .steps li { counter-increment: step; }
-    .steps li::before { content: counter(step); display: grid; place-items: center; width: 2.6rem; height: 2.6rem;
-      margin-bottom: 1rem; border-radius: 50%; font: 800 1.2rem/1 var(--rounded); color: var(--ink);
-      background: linear-gradient(135deg, var(--coral-top), var(--coral-bottom)); }
-    h3 { font: 700 1.3rem/1.25 var(--rounded); margin: 0 0 .5rem; }
-    .steps p, .features p { margin: 0; color: var(--foam-soft); }
-    .screen { margin: 0; border-radius: 18px; overflow: hidden; box-shadow: 0 30px 60px rgba(3, 12, 24, .45); }
-    figcaption { font-size: .95rem; color: var(--foam-soft); margin-top: .85rem; }
-
-    .log { display: grid; gap: 1.1rem; max-width: 52rem; margin: 0; padding: 0; list-style: none; }
-    .log li { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; gap: .35rem 1.5rem; align-items: end; }
-    .log q { font: 700 1.15rem/1.35 var(--rounded); quotes: "\201C" "\201D"; }
-    .log .how { grid-column: 1; color: var(--foam-soft); font-size: .98rem; }
-    .log .secs { grid-row: 1 / span 2; grid-column: 2; text-align: right; font: 800 1.6rem/1 var(--rounded);
-      font-variant-numeric: tabular-nums; }
-    .log .secs small { font-size: .9rem; font-weight: 600; color: var(--foam-soft); margin-left: .15rem; }
-    .bar { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .1); overflow: hidden; }
-    .bar span { display: block; height: 100%; border-radius: inherit; width: calc(var(--s) / 5 * 100%);
-      background: linear-gradient(90deg, var(--coral-top), var(--coral-bottom)); }
-    .note { color: var(--foam-soft); font-size: .95rem; margin: 1.75rem 0 0; }
-    .note a { color: var(--teal); }
-
-    .features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2.25rem 3.5rem; margin: 0 0 3rem; }
-    .features div { padding-left: 1.1rem; border-left: 3px solid var(--teal); }
-    .brains { max-width: 44rem; font-size: 1.1rem; color: var(--foam-soft); margin: 0 0 4rem; }
-    .brains strong { color: var(--foam); }
-    .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; align-items: start; }
-
-    .terminal { max-width: 46rem; border-radius: 14px; overflow: hidden; background: #0A1424;
-      box-shadow: 0 24px 50px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 255, 255, .08); }
-    .terminal header { display: flex; align-items: center; gap: .5rem; padding: .7rem 1rem;
-      background: rgba(255, 255, 255, .06); }
-    .terminal header i { width: 12px; height: 12px; border-radius: 50%; background: #FF5F57; }
-    .terminal header i:nth-child(2) { background: #FEBC2E; }
-    .terminal header i:nth-child(3) { background: #28C840; }
-    .copy { margin-left: auto; font: 600 .9rem/1 var(--text); color: var(--foam); cursor: pointer;
-      background: rgba(255, 255, 255, .1); border: 0; border-radius: 8px; padding: .45rem .8rem; }
-    .copy:hover { background: rgba(255, 255, 255, .18); }
-    .terminal pre { margin: 0; padding: 1.25rem 1.4rem 1.4rem; overflow-x: auto;
-      font: 500 .98rem/1.75 var(--mono); color: #E6F4F6; }
-    .terminal .dim { color: #7F9BB0; }
-    .after { max-width: 46rem; color: var(--foam-soft); margin: 1.5rem 0 0; }
-    .after a { color: var(--teal); }
-
-    footer { padding-block: 3.5rem 4rem; color: var(--foam-soft); font-size: .95rem; }
-    footer .wrap { display: grid; grid-template-columns: auto 1fr; gap: 1.5rem; align-items: center; }
-    footer img { width: 56px; height: 56px; opacity: .9; }
-    footer p { margin: 0 0 .35rem; max-width: 46rem; }
-    footer a { color: var(--foam); }
-
-    @media (max-width: 860px) {
-      .hero { grid-template-columns: 1fr; padding-block: 1.5rem 7.5rem; }
-      .pip { width: 190px; justify-self: start; order: -1; }
-      .steps, .features, .gallery { grid-template-columns: 1fr; }
-      nav .link { display: none; }
-      section { padding-block: 4rem; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      html { scroll-behavior: auto; }
-      .pip img, .bubble { animation: none; }
-      .button { transition: none; }
-    }
-  
-    .film { display: block; width: 100%; max-width: 1040px; margin: 28px auto 0; border-radius: 18px;
-            box-shadow: 0 24px 60px rgba(4, 16, 34, .45); background: #06182B; }
-    .clips { display: flex; gap: 28px; justify-content: center; flex-wrap: wrap; margin-top: 28px; }
-    .clips video { width: min(320px, 44vw); aspect-ratio: 9 / 16; border-radius: 22px; background: #06182B;
-                   box-shadow: 0 20px 50px rgba(4, 16, 34, .45); }
-</style>
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-
-  <header class="surface">
-    <div class="wrap">
-      <nav aria-label="Main">
-        <a class="brand" href="./"><img src="favicon.png" alt="" width="36" height="36">OpenPeeP</a>
-        <a class="link" href="#demo">Demo</a>
-        <a class="link" href="#how">How it works</a>
-        <a class="link" href="#speed">Speed</a>
-        <a class="link" href="#setup">Set it up</a>
-        <a class="button secondary" href="https://github.com/the-ternellius/OpenPeeP">GitHub</a>
-      </nav>
-
-      <div class="hero">
-        <div>
-          <h1>Talk to your Mac.<br>Peep does the clicking.</h1>
-          <p class="lede">OpenPeeP is open-source voice computer use for macOS. Say what you want in your own words, and Peep opens apps, clicks, types and answers in captions right where he’s working.</p>
-          <div class="actions">
-            <a class="button primary" href="https://github.com/the-ternellius/OpenPeeP">
-              <svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38v-1.33c-2.23.48-2.7-1.07-2.7-1.07-.36-.92-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
-              View on GitHub
-            </a>
-            <a class="button secondary" href="#setup">Set it up</a>
-          </div>
-          <p class="fineprint">Free and open source under Apache-2.0. Runs on macOS 14 or later with Apple Silicon.</p>
-        </div>
-        <div class="pip" aria-hidden="true">
-          <img src="pip.png" alt="" width="512" height="512">
-          <span class="bubble"></span><span class="bubble"></span><span class="bubble"></span>
-        </div>
-      </div>
-    </div>
-    <svg class="waterline" viewBox="0 0 1440 120" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 62 C 180 28, 360 28, 540 58 S 900 92, 1080 60 S 1320 30, 1440 52 V120 H0 Z" fill="#2E93AA" opacity=".55"/>
-      <path d="M0 78 C 200 50, 380 54, 560 78 S 920 108, 1100 80 S 1330 56, 1440 72 V120 H0 Z" fill="#1D7A94"/>
-    </svg>
+  <header>
+    <a class="wordmark" href="./">OpenPeeP</a>
+    <nav aria-label="Main">
+      <a href="#demo">Demo</a>
+      <a href="#how">How it works</a>
+      <a href="#speed">Benchmarks</a>
+    </nav>
+    <a class="github" href="https://github.com/the-ternellius/OpenPeeP">GitHub <span aria-hidden="true">↗</span></a>
+    <a class="button" href="#setup">Set up on Mac</a>
   </header>
-
   <main id="main">
-    <section id="demo">
-      <div class="wrap">
-        <h2>Watch Peep work</h2>
-        <p class="intro">One recording, real speed, real models: reminders, Calendar, Safari, an image, Excalidraw. Then the new look.</p>
-        <video class="film" controls preload="metadata" playsinline poster="media/openpeep-demo.jpg">
-          <source src="media/openpeep-demo.mp4" type="video/mp4">
-          <a href="media/openpeep-demo.mp4">Download the demo (MP4)</a>
-        </video>
+    <section class="intro">
+      <p class="meta">Open source for macOS</p>
+      <h1>Meet OpenPeeP</h1>
+      <p>Use your voice to control your Mac.</p>
+      <div class="scene">
+        <svg id="stage" viewBox="0 0 640 374" role="img" aria-labelledby="illustration">
+          <title id="illustration">Peep checks off a reminder, schedules a meeting in Calendar and connects two years with an arrow.</title>
+          <defs>
+            <g id="dots">
+              <circle cx="12" cy="12" r="3" fill="#ff6058"/>
+              <circle cx="22" cy="12" r="3" fill="#ffbd44"/>
+              <circle cx="32" cy="12" r="3" fill="#29c940"/>
+            </g>
+            <g id="window">
+              <rect x=".5" y=".5" width="179" height="119" rx="10" fill="#222224" stroke="#424244"/>
+              <path d="M1 24h178" stroke="#151515"/>
+              <use href="#dots"/>
+            </g>
+          </defs>
+          <g transform="translate(78 47) rotate(-8 90 60)">
+            <g class="reminders">
+              <use href="#window"/>
+              <text class="app" x="96" y="16">Reminders</text>
+              <text x="12" y="48" font-size="16" font-weight="600" fill="#76baff">Today</text>
+              <circle cx="20" cy="69" r="7" stroke="#82baff" fill="none"/>
+              <circle class="check" cx="20" cy="69" r="5" fill="#76baff"/>
+              <text x="36" y="73">Record the demo</text>
+              <path d="M36 83h133" stroke="#414144"/>
+              <circle cx="20" cy="98" r="7" stroke="#777" fill="none"/>
+              <text x="36" y="102">Share the link</text>
+            </g>
+          </g>
+          <g transform="translate(398 29) rotate(7 90 60)">
+            <g class="calendar">
+              <use href="#window"/>
+              <text class="app" x="96" y="16">Calendar</text>
+              <text x="11" y="44" font-size="14" font-weight="600">Friday, Dec 18</text>
+              <path d="M39 59h132M39 83h132M39 107h132" stroke="#414144"/>
+              <g fill="#bcbcc2" font-size="9"><text x="9" y="62">3 PM</text><text x="9" y="86">4 PM</text><text x="9" y="110">5 PM</text></g>
+              <g class="event">
+                <rect x="41" y="84" width="128" height="22" rx="4" fill="#224965"/>
+                <rect x="41" y="84" width="3" height="22" rx="1" fill="#5fbdff"/>
+                <text x="50" y="99" fill="#b8e3ff">Team meeting</text>
+              </g>
+            </g>
+          </g>
+          <g transform="translate(44 216) rotate(6 90 60)">
+            <g class="browser">
+              <use href="#window"/>
+              <rect x="46" y="6" width="103" height="13" rx="4" fill="#373739"/>
+              <text class="app" x="97" y="16">Safari</text>
+              <text x="14" y="47" font-size="14" font-weight="600">Favourites</text>
+              <rect x="14" y="60" width="39" height="39" rx="10" fill="#fafafa"/>
+              <path d="M22 79h22M33 68c-10 8-7 18 0 22M33 68c10 8 7 18 0 22" fill="none" stroke="#458bdf" stroke-width="1.5"/>
+              <circle cx="33" cy="79" r="12" stroke="#458bdf" stroke-width="2" fill="none"/>
+              <rect x="68" y="60" width="39" height="39" rx="10" fill="#ffba44"/>
+              <path d="m78 87 12-17 8 7-14 15h-9z" fill="#faf4e9"/>
+              <rect x="122" y="60" width="39" height="39" rx="10" fill="#917df2"/>
+              <path d="m138 70 14 10-14 10z" fill="#fff"/>
+            </g>
+          </g>
+          <g transform="translate(405 204) rotate(-6 90 60)">
+            <g class="drawing">
+              <use href="#window"/>
+              <text class="app" x="96" y="16">Excalidraw</text>
+              <g transform="translate(43,32)" fill="none" stroke="#c4c4ca" stroke-width="1.4">
+                <rect x="1" y="2" width="10" height="10" rx="1"/><circle cx="26" cy="7" r="5"/>
+                <rect x="37" y="-2" width="19" height="18" rx="4" fill="#544e92" stroke="none"/>
+                <path d="M42 11l10-9m-6 0h6v6M62 2h12m-6 0v12M82 12l9-10"/>
+              </g>
+              <g font-size="16" font-weight="500"><text x="14" y="86">2026</text><text x="126" y="86">2027</text></g>
+              <path class="arrow" d="M61 81q25-4 55 0l-10-6m10 6-10 6" fill="none" stroke="#fafafa" stroke-linecap="round" stroke-width="2"/>
+            </g>
+          </g>
+          <image href="media/peep.webp" x="229" y="85" width="182" height="182"/>
+          <g transform="translate(264,266)">
+            <rect width="112" height="33" rx="16.5" fill="#242424" stroke="#373737"/>
+            <text x="16" y="21" font-size="13" font-weight="500">Listening</text>
+            <circle cx="94" cy="16.5" r="10" fill="white"/>
+            <rect x="90" y="12.5" width="8" height="8" rx="1.5" fill="#222"/>
+          </g>
+          <path class="cursor" d="M0 0Q-1-3 2-2L33 12Q36 14 32 16L18 19 10 32Q8 35 7 30Z" fill="#fa715f" stroke="#fff" stroke-width="2.8" stroke-linejoin="round"/>
+        </svg>
+        <button id="motion" class="icon" aria-label="Pause animation" hidden><span aria-hidden="true">Ⅱ</span></button>
       </div>
+      <a class="watch" href="#demo" data-start="0"><span aria-hidden="true">▶</span> Watch the demo <span>1:46</span></a>
     </section>
+    <section id="demo">
+      <h2>What can Peep do?</h2>
+      <p>Ask Peep to add a meeting for Friday at four. When it opens Calendar, you can still change your mind. Say “Make that five” or press Esc twice to stop.</p>
+      <div class="player">
+        <video id="film" aria-label="OpenPeeP on a Mac, with English captions" controls preload="none" width="1440" height="900" playsinline poster="media/demo-calendar.jpg">
+          <source src="media/openpeep-demo.mp4" type="video/mp4">
+          <track kind="captions" srclang="en" label="English" src="media/demo.en.vtt">
+          <a href="media/openpeep-demo.mp4">Watch the MP4</a>
+        </video>
+        <div class="chapters" aria-label="Scenes" role="group">
 
-    <section id="clips">
-      <div class="wrap">
-        <h2>Peep in 20 seconds</h2>
-        <p class="intro">Short clips with the user’s own words as captions. Waits are sped up and marked on screen; everything else is real time.</p>
-        <div class="clips">
-          <video controls preload="metadata" playsinline poster="media/peep-reminders.jpg" aria-label="Peep creates a reminder, then ticks it off">
-            <source src="media/peep-reminders.mp4" type="video/mp4">
-          </video>
-          <video controls preload="metadata" playsinline poster="media/peep-any-app.jpg" aria-label="One voice, any app: Reminders, Calendar, Safari, Excalidraw">
-            <source src="media/peep-any-app.mp4" type="video/mp4">
-          </video>
+          <a href="media/openpeep-demo.mp4#t=0" data-start="0" aria-current="true"><span class="time">0:00</span> Reminders</a>
+          <a href="media/openpeep-demo.mp4#t=17" data-start="17"><span class="time">0:17</span> Calendar</a>
+          <a href="media/openpeep-demo.mp4#t=33" data-start="33"><span class="time">0:33</span> Safari</a>
+          <a href="media/openpeep-demo.mp4#t=40" data-start="40"><span class="time">0:40</span> Image creation</a>
+          <a href="media/openpeep-demo.mp4#t=76" data-start="76"><span class="time">1:16</span> Excalidraw</a>
         </div>
       </div>
+      <p class="fine">Recorded on a Mac. The demo has been edited for length. <a href="media/openpeep-demo.mp4" download>Download the video</a></p>
     </section>
-
     <section id="how">
-      <div class="wrap">
-        <h2>You say it. Peep does it.</h2>
-        <p class="intro">Inspired by ChatGPT’s Skydive mode and built in the open. No screenshot loops: Peep works the way you would, only faster.</p>
-        <ol class="steps">
-          <li>
-            <h3>You talk</h3>
-            <p>The microphone stays on. Peep acts on what’s meant for him and stays out of your conversations with others. “Peep, …” always counts.</p>
-          </li>
-          <li>
-            <h3>Peep plans while you speak</h3>
-            <p>A streaming LLM writes the plan one step per line, and each step runs the moment it’s written. Planning starts at your pauses, before you finish.</p>
-          </li>
-          <li>
-            <h3>Peep acts and shows you</h3>
-            <p>Accessibility presses and real keystrokes take milliseconds. His coral cursor, captions and marks appear right where the work happens.</p>
-          </li>
-        </ol>
-        <figure class="screen">
-          <img src="overlay.png" alt="Peep's overlay on a web page: a circled element with a label, Peep's coral cursor, and a caption answering a question next to it" width="1960" height="1200" loading="lazy">
+      <h2>How it works</h2>
+      <p id="features">Press <kbd>⌃ Space</kbd> to show Peep, then speak or press <kbd>⌘ D</kbd> to type. Peep reads the active window and uses your Mac’s controls, mouse and keyboard. It can start opening an app while you’re still speaking.</p>
+      <p>Follow up as you would in a conversation. In the drawing below, “Can you connect them?” refers to the two years Peep just added.</p>
+      <div id="clips">
+        <figure>
+          <video controls playsinline preload="none" poster="media/friday.jpg" aria-label="Friday at four, a meeting in Calendar. Open captions." width="720" height="1280" src="media/friday.mp4"></video>
+          <figcaption><a href="media/friday.mp4">Calendar ↗</a><time datetime="PT12.5S">12.5s</time></figcaption>
+        </figure>
+        <figure>
+          <video controls playsinline preload="none" poster="media/connect.jpg" aria-label="Drawing an arrow by voice in Excalidraw. Open captions." width="720" height="1280" src="media/connect.mp4"></video>
+          <figcaption><a href="media/connect.mp4">Excalidraw ↗</a><time datetime="PT13S">13s</time></figcaption>
         </figure>
       </div>
+      <p class="fine">Edited clips with English captions. The desk is a 3D render. The actions are screen recordings.</p>
     </section>
-
     <section id="speed">
-      <div class="wrap">
-        <h2>Dive log</h2>
-        <p class="intro">Timed on a base MacBook with Apple M3 and Claude Haiku 5.5, from the end of the request.</p>
-        <ul class="log">
-          <li><q>Open Calculator</q><span class="secs">0.55<small>s</small></span><span class="how">Said out loud. A built-in reflex, no model call.</span><span class="bar" style="--s: .55"><span></span></span></li>
-          <li><q>Click the Calculator icon in the Dock</q><span class="secs">1.23<small>s</small></span><span class="how">Clicks where the brain pointed on the screenshot.</span><span class="bar" style="--s: 1.23"><span></span></span></li>
-          <li><q>What is open on the screen?</q><span class="secs">1.39<small>s</small></span><span class="how">The answer streams into captions.</span><span class="bar" style="--s: 1.39"><span></span></span></li>
-          <li><q>Open Calculator and compute 56 × 78</q><span class="secs">1.91<small>s</small></span><span class="how">Opens the app and types with real key codes.</span><span class="bar" style="--s: 1.91"><span></span></span></li>
-          <li><q>Find the USD to RUB rate, compute $250, tell me</q><span class="secs">4.94<small>s</small></span><span class="how">Browser, reading and Calculator in three rounds.</span><span class="bar" style="--s: 4.94"><span></span></span></li>
-        </ul>
-        <p class="note">How Peep gets this fast: <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SPEED.md">the harness tricks</a>.</p>
-      </div>
+      <h2>How fast is it?</h2>
+      <p>Opening an app can bypass the model. Finding a button or checking an answer may take several rounds.</p>
+      <table>
+        <thead><tr><th scope="col">Request</th><th scope="col">First action</th><th scope="col">Finished</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Open Calculator</th><td>1 ms</td><td>1.55 s</td></tr>
+          <tr><th scope="row">Click its Dock icon</th><td>0.71 s</td><td>0.83 s</td></tr>
+          <tr><th scope="row">Describe the screen</th><td>Reply only</td><td>1.85 s</td></tr>
+          <tr><th scope="row">Open it and compute 56 × 78</th><td>0.77 s</td><td>6.20 s</td></tr>
+        </tbody>
+      </table>
+      <p class="fine">Individual typed requests with screen recording on, December 17, 2026. MacBook Pro M3 with 16 GB of RAM and Claude Haiku 5.5. Speech recognition adds time. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/BENCHMARKS.md">See the measurements</a></p>
     </section>
-
-    <section id="features">
-      <div class="wrap">
-        <h2>What Peep can do</h2>
-        <p class="intro">Peep works on your Mac. Each request goes to the brain you pick, together with a snapshot of the screen so it sees what you see.</p>
-        <div class="features">
-          <div><h3>Know when you mean it</h3><p>Talk to your stream chat or a friend. Chatter while Peep works is queued, not obeyed.</p></div>
-          <div><h3>Remember</h3><p>Every request sees the whole session, and Peep keeps facts you teach him in <code>~/.opendive/memory.md</code>.</p></div>
-          <div><h3>Find his way around</h3><p>Every window on every desktop, switched in one step, and moved between displays on request.</p></div>
-          <div><h3>Draw on your screen</h3><p>Circles, boxes, arrows and labels over any app, each with its own close button.</p></div>
-          <div><h3>Play games</h3><p>A fast loop of frame, decision and timed key holds for driving, skiing and walking around.</p></div>
-          <div><h3>Stop before risky steps</h3><p>Sending, deleting, paying and publishing wait for your Return. Esc stops everything.</p></div>
-        </div>
-        <p class="brains">Pick the brain: <strong>Claude</strong>, <strong>Qwen</strong> on Cerebras, or a local model through <strong>Ollama</strong>, switched at any time. For mouse gestures, the hands are the open <a href="https://huggingface.co/SteelmanLabs/Dexter-1-0.8B">Dexter-1</a> model by Steelman Labs.</p>
-        <div class="gallery">
-          <figure class="screen" style="margin:0">
-            <img src="top-widget.png" alt="Peep's widget under the menu bar: listening, the current task title, the Talk or type field, and a review card asking before a Send click" width="1040" height="1504" loading="lazy">
-          </figure>
-          <figure class="screen" style="margin:0">
-            <img src="settings.png" alt="OpenPeeP settings: brain choice, model, API key, model and action speed, Dexter-1 server, voice language and shortcut" width="1040" height="1836" loading="lazy">
-          </figure>
-        </div>
-      </div>
-    </section>
-
     <section id="setup">
-      <div class="wrap">
-        <h2>Set it up</h2>
-        <p class="intro">You need macOS 14 or later, Xcode Command Line Tools and <a href="https://docs.astral.sh/uv/" style="color:var(--teal)">uv</a>.</p>
-        <div class="terminal">
-          <header><i></i><i></i><i></i><button class="copy" type="button" data-copy="setup-commands">Copy</button></header>
-<pre id="setup-commands"><span class="dim">$</span> git clone https://github.com/the-ternellius/OpenPeeP.git && cd OpenPeeP
-<span class="dim">$</span> ./scripts/setup.sh
-<span class="dim">$</span> ant auth login     <span class="dim"># or ANTHROPIC_API_KEY in ~/.opendive/env</span>
-<span class="dim">$</span> open build/OPENDIVE.app</pre>
-        </div>
-        <p class="after">Then allow OpenPeeP under System Settings, Privacy &amp; Security: Accessibility, Screen Recording, Microphone and Speech Recognition. Settings, brains and environment variables are in the <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SETUP.md">setup guide</a>.</p>
-      </div>
+      <h2>Set up OpenPeeP</h2>
+      <p>On an Apple Silicon Mac with macOS 14 or later, install Xcode Command Line Tools and <a href="https://docs.astral.sh/uv/">uv</a>. Run these commands in Terminal to build and open the app.</p>
+          <div class="terminal">
+            <div>Terminal <button id="copy" type="button" aria-live="polite" hidden>Copy commands</button></div>
+            <pre id="commands">git clone https://github.com/the-ternellius/OpenPeeP.git
+cd OpenPeeP
+./scripts/setup.sh</pre>
+          </div>
+
+      <p>Choose <strong>Try without a key</strong> for a sample desktop. To work in your own apps, select a model, then allow Screen Recording and Accessibility. Use ⌘ D to type a request.</p>
+      <p><a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SETUP.md">Read the setup guide ↗</a></p>
+    </section>
+    <section id="privacy">
+      <h2>Before you start</h2>
+      <h3>What does my model see?</h3>
+      <p>Hosted models can receive screenshots, text from your apps, requests and recent history. Your provider may charge for use. You can also choose a local model through Ollama.</p>
+      <h3>How do I stop Peep?</h3>
+      <p>Press Esc twice to stop a task. When Peep flags a send, you have five seconds to cancel with Esc. Flagged purchases and deletions wait for approval. Peep can misread your screen, so watch it work and check the result.</p>
+      <p><a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/FEATURES.md">Explore the features ↗</a></p>
     </section>
   </main>
-
   <footer>
-    <div class="wrap">
-      <img src="pip.png" alt="" width="56" height="56">
-      <div>
-        <p>OpenPeeP is open source under the <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/LICENSE">Apache License 2.0</a>. Dexter-1 is by Steelman Labs.</p>
-        <p>Not affiliated with OpenAI. “Skydive” and “ChatGPT” are OpenAI product names, mentioned for comparison.</p>
-        <p><a href="https://github.com/the-ternellius/OpenPeeP">Source code on GitHub</a></p>
-      </div>
-    </div>
+    <a class="wordmark" href="./">OpenPeeP</a>
+    <a href="https://github.com/the-ternellius/OpenPeeP">GitHub</a>
+    <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+    <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/LICENSE">Apache 2.0</a>
   </footer>
-
-  <script>
-    document.querySelectorAll("[data-copy]").forEach((button) => {
-      button.addEventListener("click", async () => {
-        const text = document.getElementById(button.dataset.copy).innerText
-          .split("\n").map((line) => line.replace(/^\$\s*/, "").replace(/\s+#.*$/, "")).join("\n");
-        try {
-          await navigator.clipboard.writeText(text);
-          button.textContent = "Copied";
-        } catch {
-          button.textContent = "Select and copy";
-        }
-        setTimeout(() => { button.textContent = "Copy"; }, 1800);
-      });
-    });
-  </script>
 </body>
 </html>

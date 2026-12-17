@@ -22,3 +22,7 @@ frames/
 *.mlmodelc
 *.safetensors
 *.gguf
+
+# Small, reviewed edits for GitHub Pages
+!docs/media/friday.mp4
+!docs/media/connect.mp4
