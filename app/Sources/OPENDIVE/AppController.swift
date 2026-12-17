@@ -558,12 +558,21 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.voice.stop()  // a microphone allowed during setup needs a fresh start to be heard
                 self.startOrStopVoice()
             },
-            finish: { [weak self] in
+            finish: { [weak self] task in
                 guard let self else { return }
                 self.defaults.set(true, forKey: OnboardingModel.doneKey)
                 self.defaults.removeObject(forKey: OnboardingModel.stepKey)
                 self.onboardingWindow.close()
                 self.show()
+                if let task {  // the first task runs once the stage is gone, so Pip sees the real desktop
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        self.link.send(["type": "task", "text": task, "source": "typed"])
+                    }
+                }
+            },
+            later: { [weak self] in
+                self?.onboardingWindow.close()
+                self?.show()
             }
         )
     }
@@ -703,7 +712,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         let settings = ClosureMenuItem(title: "Settings…") { [weak self] in self?.settingsWindow.show() }
         settings.keyEquivalent = ","
         menu.addItem(settings)
-        menu.addItem(ClosureMenuItem(title: "Setup Assistant…") { [weak self] in self?.onboardingWindow.show(from: .welcome) })
+        menu.addItem(ClosureMenuItem(title: "Setup Assistant…") { [weak self] in self?.onboardingWindow.show(from: .wake) })
         if defaults.bool(forKey: "demoMode") {
             menu.addItem(item("Demo mode", checked: true) { [weak self] in
                 self?.defaults.set(false, forKey: "demoMode")
