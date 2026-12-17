@@ -30,6 +30,12 @@ final class FastRecognizer: @unchecked Sendable {
     private var converter: AVAudioConverter?
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
     private var stopping = false
+    // automatic gain: quiet speech (a low input volume, a voice far from the Mac) is lifted toward a normal level
+    // before the recognizer, which misses words that arrive far below it. The level meter sees the raw signal.
+    private var envelope: Float = 0.02
+    private var smoothGain: Float = 1
+    private let gainLock = NSLock()
+    var gain: Double { gainLock.lock(); defer { gainLock.unlock() }; return Double(smoothGain) }
 
     /// Starts the helper. `langs`: language codes to recognize in, e.g. ["en"] (fastest) or ["en", "ru"].
     func start(langs: [String], inputFormat: AVAudioFormat) throws {
@@ -80,9 +86,23 @@ final class FastRecognizer: @unchecked Sendable {
             return buffer
         }
         guard error == nil, converted.frameLength > 0, let samples = converted.floatChannelData?[0] else { return }
+        amplify(samples, count: Int(converted.frameLength))
         let bytes = Data(bytes: samples, count: Int(converted.frameLength) * MemoryLayout<Float>.size)
         let handle = input.fileHandleForWriting
         writes.async { try? handle.write(contentsOf: bytes) }
+    }
+
+    /// Peaks pull the envelope up at once and it falls back over a few seconds; the gain brings the envelope toward
+    /// -12 dBFS, at most ×6 (+16 dB), and moves smoothly so words don't pump. Audio thread only.
+    private func amplify(_ samples: UnsafeMutablePointer<Float>, count: Int) {
+        var peak: Float = 0
+        for i in 0..<count { peak = max(peak, abs(samples[i])) }
+        envelope = max(peak, envelope * 0.985)
+        let want = min(6, max(1, 0.25 / max(envelope, 1e-4)))
+        let next = smoothGain + (want - smoothGain) * (want < smoothGain ? 0.5 : 0.05)  // down fast, up slowly
+        gainLock.lock(); smoothGain = next; gainLock.unlock()
+        guard next > 1.01 else { return }
+        for i in 0..<count { samples[i] = max(-1, min(1, samples[i] * next)) }
     }
 
     func stop() {

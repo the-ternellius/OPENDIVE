@@ -61,8 +61,7 @@ final class VoiceInput {
     // buffers or only zeros, with no configuration change to say so
     private var wakeObservers: [Any] = []
     private var watchdog: Timer?
-    private var lastBufferAt = Date.distantPast
-    private var zeroSince: Date?
+    private let buffers = BufferClock()  // stamped on the audio thread, so a busy main thread can't make it look stale
     private var revivals: [Date] = []
     private var peakDB = -120.0  // the loudest buffer since the last report, in dBFS
 
@@ -125,13 +124,13 @@ final class VoiceInput {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
             }
             let level = Self.rms(buffer)
-            let zero = Self.isZero(buffer)
             let db = Self.dbfs(buffer)
+            self?.buffers.note(zero: Self.isZero(buffer))
             Task { @MainActor in
                 guard let self else { return }
                 self.request?.append(buffer)
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
-                self.noteBuffer(zero: zero, db: db)
+                self.noteBuffer(db: db)
             }
         }
         do {
@@ -270,12 +269,12 @@ final class VoiceInput {
                 DispatchQueue.main.async { self?.onLiveAudio?(data) }
             }
             let level = Self.rms(buffer)
-            let zero = Self.isZero(buffer)
             let db = Self.dbfs(buffer)
+            self?.buffers.note(zero: Self.isZero(buffer))
             Task { @MainActor in
                 guard let self else { return }
                 self.onLevel?(Date() < self.suppressedUntil ? 0 : level)
-                self.noteBuffer(zero: zero, db: db)
+                self.noteBuffer(db: db)
             }
         }
         do {
@@ -562,10 +561,13 @@ final class VoiceInput {
         micRetry = nil
         micAttempts = 0
         guard running else { return }
+        // which path stopped it, for the log: a stop nobody asked for once cost the first words of a phrase
+        onLog?("voice stopped by " + Thread.callStackSymbols.dropFirst().prefix(3).map {
+            String($0.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).prefix(1).joined())
+        }.joined(separator: " < "))
         running = false
         watchdog?.invalidate()
         watchdog = nil
-        zeroSince = nil
         if let fast {
             self.fast = nil
             fast.stop()
@@ -591,31 +593,29 @@ final class VoiceInput {
         start(localeIdentifier: locale)
     }
 
-    /// Every second while running: no buffer for 2.5 s means the engine stopped delivering.
+    /// Every second while running: no buffer for 3 s means the engine stopped delivering; exact zeros for 2 s mean
+    /// a dead input. Both are read from stamps the audio thread writes itself.
     private func startWatchdog() {
         watchdog?.invalidate()
-        lastBufferAt = Date()
-        zeroSince = nil
+        buffers.reset()
         watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.running else { return }
-                if Date().timeIntervalSince(self.lastBufferAt) > 2.5 { self.revive("delivered no sound for 2.5 s") }
+                let (last, zeros) = self.buffers.read()
+                let now = Date()
+                if now.timeIntervalSince(last) > 3 {
+                    self.revive("delivered no sound for 3 s")
+                } else if let zeros, now.timeIntervalSince(zeros) >= 2 {
+                    self.revive("gave only silence for 2 s")
+                }
             }
         }
     }
 
-    /// A buffer arrived; `zero`: every sample in it was exactly 0, which no real microphone gives for long.
-    private func noteBuffer(zero: Bool, db: Double) {
+    /// A buffer's loudness, for the setup log.
+    private func noteBuffer(db: Double) {
         guard running else { return }
-        let now = Date()
-        lastBufferAt = now
         peakDB = max(peakDB, db)
-        guard zero else {
-            zeroSince = nil
-            return
-        }
-        if zeroSince == nil { zeroSince = now }
-        if let since = zeroSince, now.timeIntervalSince(since) >= 2 { revive("gave only silence for 2 s") }
     }
 
     /// Start the microphone again on a fresh engine, at most 3 times in 2 minutes; after that, say so once.
@@ -636,6 +636,9 @@ final class VoiceInput {
 
     /// The loudest sound since the last call, in dBFS (speech near a Mac's microphone is about -35 to -15),
     /// and starts a new count. For diagnostics: a number, never the audio.
+    /// How much the fast recognizer currently amplifies the microphone (1 = not at all).
+    var recognizerGain: Double { fast?.gain ?? 1 }
+
     func takePeak() -> Double {
         defer { peakDB = -120 }
         return peakDB
@@ -696,4 +699,30 @@ struct AudioException: LocalizedError {
         reason = exception.reason ?? ""
     }
     var errorDescription: String? { "\(name): \(reason)" }
+}
+
+
+/// When the microphone last delivered a buffer, and since when it has delivered only exact zeros. Written on the
+/// audio thread, read by the watchdog on the main thread.
+final class BufferClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = Date()
+    private var zeros: Date?
+
+    func note(zero: Bool) {
+        let now = Date()
+        lock.lock()
+        last = now
+        if zero { if zeros == nil { zeros = now } } else { zeros = nil }
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock(); last = Date(); zeros = nil; lock.unlock()
+    }
+
+    func read() -> (Date, Date?) {
+        lock.lock(); defer { lock.unlock() }
+        return (last, zeros)
+    }
 }

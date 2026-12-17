@@ -254,7 +254,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             if self.state.onboarding && Date().timeIntervalSince(self.setupMicReportAt) > 10 {
                 self.setupMicReportAt = Date()
                 let peak = Int(self.voice.takePeak().rounded())
-                self.link.send(["type": "client_log", "text": "voice: setup microphone, loudest sound in 10 s: \(peak) dBFS"])
+                let gain = String(format: "%.1f", self.voice.recognizerGain)
+                self.link.send(["type": "client_log", "text": "voice: setup microphone, loudest sound in 10 s: \(peak) dBFS, gain ×\(gain)"])
             }
         }
         voice.onPartial = { [weak self] text in
@@ -285,7 +286,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self.submitVoice(text)
         }
         voice.onPause = { [weak self] text in
-            guard self?.state.live != true else { return }
+            guard self?.state.live != true, self?.state.onboarding != true else { return }  // setup plans nothing
             self?.link.send(["type": "speculate", "text": text, "pause": true])  // a pause: plan ahead even in chatter
         }
         voice.onError = { [weak self] message in
@@ -589,13 +590,9 @@ final class AppController: NSObject, NSApplicationDelegate {
             listen: { [weak self] in
                 guard let self else { return }
                 self.state.onboardingHeard = ""
-                let peak = Int(self.voice.takePeak().rounded())
-                self.link.send(["type": "client_log", "text": "voice: setup starts the microphone afresh; loudest sound before: \(peak) dBFS"])
-                // a fresh engine: a microphone allowed during setup, or one from before the Mac slept, may be deaf
-                self.voice.stop()
-                if self.state.onboarding || (self.state.visible && !self.state.muted) {
-                    self.voice.restartFresh(localeIdentifier: self.voiceLocale)
-                }
+                // a microphone that already runs keeps running: a restart leaves a gap in which the first words are
+                // lost (the watchdogs and the wake-up restart look after a deaf one); one allowed just now starts here
+                if !self.voice.running { self.startOrStopVoice() }
             },
             finish: { [weak self] task in
                 guard let self else { return }

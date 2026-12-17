@@ -432,7 +432,6 @@ struct EarsScene: View {
     var t: Double
     @Environment(\.stageAccent) private var accent
     @Environment(\.stageFilm) private var film
-    @State private var revived = false  // the microphone was started again once because nothing was heard
 
     var body: some View {
         let allowed = model.granted[.microphone] == true
@@ -496,13 +495,6 @@ struct EarsScene: View {
         }
         .onAppear { if allowed { start() } }
         .onChange(of: allowed) { _, now in if now { start() } }
-        .onChange(of: quiet) { _, now in
-            // five quiet seconds: start the microphone once more on a fresh engine before blaming the input
-            if now && !revived && !film {
-                revived = true
-                start()
-            }
-        }
     }
 
     /// Names the input Pip listens to, so a wrong one (a headset in a drawer, a display's microphone) is obvious.
@@ -1164,13 +1156,11 @@ struct FirstScene: View {
     @Environment(\.stageAccent) private var accent
     @Environment(\.stageFilm) private var film
     @State private var typed = ""
-    @State private var revived = false
 
     static let ideas = ["Open Calculator and work out 18% of 64", "Make a note that says hello", "What is on my screen?"]
 
     var body: some View {
         let speaking = !state.transcript.isEmpty
-        let quiet = !speaking && (model.listeningSince.map { Date().timeIntervalSince($0) > 6 } ?? false)
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
             Statement(text: "Ask Pip to do something", t: t, size: 52)
@@ -1247,13 +1237,7 @@ struct FirstScene: View {
             model.listeningSince = Date()
             actions.listen()
         }
-        .onChange(of: quiet) { _, now in
-            if now && !revived && !film {  // nothing heard for 6 s: one fresh start of the microphone
-                revived = true
-                model.listeningSince = Date()
-                actions.listen()
-            }
-        }
+
         .onChange(of: state.onboardingHeard) { _, heard in
             // said out loud while this scene is up: that is the first task
             let words = heard.trimmingCharacters(in: .whitespacesAndNewlines)
