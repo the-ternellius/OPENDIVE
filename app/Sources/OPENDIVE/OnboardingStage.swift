@@ -273,10 +273,13 @@ struct OnboardingStage: View {
         let from = SeaCamera.of(model.previous ?? model.step)
         var camera = SeaCamera.mix(from, SeaCamera.of(model.step), travel)
         let rush = finale.map { pow(Ease.progress($0, 0, 1.2), 2) * 5 } ?? 0
-        if let finale {  // the finale: the wave surges toward the viewer and goes dark behind Pip's pill
+        if let finale {  // the finale: the light gathers and goes dark behind Pip's pill
             let k = Ease.inOutCubic(Ease.progress(finale, 0, 0.9))
             camera.zoom *= 1 + 0.6 * k
             camera.glow *= 1 - 0.85 * k
+            camera.glowA *= 1 - 0.9 * k
+            camera.glowB *= 1 - 0.9 * k
+            camera.spot.z *= 1 - 0.35 * k
         }
         let flow = sea + Self.travel * (Double(max(0, model.moves - 1)) + (model.moves > 0 ? travel : 0)) + rush
         let voice = (model.step == .ears || model.step == .first) ? meter.level : 0
@@ -284,14 +287,19 @@ struct OnboardingStage: View {
             DeepSeaView(time: flow, camera: camera, energy: voice, accent: accent)
                 .opacity(1 - (finale.map { Ease.inOutCubic(Ease.progress($0, 0.2, 0.3)) } ?? 0))
             ZStack {
-                // the scene before: it lifts away, accelerating, while the next one rises in under it
+                // a dive: going on, the scene before comes toward you and dissolves while the next one surfaces from
+                // the depth; going back, the other way round
+                let back = (model.previous?.rawValue ?? 0) > model.step.rawValue
                 if let previous = model.previous, t < 0.5 {
                     let k = Ease.inOutCubic(Ease.progress(t, 0, 0.5))
                     scene(previous, t: 12)
-                        .opacity(1 - k).blur(radius: k * 14).offset(y: -30 * k * k).scaleEffect(1 - 0.03 * k)
+                        .scaleEffect(1 + (back ? -0.06 : 0.09) * k)
+                        .opacity(1 - k).blur(radius: k * 16)
                         .allowsHitTesting(false)
                 }
+                let arrive = Ease.spring(Ease.progress(t, 0.08, 0.95), bounce: 0.12)
                 scene(model.step, t: t - 0.14)
+                    .scaleEffect(model.previous == nil ? 1 : (back ? 1.06 : 0.93) + (back ? -0.06 : 0.07) * arrive)
                 if model.step != .wake {
                     GlassProgress(index: model.step.rawValue, from: model.previous.map(\.rawValue).flatMap { $0 >= 1 ? $0 : nil },
                                   count: OnboardingStep.counted, t: t)
@@ -841,7 +849,6 @@ struct DemoPanel: View {
         .shadow(color: accent.opacity(0.22), radius: 46)
         .shadow(color: Color.black.opacity(0.45), radius: 30, y: 16)
         .scaleEffect(0.94 + 0.06 * enter)
-        .offset(y: 4 * sin(t * 0.6))
     }
 
     /// What Pip is doing in the clip right now, in a glass chip; it changes with the clip's moment.

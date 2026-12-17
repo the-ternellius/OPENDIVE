@@ -62,7 +62,7 @@ enum Snapshots {
         .padding(30)
         .background(backdrop)
         write(render(grid), to: folder.appendingPathComponent("pip-states.png"))
-        for theme in [PipTheme.shell, .coral] {
+        for theme in [PipTheme.arctic, .ninja] {
             let row = HStack(spacing: 28) {
                 ForEach(phases, id: \.1) { item in
                     VStack(spacing: 10) {

@@ -30,8 +30,11 @@ enum SeaShader {
     }()
 }
 
-/// Where the camera looks at the wave: its centre in screen-height units from the middle, zoom, turn (radians), how
-/// much of the wave shows and how bright it is. Each scene has one; between scenes the camera travels.
+/// What the sea shows in a scene. The first scene has the wave: the camera's centre in screen-height units from the
+/// middle, zoom, turn (radians), how much of it shows and how bright it is. Every later scene has a glow of its own
+/// instead (weights in `glowA`: halftone dots, an eclipse orb, light bars on a horizon, a soft gradient square;
+/// `glowB`: light rising from below, lit glass tiles), placed by `spot` (centre x, y and scale). Between scenes
+/// everything blends: leaving the first scene, the wave curls up into a spiral that turns away into the distance.
 struct SeaCamera {
     var x: Double
     var y: Double
@@ -40,32 +43,51 @@ struct SeaCamera {
     var wave: Double = 1
     var glow: Double = 1
     var focus = SIMD4<Double>(0, 0, 0.5, 0.3)  // where the words are: centre and radii, in the same units
-    var calm = 0.0                             // how much the wave softens there
+    var calm = 0.0                             // how much the light softens there
+    var glowA = SIMD4<Double>(0, 0, 0, 0)
+    var glowB = SIMD4<Double>(0, 0, 0, 0)
+    var spot = SIMD4<Double>(0, 0, 1, 0)
+
+    /// The wave, gone: a small spiral far away, turned on past where it was.
+    private static func away(focus: SIMD4<Double>, calm: Double, glowA: SIMD4<Double> = .zero, glowB: SIMD4<Double> = .zero,
+                             spot: SIMD4<Double>) -> SeaCamera {
+        SeaCamera(x: 0.06, y: -0.04, zoom: 0.08, turn: 3.2, wave: 0, glow: 0.6, focus: focus, calm: calm,
+                  glowA: glowA, glowB: glowB, spot: spot)
+    }
 
     static func of(_ step: OnboardingStep) -> SeaCamera {
         switch step {
         case .wake: SeaCamera(x: 0.24, y: 0.07, zoom: 1.22, turn: 0.0, focus: [0, 0.10, 0.40, 0.17], calm: 0.8)
-        case .ears: SeaCamera(x: 0.10, y: 0.54, zoom: 1.30, turn: 0.10, glow: 0.95, focus: [0, -0.18, 0.5, 0.26], calm: 0.85)
-        case .brain: SeaCamera(x: 0.66, y: 0.16, zoom: 0.85, turn: 0.35, wave: 0.85, glow: 0.7, focus: [0, -0.32, 0.5, 0.12], calm: 0.6)
-        case .eyes: SeaCamera(x: 0.60, y: 0.12, zoom: 0.95, turn: 0.18, wave: 0.9, glow: 0.8, focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.75)
-        case .hands: SeaCamera(x: 0.50, y: 0.32, zoom: 1.12, turn: 0.55, wave: 0.9, glow: 0.8, focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.75)
-        case .look: SeaCamera(x: -0.04, y: 0.42, zoom: 1.25, turn: 0.0, glow: 0.85, focus: [0, -0.34, 0.45, 0.12], calm: 0.7)
-        case .shortcut: SeaCamera(x: -0.58, y: 0.08, zoom: 0.92, turn: -0.42, wave: 0.9, glow: 0.8, focus: [0, -0.30, 0.45, 0.14], calm: 0.6)
-        case .first: SeaCamera(x: 0.02, y: 0.52, zoom: 1.25, turn: -0.08, glow: 0.95, focus: [0, -0.12, 0.55, 0.30], calm: 0.85)
+        // the voice: light bars on a horizon under the composer, taller as the user speaks
+        case .ears: away(focus: [0, -0.18, 0.5, 0.24], calm: 0.6, glowA: [0, 0, 1, 0], spot: [0, 0.355, 0.95, 0])
+        // the brain: a halftone field behind the glass panel, blue turning to Pip's colour
+        case .brain: away(focus: [0, -0.32, 0.5, 0.12], calm: 0.5, glowA: [1, 0, 0, 0], spot: [0, 0.04, 1.25, 0])
+        // the eyes: an eclipse behind the demo screen
+        case .eyes: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 1, 0, 0], spot: [0.32, 0.0, 1.0, 0])
+        // the hands: a soft square of light behind the demo screen
+        case .hands: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 0, 0, 1], spot: [0.32, 0.02, 1.0, 0])
+        // the look: light rising from below, under the three Pips
+        case .look: away(focus: [0, -0.34, 0.45, 0.12], calm: 0.4, glowB: [1, 0, 0, 0], spot: [0, 0, 1.0, 0])
+        // the shortcut: lit glass tiles behind the keys
+        case .shortcut: away(focus: [0, -0.30, 0.45, 0.14], calm: 0.5, glowB: [0, 1, 0, 0], spot: [0, -0.077, 1.0, 0])
+        // the first task: the voice's horizon again, lower, under the composer and the ideas
+        case .first: away(focus: [0, -0.10, 0.58, 0.36], calm: 0.6, glowA: [0, 0, 1, 0], spot: [0, 0.37, 1.1, 0])
         }
     }
 
     static func mix(_ a: SeaCamera, _ b: SeaCamera, _ k: Double) -> SeaCamera {
         func m(_ x: Double, _ y: Double) -> Double { x + (y - x) * k }
-        return SeaCamera(x: m(a.x, b.x), y: m(a.y, b.y), zoom: m(a.zoom, b.zoom), turn: m(a.turn, b.turn),
+        return SeaCamera(x: m(a.x, b.x), y: m(a.y, b.y), zoom: a.zoom * pow(b.zoom / a.zoom, k), turn: m(a.turn, b.turn),
                          wave: m(a.wave, b.wave), glow: m(a.glow, b.glow), focus: a.focus + (b.focus - a.focus) * k,
-                         calm: m(a.calm, b.calm))
+                         calm: m(a.calm, b.calm), glowA: a.glowA + (b.glowA - a.glowA) * k,
+                         glowB: a.glowB + (b.glowB - a.glowB) * k, spot: a.spot + (b.spot - a.spot) * k)
     }
 }
 
 /// The night sea. `time` is the sea's own clock (it runs faster while the camera travels, so the plankton rushes
 /// past); `energy` is the user's voice. Without the compiled shader it falls back to the drawn sea.
 struct DeepSeaView: View {
+    private static func f4(_ v: SIMD4<Double>) -> Shader.Argument { .float4(Float(v.x), Float(v.y), Float(v.z), Float(v.w)) }
     var time: Double
     var camera: SeaCamera
     var energy: Double = 0
@@ -80,6 +102,7 @@ struct DeepSeaView: View {
                         .float4(Float(camera.x), Float(camera.y), Float(camera.zoom), Float(camera.turn)),
                         .float4(Float(camera.wave), Float(energy), Float(camera.calm), Float(camera.glow)),
                         .float4(Float(camera.focus.x), Float(camera.focus.y), Float(camera.focus.z), Float(camera.focus.w)),
+                        Self.f4(camera.glowA), Self.f4(camera.glowB), Self.f4(camera.spot),
                         .color(accent)))
             }
         } else {

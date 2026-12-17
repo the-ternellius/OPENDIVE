@@ -48,7 +48,7 @@ enum OnboardingFilm {
         },
         Shot(step: .look, seconds: 3.6) { model, _, t in
             // classic → coral at 1.1 s → shell at 2.3 s; the accent blends over 0.45 s after each pick
-            let (from, now, at): (PipTheme, PipTheme, Double) = t < 1.1 ? (.classic, .classic, -9) : (t < 2.3 ? (.classic, .coral, 1.1) : (.coral, .shell, 2.3))
+            let (from, now, at): (PipTheme, PipTheme, Double) = t < 1.1 ? (.classic, .classic, -9) : (t < 2.3 ? (.classic, .ninja, 1.1) : (.ninja, .arctic, 2.3))
             UserDefaults.standard.set(now.rawValue, forKey: PipTheme.key)
             model.themeFrom = from
             model.themeChangedAt = at < 0 ? nil : Date().addingTimeInterval(-(t - at))

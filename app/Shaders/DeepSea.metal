@@ -95,7 +95,141 @@ static float3 bokehLayer(float u, float d, float W, float t, float cell, float s
     return plankton(h.y, 0.55 - 0.2 * abs(v), accent) * (disc * 0.16 + ring * 0.10) * tw * (0.35 + h.w);
 }
 
-[[ stitchable ]] half4 deepSea(float2 p, half4 color, float2 size, float t, float4 cam, float4 look, float4 focus, half4 accentIn) {
+
+// --- the glows: one per scene after the first, from the references (halftone dots, an eclipse orb, light bars on
+// a horizon, a soft gradient square, light rising from below, lit glass tiles). Each is placed by `spot`
+// (centre x, y, scale) and drawn only while its weight is above zero.
+
+static float sdRound(float2 p, float2 b, float r) {
+    float2 d = abs(p) - b + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+/// A halftone field: dots on a grid that swell and brighten toward the glow's heart, blue on one side, coral on
+/// the other, with a soft bloom under them.
+static float3 dotsGlow(float2 q, float4 spot, float t, float3 accent) {
+    float cell = 0.028;
+    float2 g = q / cell;
+    float2 id = floor(g) + 0.5;
+    float2 c = id * cell;
+    float2 rel = (c - spot.xy) / spot.z;
+    float2 e = rel * float2(0.85, 1.35);
+    float field = exp(-dot(e, e) * 3.2);
+    field *= 0.6 + 0.4 * noise(c * 2.6 + float2(t * 0.06, -t * 0.04));
+    float shimmer = 0.8 + 0.2 * sin(t * 0.9 - (c.x - c.y) * 7.0);
+    float r = cell * 0.44 * smoothstep(0.04, 0.95, field);
+    float d = length(g - id) * cell;
+    float dotMask = smoothstep(r + cell * 0.06, max(r - cell * 0.10, 0.0), d) * step(0.001, r);
+    float3 blue = float3(0.16, 0.50, 1.00);
+    float3 warm = mix(float3(1.00, 0.46, 0.30), accent, 0.45);
+    float3 col = mix(blue, warm, smoothstep(-0.55, 0.55, rel.x + 0.3 * rel.y));
+    float2 rq = (q - spot.xy) / spot.z * float2(0.85, 1.35);
+    float bloom = exp(-dot(rq, rq) * 2.6) * 0.12;
+    return col * (dotMask * 1.5 * (0.25 + 0.75 * field) * shimmer + bloom);
+}
+
+/// An eclipse: a sphere dark at the top and lit from below (blue, sky, lavender, a warm base), a thin bright
+/// rim that burns warm all around and white along the top, and a halo outside it.
+static float3 orbGlow(float2 q, float4 spot, float t, float3 accent) {
+    float2 p = (q - spot.xy) / spot.z;
+    const float R = 0.40;
+    float d = length(p);
+    float y = clamp(p.y / R, -1.0, 1.0);
+    float3 inner = mix(float3(0.015, 0.03, 0.08), float3(0.04, 0.30, 0.80), smoothstep(-0.55, 0.05, y));
+    inner = mix(inner, float3(0.45, 0.76, 1.00), smoothstep(0.05, 0.40, y));
+    inner = mix(inner, float3(0.90, 0.72, 0.95), smoothstep(0.40, 0.72, y));
+    inner = mix(inner, mix(float3(1.00, 0.60, 0.40), accent, 0.35), smoothstep(0.72, 1.00, y));
+    inner *= 0.55 + 0.45 * smoothstep(R, R * 0.35, d);
+    float inside = smoothstep(R + 0.006, R - 0.006, d);
+    float ring = exp(-pow((d - R) / 0.010, 2.0));
+    float halo = exp(-max(d - R, 0.0) / 0.075) * smoothstep(R - 0.02, R + 0.01, d);
+    float top = smoothstep(0.1, -0.95, y);
+    float3 warm = mix(float3(1.00, 0.48, 0.22), accent, 0.35);
+    float3 rimCol = mix(warm, float3(1.00, 0.93, 0.86), top);
+    float breathe = 0.92 + 0.08 * sin(t * 0.55);
+    return (inner * inside * 0.85 + rimCol * (ring * (0.55 + 1.3 * top) + halo * 0.45)) * breathe;
+}
+
+/// Light bars on a horizon: soft columns of colour rising from a bright line and mirrored below it, taller while
+/// the user speaks.
+static float3 barsGlow(float2 q, float4 spot, float t, float energy, float3 accent) {
+    float2 p = (q - spot.xy) / spot.z;
+    const float n = 6.0;
+    const float span = 1.7;
+    float x = (p.x + span * 0.5) / span * n;
+    float i = floor(x);
+    float fx = fract(x);
+    if (i < 0.0 || i > n - 1.0) return float3(0.0);
+    float edges = smoothstep(0.0, 0.035, fx) * smoothstep(1.0, 0.965, fx);
+    float3 cols[6] = { float3(0.20, 0.45, 1.00), mix(float3(1.00, 0.40, 0.25), accent, 0.5), float3(1.00, 0.72, 0.30),
+                       float3(0.95, 0.94, 1.00), float3(1.00, 0.60, 0.45), float3(0.35, 0.75, 1.00) };
+    float3 col = cols[int(i)];
+    float wobble = noise(float2(i * 3.7, t * 0.4));
+    float h = 0.10 + 0.12 * wobble + 0.32 * energy * (0.55 + 0.45 * sin(t * 6.5 + i * 1.9));
+    float up = p.y < 0.0 ? exp(-pow(-p.y / h, 1.7)) * 1.2 : 0.0;
+    float down = p.y >= 0.0 ? exp(-pow(p.y / (h * 0.5), 1.25)) * 0.55 : 0.0;
+    float line = exp(-pow(p.y / 0.005, 2.0)) * 1.6 + exp(-pow(p.y / 0.03, 2.0)) * 0.35;
+    float ends = smoothstep(0.0, 0.6, x) * smoothstep(n, n - 0.6, x);
+    return col * (edges * (up + down) * 0.55 + line * mix(0.6, 1.0, edges)) * ends;
+}
+
+/// A soft square of light, blue at the top, then violet, peach and a warm base, with blurred edges.
+static float3 blobGlow(float2 q, float4 spot, float t, float3 accent) {
+    float2 p = (q - spot.xy) / spot.z;
+    float breathe = 1.0 + 0.02 * sin(t * 0.5);
+    float sd = sdRound(p / breathe, float2(0.34, 0.42), 0.16);
+    float body = smoothstep(0.11, -0.10, sd);
+    float y = clamp(p.y / 0.42 * 0.5 + 0.5, 0.0, 1.0);
+    float3 c = mix(float3(0.02, 0.04, 0.30), float3(0.05, 0.38, 0.98), smoothstep(0.0, 0.32, y));
+    c = mix(c, float3(0.62, 0.52, 0.96), smoothstep(0.34, 0.60, y));
+    c = mix(c, float3(1.00, 0.64, 0.48), smoothstep(0.60, 0.84, y));
+    c = mix(c, mix(float3(1.00, 0.46, 0.14), accent, 0.3), smoothstep(0.84, 1.00, y));
+    float side = smoothstep(0.15, 0.34, abs(p.x));
+    c = mix(c, c * float3(0.85, 0.75, 1.15), side * 0.6);
+    return c * body * 0.85;
+}
+
+/// Light rising from the bottom edge in soft, slowly moving columns: violet, then white where it is strongest.
+static float3 riseGlow(float2 q, float4 spot, float t, float3 accent) {
+    float x = (q.x - spot.x) / spot.z;
+    float cols = fbm(float2(x * 2.4 + t * 0.04, t * 0.08));
+    float h = (0.30 + 0.22 * cols) * spot.z * exp(-x * x * 0.9);
+    float from = 0.5 - q.y;
+    float k = exp(-pow(max(from, 0.0) / max(h, 0.02), 1.5));
+    float3 violet = mix(float3(0.36, 0.16, 1.00), accent, 0.12);
+    float3 col = mix(violet, float3(0.90, 0.86, 1.00), k * k * 0.85);
+    return col * k * 0.95;
+}
+
+/// Glass tiles in the dark, their rims catching blue light; one tile at a time lights up, as if pressed.
+static float3 tilesGlow(float2 q, float4 spot, float t, float3 accent) {
+    float2 p = (q - spot.xy) / spot.z;
+    const float cell = 0.2334;  // the keys' pitch: the two keys sit on two tiles
+    float2 g = p / cell;
+    float2 id = floor(g);
+    float2 f = (fract(g) - 0.5) * cell;
+    float sd = sdRound(f, float2(cell * 0.5 - 0.016), 0.05);
+    float rim = exp(-pow(sd / 0.006, 2.0));
+    float inside = smoothstep(0.004, -0.004, sd);
+    float field = exp(-dot(p * float2(0.75, 1.25), p * float2(0.75, 1.25)) * 8.0);
+    // the lit tile walks around the field
+    // only tiles around the keys light up, never the two under them
+    float step3 = floor(t * 0.45);
+    const float2 ring[8] = { float2(-2, -1), float2(1, -1), float2(-3, 0), float2(2, 0),
+                             float2(-2, 1), float2(1, 1), float2(-1, -1), float2(0, 1) };
+    float2 litId = ring[int(hash21(float2(step3, 1.0)) * 7.99)];
+    float lit = (id.x == litId.x && id.y == litId.y) ? sin(3.14159 * fract(t * 0.45)) : 0.0;
+    float topLight = smoothstep(cell * 0.5, -cell * 0.5, f.y + f.x * 0.5);
+    float3 blue = float3(0.12, 0.38, 1.00);
+    float3 col = blue * (rim * (0.30 + 0.70 * topLight) * 0.65 + inside * 0.05) * field;
+    float3 litCol = mix(blue, accent, 0.35);
+    col += litCol * lit * (rim * 1.2 + inside * 0.35 * (0.5 + topLight)) * (0.6 + field);
+    // a pool of light under the field
+    col += blue * exp(-dot(p, p) * 2.2) * 0.06;
+    return col;
+}
+
+[[ stitchable ]] half4 deepSea(float2 p, half4 color, float2 size, float t, float4 cam, float4 look, float4 focus, float4 glowA, float4 glowB, float4 spot, half4 accentIn) {
     float3 accent = float3(accentIn.rgb);
     float wave = look.x;      // how much of the wave shows, 0…1
     float energy = look.y;    // the user's voice, 0…1
@@ -179,6 +313,21 @@ static float3 bokehLayer(float u, float d, float W, float t, float cell, float s
         light *= 1.0 - calm * exp(-dot(fq, fq) * 1.6);
     }
     col += light;
+
+    // --- this scene's glow (between scenes, two of them crossfade while the spot moves); the water darkens
+    // under a glow so it reads as light in the deep, as in the references
+    float glowSum = clamp(glowA.x + glowA.y + glowA.z + glowA.w + glowB.x + glowB.y, 0.0, 1.0);
+    col *= 1.0 - 0.5 * glowSum;
+    float3 g = float3(0.0);
+    if (glowA.x > 0.001) g += dotsGlow(q, spot, t, accent) * glowA.x;
+    if (glowA.y > 0.001) g += orbGlow(q, spot, t, accent) * glowA.y;
+    if (glowA.z > 0.001) g += barsGlow(q, spot, t, energy, accent) * glowA.z;
+    if (glowA.w > 0.001) g += blobGlow(q, spot, t, accent) * glowA.w;
+    if (glowB.x > 0.001) g += riseGlow(q, spot, t, accent) * glowB.x;
+    if (glowB.y > 0.001) g += tilesGlow(q, spot, t, accent) * glowB.y;
+    float2 gq = (q - focus.xy) / max(focus.zw, float2(0.01));
+    g *= 1.0 - calm * 0.75 * exp(-dot(gq, gq) * 1.6);
+    col += g;
 
     // --- finish: tone, vignette, grain
     col = 1.0 - exp(-col * 1.15);
