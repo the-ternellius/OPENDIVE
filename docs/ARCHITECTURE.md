@@ -3,7 +3,7 @@
 ```
  OPENDIVE.app (Swift)                         harness (Python, `opendive serve`)                Dexter-1 server
  ┌───────────────────────────┐  ws :8777  ┌──────────────────────────────────────────┐  ws :8765  ┌──────────────┐
- │ Pip + pill / Talk or type │──task────▶ │ reflexes ──hit──▶ executor               │            │ VLA 0.8B     │
+ │ Peep + pill / Talk or type │──task────▶ │ reflexes ──hit──▶ executor               │            │ VLA 0.8B     │
  │ voice (on-device STT)     │──prewarm─▶ │    │miss                                 │            │ MLX (Mac) or │
  │ ⌃Space ⌘D Esc×2           │            │ context (AX digest + 1 frame)            │            │ CUDA (4090)  │
  │ overlay: cursor, marks,   │◀─events─── │    ▼                                     │            └──────▲───────┘
@@ -17,7 +17,7 @@
 ## Live-conversation layer (what makes it feel like Skydive)
 
 - **Addressing** (`addressing.py` + the planner's `{"ignore"}` line): the mic is always on. Talking to "chat", "guys" or
-  "ребята" is dropped instantly; the mascot's name ("Pip, …") always counts; everything else is decided by the planner
+  "ребята" is dropped instantly; the mascot's name ("Peep, …") always counts; everything else is decided by the planner
   in the same call that plans, using the session so far and how long ago OPENDIVE last spoke. Chatter while a task
   runs is queued and judged afterwards, never cancelling the task.
 - **Memory** (`memory.py`): every request carries the session as text turns (the last 8 tasks verbatim, older ones as

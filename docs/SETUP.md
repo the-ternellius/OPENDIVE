@@ -46,7 +46,7 @@ cd harness && uv run opendive run "Open Safari and search for the weather in Mos
 ./scripts/setup-asr.sh
 ```
 
-It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Pip listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OPENDIVE uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
+It picks the language pack for your macOS languages (English + Russian + Ukrainian by default; `./scripts/setup-asr.sh fr-de` for another) and puts everything in `~/.opendive/asr`. With a voice language chosen in the menu, a phrase is final about 0.3 s after your last word. With "System", Peep listens in all your languages and waits for the surest text (about 0.6–0.9 s). Without the helper, or with `defaults write dev.opendive.app voiceEngine apple`, OPENDIVE uses Apple's recognizer. Details and the license: [asr/README.md](../asr/README.md).
 
 ## Dexter's frame encoder on the Neural Engine (optional)
 
@@ -70,7 +70,7 @@ window or full screen. Mouse moves are the policy's raw pixel deltas; `--mouse-s
 
 ## Settings window (menu bar → Settings…)
 
-In Pip's menu in the menu bar, choose **Settings…** (⌘,):
+In Peep's menu in the menu bar, choose **Settings…** (⌘,):
 - **Brain.** Pick the brain: Claude, Cerebras · Qwen3.8-27B, OpenAI · GPT-6 Luna, DeepSeek · V4.1 Flash or a local Ollama. Here too: the model, the API key field (the key is kept in the macOS Keychain and never shown back in the UI), and the "Use this brain" and "Check" buttons; Check is a free test of the key and model. The brain switches on the fly and the session memory is kept.
 - **Speed.** Model speed (Default/Fastest) and Action speed (Deliberate/Balanced/Fast).
 - **Hands.** The Dexter-1 server address and its status.
@@ -99,7 +99,7 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 | `OPENDIVE_BASE_URL` / `OPENDIVE_API_KEY` | — | for `openai`; without a key, a local ollama is used |
 | `OPENDIVE_EFFORT` | `low` | planner effort |
 | `OPENDIVE_LOG_TEXT` | `0` | `1`: logs and the task journal also keep requests, plans and screen text |
-| `OPENDIVE_IDLE_FPS` | `30` | capture rate while Pip waits (`0`: always the full rate) |
+| `OPENDIVE_IDLE_FPS` | `30` | capture rate while Peep waits (`0`: always the full rate) |
 | `OPENDIVE_REASONING_EFFORT` | — | for OpenAI-compatible hosts, e.g. `none` for Qwen on Cerebras/Groq |
 | `OPENDIVE_VISION` | `1` | whether to attach a screen frame |
 | `OPENDIVE_DEXTER_URL` | `ws://127.0.0.1:8765/ws` | the Dexter-1 server; `off` means fast paths only |

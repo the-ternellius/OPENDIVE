@@ -27,7 +27,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from opendive import __version__
 from opendive.agent import Agent
 from opendive.config import Settings
-from opendive import brains, capture_rate, privacy
+from opendive import brains, capture_rate, persona, privacy
 from opendive.events import EventBus, encode
 from opendive.planner import make_planner
 
@@ -434,6 +434,9 @@ class LinkServer:
     # -- messages from the UI
 
     def apply_settings(self, message: dict) -> None:
+        if "name" in message and persona.set_name(message.get("name")):  # what the user calls the assistant
+            log.info("the assistant is called %s", persona.name())
+            self.agent.prefetched = None  # planned under the old name
         settings = self.settings.with_speeds(message.get("model_speed"), message.get("action_speed"))
         escalate = message.get("escalate_model")
         if escalate is not None:

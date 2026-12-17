@@ -524,7 +524,7 @@ final class VoiceInput {
             liveAudio.echoCancelled = true
         } catch {
             liveAudio.echoCancelled = false
-            onLog?("echo cancellation unavailable (\(error.localizedDescription)); the mic pauses while Pip speaks")
+            onLog?("echo cancellation unavailable (\(error.localizedDescription)); the mic pauses while it speaks")
         }
         if !playerAttached {
             engine.attach(liveAudio.player)

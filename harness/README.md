@@ -1,6 +1,6 @@
 # OPENDIVE
 
-Open-source voice computer use for macOS: talk to your Mac and Pip does it, live.
+Open-source voice computer use for macOS: talk to your Mac and Peep does it, live.
 
 This package is the OPENDIVE harness. It holds:
 - the planner, which streams JSON Lines that start running as each line arrives;

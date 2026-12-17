@@ -333,8 +333,8 @@ struct OnboardingStage: View {
         case .wake: WakeScene(t: t, next: { model.go(.ears) }, later: actions.later)
         case .ears: EarsScene(state: state, model: model, meter: meter, actions: actions, t: t)
         case .brain: BrainScene(state: state, model: model, actions: actions, t: t)
-        case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Let Pip see your screen",
-                                    line: "So Pip knows what you mean by “this”",
+        case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Let \(AssistantName.current) see your screen",
+                                    line: "So \(AssistantName.current) knows what you mean by “this”",
                                     points: ["Reads the window you are in", "Finds buttons and text by their names",
                                              "Looks only while it works for you"],
                                     privacy: "Screenshots go only to the brain you picked",
@@ -342,11 +342,11 @@ struct OnboardingStage: View {
                                                                        (3.2, "Reads the calendar: Friday, 4 pm"),
                                                                        (6.6, "Sees both years and joins them")],
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
-        case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give Pip a hand",
-                                     line: "Lets Pip click, type and scroll for you",
+        case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Give \(AssistantName.current) a hand",
+                                     line: "Lets \(AssistantName.current) click, type and scroll for you",
                                      points: ["Presses buttons by name, not by guessing", "Types with real keys",
                                               "Esc twice stops it at any moment"],
-                                     privacy: "Pip asks before anything you cannot undo",
+                                     privacy: "\(AssistantName.current) asks before anything you cannot undo",
                                      clip: "hands", loop: 9.5, moments: [(0, "Ticks off a reminder"),
                                                                          (3.2, "Opens a quick event in Calendar"),
                                                                          (6.3, "Places the text on the canvas")],
@@ -399,7 +399,7 @@ struct WakeScene: View {
                 }
                 .frame(height: 190)
                 .padding(.bottom, 18)
-                Statement(text: "Hi, I'm Pip", t: t, start: 1.2, size: 76)
+                Statement(text: "Hi, I'm \(AssistantName.current)", t: t, start: 1.2, size: 76)
                     .frame(width: 760)
                 ChipLine(t: t, start: 1.85)
                     .padding(.top, 8)
@@ -440,8 +440,8 @@ struct EarsScene: View {
         let quiet = allowed && live.isEmpty && (model.listeningSince.map { Date().timeIntervalSince($0) > 5 } ?? false)
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Say hi to Pip", t: t, size: 52)
-            Lead(text: allowed ? "Say anything. Your words appear as you speak" : "Pip needs the microphone to hear what you ask",
+            Statement(text: "Say hi to \(AssistantName.current)", t: t, size: 52)
+            Lead(text: allowed ? "Say anything. Your words appear as you speak" : "\(AssistantName.current) needs the microphone to hear what you ask",
                  t: t).frame(width: 520).padding(.top, 12)
             Spacer()
             // what you said, large, as you say it
@@ -461,8 +461,8 @@ struct EarsScene: View {
             HStack(spacing: 14) {
                 Image(systemName: allowed ? "mic.fill" : "mic.slash").font(.system(size: 16))
                     .foregroundStyle(allowed ? accent : Sea.faint)
-                Text(allowed ? (quiet ? Self.quietHint : (heard.isEmpty ? "Listening…" : "Pip heard you"))
-                             : "Allow the microphone to talk to Pip")
+                Text(allowed ? (quiet ? Self.quietHint : (heard.isEmpty ? "Listening…" : "\(AssistantName.current) heard you"))
+                             : "Allow the microphone to talk to \(AssistantName.current)")
                     .font(StageFont.body(16)).foregroundStyle(quiet ? accent : Sea.soft)
                 Spacer()
                 if allowed {
@@ -542,7 +542,7 @@ struct BrainScene: View {
         let checking = check != nil && check?.ok == nil && model.checkSentAt != nil
         return VStack(spacing: 0) {
             Spacer().frame(height: 80)
-            Statement(text: "Pick Pip's brain", t: t, size: 48)
+            Statement(text: "Pick \(AssistantName.current)'s brain", t: t, size: 48)
             Lead(text: "The model that understands you and plans each step. Switch any time", t: t)
                 .frame(width: 560).padding(.top, 10)
             Spacer().frame(height: 30)
@@ -569,7 +569,7 @@ struct BrainScene: View {
                 Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1).padding(.vertical, 18)
                 VStack(alignment: .leading, spacing: 16) {
                     if model.demo {
-                        Text("Pip shows a sample plan on a sample request, and does not touch your apps")
+                        Text("\(AssistantName.current) shows a sample plan on a sample request, and does not touch your apps")
                             .font(StageFont.body(15)).foregroundStyle(Sea.soft).fixedSize(horizontal: false, vertical: true)
                         Spacer()
                     } else if let info {
@@ -749,7 +749,7 @@ struct PermissionScene: View {
                 .padding(.top, 26)
                 .rise(t, 0.56)
                 if kind == .screen && model.asked.contains(.screen) && !ok {
-                    Text("If macOS asks to quit and reopen Pip, do it. Setup continues right here")
+                    Text("If macOS asks to quit and reopen \(AssistantName.current), do it. Setup continues right here")
                         .font(StageFont.small(12)).foregroundStyle(Sea.faint).padding(.top, 12)
                 }
                 Spacer()
@@ -1030,12 +1030,14 @@ struct LookScene: View {
     @ObservedObject var model: OnboardingModel
     var t: Double
     @Binding var theme: String
+    @AppStorage(AssistantName.key) private var name = AssistantName.standard
+    @Environment(\.stageFilm) private var film
 
     var body: some View {
         VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Make Pip yours", t: t, size: 52)
-            Lead(text: "Pick a look. It changes only the drawing, never what Pip can do", t: t).padding(.top, 12)
+            Statement(text: "Make \(AssistantName.clean(name)) yours", t: t, size: 52)
+            Lead(text: "Pick a look and a name. Neither changes what it can do", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 34) {
                 ForEach(Array(PipTheme.allCases.enumerated()), id: \.element) { index, look in
@@ -1066,7 +1068,23 @@ struct LookScene: View {
                     .rise(t, 0.3 + Double(index) * 0.08)
                 }
             }
-            Privacy(text: "Change it any time in Settings").padding(.top, 30).rise(t, 0.5)
+            // what to call it: the name it answers to when other people are around
+            HStack(spacing: 12) {
+                Text("Name").font(StageFont.small(13)).foregroundStyle(Sea.soft)
+                if film {
+                    Text(AssistantName.clean(name)).font(StageFont.body(17, .medium)).foregroundStyle(.white)
+                        .frame(width: 200, alignment: .leading)
+                } else {
+                    TextField(AssistantName.standard, text: $name)
+                        .textFieldStyle(.plain).font(StageFont.body(17, .medium)).foregroundStyle(.white)
+                        .frame(width: 200)
+                }
+            }
+            .padding(.horizontal, 22).frame(height: 48)
+            .glassCapsule(clear: true, rim: 0.9)
+            .padding(.top, 34)
+            .rise(t, 0.45)
+            Privacy(text: "Change both any time in Settings").padding(.top, 14).rise(t, 0.5)
             Spacer()
             HStack {
                 Button("Back") { model.go(.hands) }.buttonStyle(PillSecondary()).keyboardShortcut(.cancelAction)
@@ -1098,8 +1116,8 @@ struct ShortcutScene: View {
         }
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Your shortcut to Pip", t: t, size: 52)
-            Lead(text: "Show or hide Pip from anywhere. Try it now", t: t).padding(.top, 12)
+            Statement(text: "Your shortcut to \(AssistantName.current)", t: t, size: 52)
+            Lead(text: "Show or hide \(AssistantName.current) from anywhere. Try it now", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 18) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { index, key in
@@ -1127,7 +1145,7 @@ struct ShortcutScene: View {
                 if model.shortcutTried {
                     Status(ok: true, text: "That's it")
                 } else {
-                    Shimmer(text: "Press \(state.shortcut) twice: Pip hides, then comes back", t: t, font: StageFont.body(15))
+                    Shimmer(text: "Press \(state.shortcut) twice: \(AssistantName.current) hides, then comes back", t: t, font: StageFont.body(15))
                 }
             }
             .padding(.top, 34)
@@ -1163,8 +1181,8 @@ struct FirstScene: View {
         let speaking = !state.transcript.isEmpty
         return VStack(spacing: 0) {
             Spacer().frame(height: 92)
-            Statement(text: "Ask Pip to do something", t: t, size: 52)
-            Lead(text: "Say it or type it, Pip starts right away", t: t).padding(.top, 12)
+            Statement(text: "Ask \(AssistantName.current) to do something", t: t, size: 52)
+            Lead(text: "Say it or type it, \(AssistantName.current) starts right away", t: t).padding(.top, 12)
             Spacer()
             HStack(spacing: 14) {
                 PipMascot(phase: speaking ? .listening : .idle, level: meter.level, size: 36, animated: !film, time: film ? t : nil)
@@ -1172,9 +1190,9 @@ struct FirstScene: View {
                     if speaking {
                         Text(state.transcript).font(StageFont.body(17)).foregroundStyle(.white).lineLimit(1).truncationMode(.head)
                     } else if film {
-                        Text("Ask Pip anything…").font(StageFont.body(17)).foregroundStyle(Sea.faint)
+                        Text("Ask \(AssistantName.current) anything…").font(StageFont.body(17)).foregroundStyle(Sea.faint)
                     } else {
-                        TextField("Ask Pip anything…", text: $typed)
+                        TextField("Ask \(AssistantName.current) anything…", text: $typed)
                             .textFieldStyle(.plain).font(StageFont.body(17)).foregroundStyle(.white)
                             .onSubmit { if !typed.trimmingCharacters(in: .whitespaces).isEmpty { finish(typed) } }
                     }
@@ -1209,9 +1227,9 @@ struct FirstScene: View {
             }
             .padding(.top, 20)
             VStack(spacing: 6) {
-                Text("Pip listens all the time. When other people are around, start with “Pip”")
+                Text("\(AssistantName.current) listens all the time. When other people are around, start with “\(AssistantName.current)”")
                     .font(StageFont.small(13)).foregroundStyle(Sea.soft)
-                Privacy(text: "Esc twice stops Pip at any moment")
+                Privacy(text: "Esc twice stops \(AssistantName.current) at any moment")
             }
             .padding(.top, 26)
             .rise(t, 0.6)

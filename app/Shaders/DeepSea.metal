@@ -2,7 +2,7 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
-// Pip's sea at night: a deep blue water column, marine snow drifting up like stars, faint light from the surface,
+// Peep's sea at night: a deep blue water column, marine snow drifting up like stars, faint light from the surface,
 // and one breaking wave of bioluminescent plankton made of thousands of light streaks that flow along it and spray
 // off its crest. Everything is a function of the pixel, the time and a few numbers, so it costs no CPU.
 

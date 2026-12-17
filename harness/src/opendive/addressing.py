@@ -1,7 +1,8 @@
 """Is this utterance for OPENDIVE or for someone else (a stream chat, a call, a colleague)?
 
 Skydive hears raw audio and decides inside the model. OPENDIVE hears a transcript, so it decides in two layers:
-1. here, instantly: the mascot's name means "for me"; talking to "chat", "guys", "ребята" means "not for me";
+1. here, instantly: the assistant's name (persona.py; Peep unless the user picked another) means "for me"; talking to
+   "chat", "guys", "ребята" means "not for me";
    a lone filler word is noise; "stop" is always for me.
 2. in the planner, at no extra cost: its first line may be {"ignore": ...} (see prompts.py), using the conversation
    so far, the screen and how long ago OPENDIVE last spoke.
@@ -12,7 +13,17 @@ from __future__ import annotations
 import re
 from enum import Enum
 
-NAMES = r"(?:pip|пип|опендайв|опен дайв|open ?dive|оупендайв)"
+_PROJECT = ["опендайв", "опен дайв", "open ?dive", "оупендайв"]
+_PEEP = ["peep", "pip", "пип"]  # how recognizers write the default name, Peep (it was Pip before)
+NAMES = r"(?:" + "|".join(_PEEP + _PROJECT) + ")"
+
+
+def set_name(name: str) -> None:
+    """Call the assistant `name`: it, as written, means "for me" (the planner also knows its spellings)."""
+    global NAMES
+    own = re.escape(" ".join(name.lower().split()))
+    forms = ([own] if own else []) + (_PEEP if own in _PEEP or not own else [])
+    NAMES = r"(?:" + "|".join(dict.fromkeys(forms + _PROJECT)) + ")"
 AUDIENCE = (
     r"(?:chat|chatters|guys|you guys|everyone|everybody|folks|y'?all|viewers|ladies and gentlemen|"
     r"чат|чатик|ребята|ребзя|пацаны|народ|друзья|люди|зрители|подписчики|все)"
@@ -51,5 +62,5 @@ def judge(text: str) -> Verdict:
 
 
 def strip_name(text: str) -> str:
-    """'Pip, open Safari' -> 'open Safari'."""
+    """'Peep, open Safari' -> 'open Safari'."""
     return re.sub(rf"^\s*(?:hey |эй |ok |окей )?{NAMES}[,:!\s]+", "", text, flags=re.IGNORECASE).strip() or text

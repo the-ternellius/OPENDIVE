@@ -2,8 +2,8 @@
 
 # Benchmarks
 
-Two kinds of speed matter for a voice computer-use agent. **Reaction** is how fast Pip clicks something it has
-already recognised. **Flow** is how a whole task feels: how soon the first action comes and how long Pip pauses to
+Two kinds of speed matter for a voice computer-use agent. **Reaction** is how fast Peep clicks something it has
+already recognised. **Flow** is how a whole task feels: how soon the first action comes and how long Peep pauses to
 look between actions. All OPENDIVE numbers below were measured on one MacBook Pro 14" (M3, 16 GB, 120 Hz) with real
 models, nothing simulated. Other projects' numbers are what they publish about their own Macs, so the tables compare
 methods, not machines. Only running two agents on the same Mac compares them exactly.
@@ -11,7 +11,7 @@ methods, not machines. Only running two agents on the same Mac compares them exa
 ## Reaction: clicking a target as fast as it appears
 
 A 16x16 grid shows one blue square at a time. The agent clicks it, and the next one appears. The vision model finds
-the target once; after that, Pip's reflex finds it again in every new frame and clicks it, with no model in the loop.
+the target once; after that, Peep's reflex finds it again in every new frame and clicks it, with no model in the loop.
 
 | Method (who measures this way) | OPENDIVE | Others, as they publish |
 |---|---|---|
@@ -33,7 +33,7 @@ failure) and the user's own apps open.
 
 | Task | Before the flow work | Now |
 |---|---|---|
-| Time to the first action after the request | 0.7-10 s (the model thought first) | **0.5-0.9 s** (often earlier: Pip starts while you are still talking) |
+| Time to the first action after the request | 0.7-10 s (the model thought first) | **0.5-0.9 s** (often earlier: Peep starts while you are still talking) |
 | One "look" at the screen between bursts | 1.3-1.4 s | **~0.8 s** (0.53 s to the model's first token + reading the screen) |
 | Print dialog: copies, orientation, paper size, Cancel | 6 looks, 9.6 s | **2 looks, 4.3-4.7 s**, 8 actions in ~2 s (about 4 actions/s) |
 | Excalidraw: three labelled boxes and two arrows | 3.5 s per box (vision hand), often missed | **29 actions in 13.7 s**, 0 failures |

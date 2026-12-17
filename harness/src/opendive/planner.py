@@ -19,7 +19,7 @@ from typing import Any, Protocol
 
 from opendive import privacy
 from opendive.config import ModelSpeed, Settings
-from opendive.prompts import SYSTEM_PROMPT
+from opendive.prompts import system_prompt
 
 log = logging.getLogger(__name__)
 
@@ -189,7 +189,7 @@ class AnthropicPlanner:
         self.escalate_model = None if escalate in ("", "off", "0", settings.model) else escalate
 
     def system(self) -> list[dict]:
-        return [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
+        return [{"type": "text", "text": system_prompt(), "cache_control": {"type": "ephemeral"}}]
 
     def messages(self, turns: list[Turn]) -> list[dict]:
         """Turns as Messages API content, with prompt-cache breakpoints (the system prompt holds the first):
@@ -402,7 +402,7 @@ class OpenAICompatPlanner:
         return False
 
     def messages(self, turns: list[Turn]) -> list[dict]:
-        out: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        out: list[dict] = [{"role": "system", "content": system_prompt()}]
         # only the newest frame: fewer image tokens (faster) and within per-request image caps (Cerebras trial: 2)
         last_image = max((i for i, t in enumerate(turns) if t.image is not None), default=-1)
         for index, turn in enumerate(turns):
@@ -480,7 +480,7 @@ class OpenAICompatPlanner:
         try:
             await self.client.chat.completions.create(
                 model=self.model(speed),
-                messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": "warmup"}],
+                messages=[{"role": "system", "content": system_prompt()}, {"role": "user", "content": "warmup"}],
                 max_tokens=1,
             )
         except Exception as error:  # noqa: BLE001 - best effort

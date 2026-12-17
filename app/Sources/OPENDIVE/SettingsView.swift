@@ -73,6 +73,7 @@ struct SettingsView: View {
     @State private var loaded = false
     @State private var customModel = false
     @AppStorage(PipTheme.key) private var pipTheme = PipTheme.classic.rawValue
+    @AppStorage(AssistantName.key) private var assistantName = AssistantName.standard
     private static let custom = "__custom__"
 
     private var info: BrainInfo? { state.brains.first { $0.id == selected } }
@@ -219,10 +220,16 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Pip") {
+            Section {
+                TextField("Name", text: $assistantName, prompt: Text(AssistantName.standard))
                 Picker("Look", selection: $pipTheme) {
                     ForEach(PipTheme.allCases) { theme in Text(theme.title).tag(theme.rawValue) }
                 }
+            } header: {
+                Text(AssistantName.clean(assistantName))
+            } footer: {
+                Text("Say the name when other people are around, so it knows you mean it.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("Voice and shortcut") {

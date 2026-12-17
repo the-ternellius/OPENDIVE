@@ -18,7 +18,7 @@ enum OnboardingFilm {
         Shot(step: .wake, seconds: 5.6) { _, _, _ in },
         Shot(step: .ears, seconds: 4.4) { model, state, t in
             model.granted[.microphone] = t > 1.0
-            let words = ["Hi", "Pip,", "can", "you", "hear", "me?"]
+            let words = ["Hi", "\(AssistantName.current),", "can", "you", "hear", "me?"]
             let shown = words.enumerated().filter { 1.5 + Double($0.offset) * 0.28 < t }.map(\.element)
             state.transcript = shown.joined(separator: " ")
             state.onboardingHeard = t > 3.4 ? state.transcript : ""

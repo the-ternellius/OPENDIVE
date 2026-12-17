@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/pip-states.png" alt="Pip, the OPENDIVE mascot, in six states: idle, listening, thinking, working, review, done" width="760">
+  <img src="docs/pip-states.png" alt="Peep, the OPENDIVE mascot, in six states: idle, listening, thinking, working, review, done" width="760">
 </p>
 
 <h1 align="center">OPENDIVE</h1>
 
 <p align="center">
-  <b>Talk to your Mac. Pip does the clicking.</b><br>
+  <b>Talk to your Mac. Peep does the clicking.</b><br>
   Open-source voice computer use for macOS, in the spirit of ChatGPT's Skydive mode.
 </p>
 
@@ -27,19 +27,19 @@
 Say what you want in your own words. OPENDIVE plans it with a streaming LLM, runs each step the moment it is written, and shows its work where it happens: its own cursor, captions next to the spot it touched, and marks drawn over any app. The hands are the open [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) VLA model by Steelman Labs, and most steps don't even need it.
 
 <p align="center">
-  <img src="docs/overlay.png" alt="The overlay: Pip's coral cursor, a circled element with a label, and a caption streaming in next to the cursor" width="760">
+  <img src="docs/overlay.png" alt="The overlay: Peep's coral cursor, a circled element with a label, and a caption streaming in next to the cursor" width="760">
 </p>
 
 ## Highlights
 
-- **Always listening, acts only when you mean it.** Talk to your stream chat or a friend; Pip acts on requests meant for him, and "Pip, …" always counts.
-- **Starts before you finish.** Pip plans while you talk and opens the app or page before your last word; the sentence is over about 0.3 s after you stop, thanks to the on-device [tinyasr](asr/README.md) recognizer.
+- **Always listening, acts only when you mean it.** Talk to your stream chat or a friend; Peep acts on requests meant for him, and "Peep, …" always counts. Call him something else if you like: the name is yours to pick in setup or Settings.
+- **Starts before you finish.** Peep plans while you talk and opens the app or page before your last word; the sentence is over about 0.3 s after you stop, thanks to the on-device [tinyasr](asr/README.md) recognizer.
 - **Fast paths first.** Accessibility presses, real key-code typing, menus and LaunchServices take milliseconds; the VLA handles only gestures.
 - **Shows its work.** A coral agent cursor, word-by-word captions where it worked, and circles, boxes and arrows over any app.
 - **Remembers and finds its way.** Session and long-term memory, instant window switching across desktops and displays, games with timed key holds.
-- **Dictation with translation.** "I'll dictate an email in English": speak Russian, Pip types English 0.7–0.9 s later, and "at the beginning, write Dear Anna instead" edits what is written.
-- **Draws and keeps notes on your screen.** Circles, highlights, arrows and handwritten words you can recolor or erase one by one, and a to-do list in a corner that Pip ticks off.
-- **Two jobs at once.** "Download it and unzip it when it's done": Pip waits in the background and does other requests meanwhile.
+- **Dictation with translation.** "I'll dictate an email in English": speak Russian, Peep types English 0.7–0.9 s later, and "at the beginning, write Dear Anna instead" edits what is written.
+- **Draws and keeps notes on your screen.** Circles, highlights, arrows and handwritten words you can recolor or erase one by one, and a to-do list in a corner that Peep ticks off.
+- **Two jobs at once.** "Download it and unzip it when it's done": Peep waits in the background and does other requests meanwhile.
 - **Stops before risky steps.** Sending shows a 5-second countdown (Tab or "send" sends now, Esc stops); deleting and paying wait for your Return.
 
 ## Speed
@@ -84,7 +84,7 @@ Switch in Settings (⌘,) at any time; session memory carries over. API keys sta
 
 ## Docs
 
-- [Features](docs/FEATURES.md): everything Pip can do, and how it mirrors Skydive
+- [Features](docs/FEATURES.md): everything Peep can do, and how it mirrors Skydive
 - [How it's fast](docs/SPEED.md): the harness tricks
 - [Setup](docs/SETUP.md): install, permissions, settings, brains, environment variables
 - [Architecture](docs/ARCHITECTURE.md): components, latency path, protocols
@@ -97,6 +97,6 @@ Risky steps wait for your confirmation, flagged by the planner and by an indepen
 
 ## Credits and license
 
-Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OPENDIVE's own re-implementation of its inference; its weights are downloaded separately. OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Pip, the palette and the cursor are OPENDIVE's own.
+Dexter-1 is by Steelman Labs (Apache-2.0). The optional game hand runs Open-P2P, Elefant AI's game-playing policy (MIT), through OPENDIVE's own re-implementation of its inference; its weights are downloaded separately. OPENDIVE is an independent project, not affiliated with OpenAI; "Skydive" and "ChatGPT" are OpenAI product names, mentioned for comparison. Peep, the palette and the cursor are OPENDIVE's own.
 
 OPENDIVE is licensed under the [Apache License 2.0](LICENSE). The optional speech helper in [`asr/`](asr/README.md) links tinyasr and is GPL-3.0-or-later; it is a separate program the app talks to through pipes.

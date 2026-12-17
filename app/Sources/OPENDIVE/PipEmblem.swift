@@ -52,6 +52,21 @@ enum PipTheme: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the user calls the assistant: Peep, unless they pick another name in setup or in Settings. The harness gets it
+/// too, so calling the assistant by its name works whatever it is.
+enum AssistantName {
+    static let key = "assistantName"
+    static let standard = "Peep"
+
+    static var current: String { clean(UserDefaults.standard.string(forKey: key)) }
+
+    /// Trimmed, at most 32 characters; empty means the standard name.
+    static func clean(_ raw: String?) -> String {
+        let name = String((raw ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(32))
+        return name.isEmpty ? standard : name
+    }
+}
+
 extension Color {
     /// `self` blended toward `other` by `p` (0…1), in sRGB.
     func mix(_ other: Color, _ p: Double) -> Color {

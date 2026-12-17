@@ -26,7 +26,7 @@ if [[ ! -f "$PREBUILT" || "$SHADER" -nt "$PREBUILT" ]] && xcrun -f metal > /dev/
 fi
 if [[ -f "$PREBUILT" ]]; then cp "$PREBUILT" "$APP/Contents/Resources/DeepSea.metallib"; fi
 
-# Icon: Pip, rendered by the app itself
+# Icon: Peep, rendered by the app itself
 "$BIN" --snapshot "$WORK/snapshots" > /dev/null
 ICONSET="$WORK/AppIcon.iconset"
 mkdir -p "$ICONSET"

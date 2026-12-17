@@ -32,7 +32,8 @@ from typing import Any, Awaitable, Callable
 from opendive import context as screen
 from opendive import privacy
 from opendive.plan import Action, PlanError, Remember, parse_line
-from opendive.prompts import SYSTEM_PROMPT
+from opendive import persona
+from opendive.prompts import system_prompt
 
 log = logging.getLogger(__name__)
 
@@ -67,14 +68,15 @@ RECONNECT_DELAYS = (0.2, 1.0, 3.0, 8.0)
 
 
 def _section(title: str, until: str) -> str:
-    start = SYSTEM_PROMPT.index(title)
-    return SYSTEM_PROMPT[start:SYSTEM_PROMPT.index(until, start)].strip()
+    prompt = system_prompt()
+    start = prompt.index(title)
+    return prompt[start:prompt.index(until, start)].strip()
 
 
 def instruction() -> str:
-    """The live model's system instruction: Pip's role and the action-line reference shared with the planner."""
+    """The live model's system instruction: the assistant's role and the action-line reference shared with the planner."""
     return f"""\
-You are Pip, the voice of OPENDIVE, a computer-use agent on the user's Mac. You hear the user live and see their
+You are {persona.name()}, the voice of OPENDIVE, a computer-use agent on the user's Mac. You hear the user live and see their
 screen (frames arrive about once a second while it changes). Talk like a quick, helpful colleague: short sentences,
 in the language the user speaks. Act at once when the request is clear; do not narrate every step.
 

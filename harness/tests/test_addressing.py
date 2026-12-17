@@ -31,3 +31,29 @@ def test_strip_name():
     assert strip_name("Pip, open Safari") == "open Safari"
     assert strip_name("эй пип: открой почту") == "открой почту"
     assert strip_name("open Safari") == "open Safari"
+
+
+def test_the_default_name_is_peep_and_old_spellings_still_count():
+    from opendive import persona, prompts
+
+    persona.set_name(None)
+    assert persona.name() == "Peep"
+    for text in ["Peep, open Safari", "Пип, открой Сафари", "pip open safari"]:
+        assert judge(text) is Verdict.FOR_ME, text
+    assert strip_name("Peep, open Safari") == "open Safari"
+    assert "The user calls you Peep" in prompts.system_prompt()
+
+
+def test_a_name_the_user_picks_is_the_one_that_counts():
+    from opendive import persona, prompts
+
+    try:
+        assert persona.set_name("  Nova  ") is True
+        assert persona.name() == "Nova"
+        assert judge("Nova, open Safari") is Verdict.FOR_ME
+        assert judge("pip open safari") is Verdict.ASK_PLANNER  # the old name is just a word now
+        assert strip_name("Nova: open Safari") == "open Safari"
+        assert "The user calls you Nova" in prompts.system_prompt()
+        assert persona.set_name("Nova") is False
+    finally:
+        persona.set_name(None)

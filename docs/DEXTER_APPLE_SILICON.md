@@ -53,27 +53,27 @@ jumps on a 13x13 grid, 60 s; the hand alone, "Click the blue square" again and a
 | OPENDIVE, hand alone, client clock 2x (Action speed: Fast) | 72 | 819 ms | 36 of 37 (30 s run) |
 | same, clock 3x | 60 | 979 ms | 30 of 31: the client asks faster than the model answers |
 | hand alone, clock 2x, frames without the cursor (60 s) | 66 | 894 ms | 66 of 67; all 124 steps re-encoded the frame: the page's "Clicks / min" counter changes every step |
-| the whole of Pip from a typed request, before pointer "repeat_s" | 0 | — | Claude listed 28 pixel clicks from one screenshot; the square had moved |
-| the whole of Pip, pointer "repeat_s" | 51 | 852 ms | 51 of 88: its instruction said where the square was ("in the center") |
+| the whole of Peep from a typed request, before pointer "repeat_s" | 0 | — | Claude listed 28 pixel clicks from one screenshot; the square had moved |
+| the whole of Peep, pointer "repeat_s" | 51 | 852 ms | 51 of 88: its instruction said where the square was ("in the center") |
 | hand alone, frame kept through far ticks (up to 64 patches, 2 steps) | 54 | 1,089 ms | 54 of 123: a click and the square's jump (at the cursor and far away) were taken for ticks, so the next gesture pressed the old spot; rolled back |
 | same, but no reuse after a press or for mixed changes | 42 in 42 s | 968 ms | 42 of 51, no faster; rolled back |
 | pointer "repeat_s" without the settle between clicks | 57 | 1,027 ms | 57 of 91: the next look saw the screen from before the click; fixed (it settles like any step) |
 
-**The reflex** (harness/src/opendive/reflex.py): the vision hand clicks the target once; Pip remembers how that
+**The reflex** (harness/src/opendive/reflex.py): the vision hand clicks the target once; Peep remembers how that
 place looked in the frame just before the press and finds it again in every new frame by template matching (an FFT
 correlation at a reduced scale, then a check that it is unique and an element of the same size), and clicks at once,
 like Skydive's Fast pace, which moves the pointer immediately. Frames come raw from a 60 fps capture without the cursor
-and without Pip's own windows. Every 60 reflex clicks, or whenever the match is not sure, the vision hand looks again
+and without Peep's own windows. Every 60 reflex clicks, or whenever the match is not sure, the vision hand looks again
 and teaches the reflex anew. Clicks stay inside the planned app's window; the user's mouse, Esc and another app in
 front stop it.
 
 | Run (60 s, base M3, Safari) | Clicks / min | Avg. reaction | Accuracy |
 |---|---|---|---|
-| reflex, first try (Pip's own ripple was in the frames) | 288 | 202 ms | 288 of 299 |
-| reflex, Pip left out of the frames | 338 | 167 ms | 338 of 349 |
+| reflex, first try (Peep's own ripple was in the frames) | 288 | 202 ms | 288 of 299 |
+| reflex, Peep left out of the frames | 338 | 167 ms | 338 of 349 |
 | **reflex, 60 fps capture, background window guard, verify every 60** | **546** | **96 ms** | 546 of 558 |
 | same, while another app used 250% CPU (load average 10), default 1x client clock | 488 | 113 ms | 488 of 497 |
-| the whole of Pip from a typed request (Claude pressed Start, the hand and the reflex clicked) | 488 | 111 ms | 488 of 490 |
+| the whole of Peep from a typed request (Claude pressed Start, the hand and the reflex clicked) | 488 | 111 ms | 488 of 490 |
 | reflex, vision-hand check every 20 s, sub-ms size check, 13x13 | 885 | 60 ms (median 46) | 885 of 888 |
 | **reflex, frames through shared memory (0.7 ms to the reflex), check every 30 s, 13x13** | **954** | **54 ms** (median 48) | 954 of 957 |
 | same, 16x16 | 856 | 62 ms (median 54) | 856 of 859 |

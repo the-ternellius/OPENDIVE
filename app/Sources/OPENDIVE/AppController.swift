@@ -34,6 +34,9 @@ final class AppController: NSObject, NSApplicationDelegate {
     private var actionSpeed: String { defaults.string(forKey: "actionSpeed") ?? "balanced" }
     private var voiceLocale: String? { defaults.string(forKey: "voiceLocale") }
     private var setupMicReportAt = Date.distantPast
+    private var sentName = ""  // the name the harness last heard
+    private var nameObserver: Any?
+    private var nameSend: DispatchWorkItem?
     private var speakReplies: Bool { defaults.object(forKey: "speakReplies") as? Bool ?? false }
     private var toggleCombo: HotKeys.Combo {
         HotKeys.Combo.toggleChoices.first { $0.title == defaults.string(forKey: "toggleShortcut") } ?? .controlSpace
@@ -43,6 +46,21 @@ final class AppController: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.applicationIconImage = Snapshots.appIcon()
         buildPanel()
+        // a new name (setup or Settings) goes to the harness once the typing settles
+        nameObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, AssistantName.current != self.sentName else { return }
+                self.nameSend?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.sentName = AssistantName.current
+                    self.link.send(["type": "settings", "name": self.sentName])
+                }
+                self.nameSend = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+            }
+        }
         overlay = OverlayController(state: state) { [weak self] id in
             self?.state.annotations.removeAll { $0.id == id }
             self?.state.notes.removeAll { $0.id == id }
@@ -130,7 +148,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         if state.inputMode == .typing { panel.makeKey() }
         link.send(["type": "prewarm"])
         // the user just brought Pip up: what they say next is for Pip, even "hi, can you hear us?"
-        link.send(["type": "attention", "reason": "just opened Pip", "seconds": 30])
+        link.send(["type": "attention", "reason": "just opened \(AssistantName.current)", "seconds": 30])
     }
 
     /// Setup takes the stage: Pip's pill steps out of sight (it still listens, for setup's voice check) and comes
@@ -307,7 +325,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             self.state.connected = up
             if up {
                 if self.state.visible && !self.state.onboarding {  // Pip just started and is on screen: listen for real
-                    self.link.send(["type": "attention", "reason": "just started Pip", "seconds": 30])
+                    self.link.send(["type": "attention", "reason": "just started \(AssistantName.current)", "seconds": 30])
                 }
                 // a (re)started harness remembers no drawings: show none, so nothing is left over from a past run
                 self.state.annotations.removeAll()
@@ -317,7 +335,9 @@ final class AppController: NSObject, NSApplicationDelegate {
                 if self.state.busy { self.state.phase = .idle }
                 self.state.confirm = nil
                 self.scheduleCaptionsHide()
-                self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed])
+                self.link.send(["type": "settings", "model_speed": self.modelSpeed, "action_speed": self.actionSpeed,
+                                "name": AssistantName.current])
+                self.sentName = AssistantName.current
             }
             self.rebuildMenu()
         }
@@ -384,7 +404,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 awaitingVoiceTitle = false
                 if state.phase == .thinking || !state.busy {
                     state.phase = .done
-                    state.detail = "Not for me? Say “Pip, …”"
+                    state.detail = "Not for me? Say “\(AssistantName.current), …”"
                     scheduleIdle(after: 2.5)
                 }
             case "paused": state.phase = .paused
@@ -601,7 +621,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.onboardingWindow.close()
                 self.show()
                 // setup is over: the first words after it are for Pip, without having to say its name
-                self.link.send(["type": "attention", "reason": "just finished setting up Pip", "seconds": 120])
+                self.link.send(["type": "attention", "reason": "just finished setting up \(AssistantName.current)", "seconds": 120])
                 if let task {  // the first task runs once the stage is gone, so Pip sees the real desktop
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                         self.link.send(["type": "task", "text": task, "source": "typed"])
