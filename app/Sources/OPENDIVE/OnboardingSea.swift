@@ -55,22 +55,26 @@ struct SeaCamera {
                   glowA: glowA, glowB: glowB, spot: spot)
     }
 
+    /// Where the horizon of light bars sits (say hi, first task); the other glows are fixed in the shader, and the
+    /// lights that belong to a screen or to keys are drawn with them (`ScreenGlow`, `KeyTilesGlow`).
+    private static let horizon = SIMD4<Double>(0, 0.355, 0.95, 0)
+    private static let dark = SIMD4<Double>(0, 0, 1, 0)  // glowB.z: the water darkens for a scene's own light
+
     static func of(_ step: OnboardingStep) -> SeaCamera {
         switch step {
-        case .wake: SeaCamera(x: 0.24, y: 0.07, zoom: 1.22, turn: 0.0, focus: [0, 0.10, 0.40, 0.17], calm: 0.8)
+        case .wake: SeaCamera(x: 0.24, y: 0.07, zoom: 1.22, turn: 0.0, focus: [0, 0.10, 0.40, 0.17], calm: 0.8, spot: horizon)
         // the voice: light bars on a horizon under the composer, taller as the user speaks
-        case .ears: away(focus: [0, -0.18, 0.5, 0.24], calm: 0.6, glowA: [0, 0, 1, 0], spot: [0, 0.355, 0.95, 0])
+        case .ears: away(focus: [0, -0.18, 0.5, 0.24], calm: 0.6, glowA: [0, 0, 1, 0], spot: horizon)
         // the brain: a halftone field behind the glass panel, blue turning to Pip's colour
-        case .brain: away(focus: [0, -0.32, 0.5, 0.12], calm: 0.5, glowA: [1, 0, 0, 0], spot: [0, 0.04, 1.25, 0])
-        // the eyes: an eclipse in the shape of the demo screen, burning around its edge
-        case .eyes: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 1, 0, 0], spot: [0.315, 0.0, 1.0, 0])
-        // the hands: a soft square of light behind the demo screen
-        case .hands: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowA: [0, 0, 0, 1], spot: [0.32, 0.02, 1.0, 0])
+        case .brain: away(focus: [0, -0.32, 0.5, 0.12], calm: 0.5, glowA: [1, 0, 0, 0], spot: horizon)
+        // the eyes and the hands: the light is the demo screen's own, so the water only darkens around it
+        case .eyes: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowB: dark, spot: horizon)
+        case .hands: away(focus: [-0.45, 0.02, 0.30, 0.42], calm: 0.7, glowB: dark, spot: horizon)
         // the look: light rising from below, under the three Pips
-        case .look: away(focus: [0, -0.34, 0.45, 0.12], calm: 0.4, glowB: [1, 0, 0, 0], spot: [0, 0, 1.0, 0])
-        // the shortcut: lit glass tiles behind the keys
-        case .shortcut: away(focus: [0, -0.30, 0.45, 0.14], calm: 0.5, glowB: [0, 1, 0, 0], spot: [0, -0.077, 1.0, 0])
-        // the first task: the voice's horizon again, lower, under the composer and the ideas
+        case .look: away(focus: [0, -0.34, 0.45, 0.12], calm: 0.4, glowB: [1, 0, 0, 0], spot: horizon)
+        // the shortcut: the tiles are drawn under the keys
+        case .shortcut: away(focus: [0, -0.30, 0.45, 0.14], calm: 0.5, glowB: dark, spot: horizon)
+        // the first task: the voice's horizon again, a little lower, under the composer and the ideas
         case .first: away(focus: [0, -0.10, 0.58, 0.36], calm: 0.6, glowA: [0, 0, 1, 0], spot: [0, 0.37, 1.1, 0])
         }
     }
@@ -522,5 +526,49 @@ struct GuideCursor: View {
             .scaleEffect(1 + 0.06 * k)
             .opacity(k)
             .offset(x: rect.minX, y: rect.minY)
+    }
+}
+
+// MARK: - lights that belong to a view
+
+/// The light behind a demo screen: an eclipse around it (eyes) or a soft square of colour (hands). It is part of the
+/// screen's view, so it comes, goes and scales with the screen, frame for frame. Added light: black adds nothing.
+struct ScreenGlow: View {
+    var square: Bool
+    var t: Double
+    var screen: CGSize
+    @Environment(\.stageAccent) private var accent
+
+    var body: some View {
+        if let library = SeaShader.library {
+            GeometryReader { g in
+                Rectangle().fill(Color.black)
+                    .colorEffect(library.screenGlow(.float2(g.size), .float(Float(t)),
+                                                    .float4(Float(screen.width / 2), Float(screen.height / 2), square ? 1 : 0, 0),
+                                                    .color(accent)))
+            }
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// The glass tiles under the shortcut's keys, laid out on the keys' own pitch.
+struct KeyTilesGlow: View {
+    var keys: Int
+    var pitch: CGFloat
+    var t: Double
+    @Environment(\.stageAccent) private var accent
+
+    var body: some View {
+        if let library = SeaShader.library {
+            GeometryReader { g in
+                Rectangle().fill(Color.black)
+                    .colorEffect(library.keyTilesGlow(.float2(g.size), .float(Float(t)),
+                                                      .float4(Float(pitch), Float(keys), 0, 0), .color(accent)))
+            }
+            .blendMode(.plusLighter)
+            .allowsHitTesting(false)
+        }
     }
 }

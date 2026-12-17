@@ -128,11 +128,10 @@ static float3 dotsGlow(float2 q, float4 spot, float t, float3 accent) {
     return col * (dotMask * 1.5 * (0.25 + 0.75 * field) * shimmer + bloom);
 }
 
-/// An eclipse around the demo screen: a rounded rectangle the screen's shape, just outside its edge, with a thin rim
-/// that burns warm all round and white along the top, a halo that fades outward, and faint light inside it.
-static float3 orbGlow(float2 q, float4 spot, float t, float3 accent) {
-    float2 p = (q - spot.xy) / spot.z;
-    const float2 box = float2(0.432, 0.288);   // a little larger than the screen (0.41 × 0.266)
+/// An eclipse around a screen: a rounded rectangle just outside the screen's edge (`box`: half size, in height
+/// units), with a thin rim that burns warm all round and white along the top, a halo that fades outward, and faint
+/// light inside it.
+static float3 eclipseRect(float2 p, float2 box, float t, float3 accent) {
     const float corner = 0.055;
     float sd = sdRound(p, box, corner);
     float y = clamp(p.y / box.y, -1.0, 1.0);
@@ -142,7 +141,6 @@ static float3 orbGlow(float2 q, float4 spot, float t, float3 accent) {
     float ring = exp(-pow(sd / 0.006, 2.0));
     float halo = exp(-max(sd, 0.0) / 0.07) * smoothstep(-0.02, 0.004, sd);
     float wide = exp(-max(sd, 0.0) / 0.22) * smoothstep(-0.02, 0.01, sd);
-    // inside: the deep blue of the eclipse, lit from below, mostly hidden behind the screen
     float3 inner = mix(float3(0.02, 0.05, 0.14), mix(float3(0.55, 0.45, 0.85), warm, 0.4), smoothstep(-0.2, 1.0, y));
     float inside = smoothstep(0.004, -0.004, sd);
     float breathe = 0.92 + 0.08 * sin(t * 0.55);
@@ -200,32 +198,50 @@ static float3 riseGlow(float2 q, float4 spot, float t, float3 accent) {
     return col * k * 0.95;
 }
 
-/// Glass tiles in the dark, their rims catching blue light; one tile at a time lights up, as if pressed.
-static float3 tilesGlow(float2 q, float4 spot, float t, float3 accent) {
-    float2 p = (q - spot.xy) / spot.z;
-    const float cell = 0.2334;  // the keys' pitch: the two keys sit on two tiles
+/// Glass tiles in the dark, their rims catching blue light, laid out so the shortcut's keys sit on the middle row;
+/// one tile around the keys lights up at a time, as if pressed, never one under a key.
+static float3 keyTiles(float2 p, float cell, float keys, float t, float3 accent) {
     float2 g = p / cell;
     float2 id = floor(g);
     float2 f = (fract(g) - 0.5) * cell;
     float sd = sdRound(f, float2(cell * 0.5 - 0.016), 0.05);
     float rim = exp(-pow(sd / 0.006, 2.0));
     float inside = smoothstep(0.004, -0.004, sd);
-    float field = exp(-dot(p * float2(0.75, 1.25), p * float2(0.75, 1.25)) * 8.0);
-    // the lit tile walks around the field
-    // only tiles around the keys light up, never the two under them
+    float2 e = p * float2(0.75, 1.25);
+    float field = exp(-dot(e, e) * 8.0);
+    float first = -floor(keys * 0.5);   // the keys' columns: first … first + keys - 1, on row 0
     float step3 = floor(t * 0.45);
-    const float2 ring[8] = { float2(-2, -1), float2(1, -1), float2(-3, 0), float2(2, 0),
-                             float2(-2, 1), float2(1, 1), float2(-1, -1), float2(0, 1) };
-    float2 litId = ring[int(hash21(float2(step3, 1.0)) * 7.99)];
-    float lit = (id.x == litId.x && id.y == litId.y) ? sin(3.14159 * fract(t * 0.45)) : 0.0;
+    float2 lit = float2(floor(hash21(float2(step3, 1.0)) * 6.0) - 3.0, floor(hash21(float2(step3, 7.0)) * 3.0) - 1.0);
+    if (lit.y == 0.0 && lit.x >= first && lit.x <= first + keys - 1.0) lit.y = (hash21(float2(step3, 3.0)) < 0.5) ? -1.0 : 1.0;
+    float on = (id.x == lit.x && id.y == lit.y) ? sin(3.14159 * fract(t * 0.45)) : 0.0;
     float topLight = smoothstep(cell * 0.5, -cell * 0.5, f.y + f.x * 0.5);
     float3 blue = float3(0.12, 0.38, 1.00);
     float3 col = blue * (rim * (0.30 + 0.70 * topLight) * 0.65 + inside * 0.05) * field;
-    float3 litCol = mix(blue, accent, 0.35);
-    col += litCol * lit * (rim * 1.2 + inside * 0.35 * (0.5 + topLight)) * (0.6 + field);
-    // a pool of light under the field
+    col += mix(blue, accent, 0.35) * on * (rim * 1.2 + inside * 0.35 * (0.5 + topLight)) * (0.6 + field);
     col += blue * exp(-dot(p, p) * 2.2) * 0.06;
     return col;
+}
+
+/// The light behind a demo screen, drawn as part of the screen's own view so it appears, moves and scales with it.
+/// `shape`: the screen's half width and height in points, and which light (0: the eclipse, 1: the soft square).
+[[ stitchable ]] half4 screenGlow(float2 p, half4 color, float2 size, float t, float4 shape, half4 accentIn) {
+    float3 accent = float3(accentIn.rgb);
+    float2 q = (p - size * 0.5) / 720.0;
+    float3 c = shape.z < 0.5 ? eclipseRect(q, shape.xy / 720.0 + 0.022, t, accent)
+                             : blobGlow(q, float4(0.0, 0.02, 1.0, 0.0), t, accent);
+    c = max(c, 0.0);
+    return half4(half3(c), half(clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0)));  // light only: clear where it is dark
+}
+
+/// The tiles under the shortcut's keys, drawn behind the keys' row. `grid`: tile size in points and the number of keys.
+[[ stitchable ]] half4 keyTilesGlow(float2 p, half4 color, float2 size, float t, float4 grid, half4 accentIn) {
+    float3 accent = float3(accentIn.rgb);
+    float cell = grid.x / 720.0;
+    float2 q = (p - size * 0.5) / 720.0;
+    if (fmod(grid.y, 2.0) > 0.5) q.x += cell * 0.5;   // an odd number of keys: one tile sits in the middle
+    q.y += cell * 0.5;                                // the keys' row is centred
+    float3 c = max(keyTiles(q, cell, grid.y, t, accent), 0.0);
+    return half4(half3(c), half(clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0)));
 }
 
 [[ stitchable ]] half4 deepSea(float2 p, half4 color, float2 size, float t, float4 cam, float4 look, float4 focus, float4 glowA, float4 glowB, float4 spot, half4 accentIn) {
@@ -315,15 +331,12 @@ static float3 tilesGlow(float2 q, float4 spot, float t, float3 accent) {
 
     // --- this scene's glow (between scenes, two of them crossfade while the spot moves); the water darkens
     // under a glow so it reads as light in the deep, as in the references
-    float glowSum = clamp(glowA.x + glowA.y + glowA.z + glowA.w + glowB.x + glowB.y, 0.0, 1.0);
+    float glowSum = clamp(glowA.x + glowA.z + glowB.x + glowB.z, 0.0, 1.0);
     col *= 1.0 - 0.5 * glowSum;
     float3 g = float3(0.0);
-    if (glowA.x > 0.001) g += dotsGlow(q, spot, t, accent) * glowA.x;
-    if (glowA.y > 0.001) g += orbGlow(q, spot, t, accent) * glowA.y;
+    if (glowA.x > 0.001) g += dotsGlow(q, float4(0.0, 0.04, 1.25, 0.0), t, accent) * glowA.x;
     if (glowA.z > 0.001) g += barsGlow(q, spot, t, energy, accent) * glowA.z;
-    if (glowA.w > 0.001) g += blobGlow(q, spot, t, accent) * glowA.w;
-    if (glowB.x > 0.001) g += riseGlow(q, spot, t, accent) * glowB.x;
-    if (glowB.y > 0.001) g += tilesGlow(q, spot, t, accent) * glowB.y;
+    if (glowB.x > 0.001) g += riseGlow(q, float4(0.0, 0.0, 1.0, 0.0), t, accent) * glowB.x;
     float2 gq = (q - focus.xy) / max(focus.zw, float2(0.01));
     g *= 1.0 - calm * 0.75 * exp(-dot(gq, gq) * 1.6);
     col += g;

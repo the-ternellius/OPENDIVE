@@ -271,7 +271,12 @@ struct OnboardingStage: View {
         // the camera travels through the sea from the last scene's view to this one's, and the plankton rushes past
         let travel = Ease.inOutCubic(Ease.progress(t, 0, Self.travelTime))
         let from = SeaCamera.of(model.previous ?? model.step)
-        var camera = SeaCamera.mix(from, SeaCamera.of(model.step), travel)
+        let to = SeaCamera.of(model.step)
+        var camera = SeaCamera.mix(from, to, travel)
+        // the glows change faster than the camera travels, in step with the scenes
+        let fade = Ease.inOutCubic(Ease.progress(t, 0, 0.6))
+        camera.glowA = from.glowA + (to.glowA - from.glowA) * fade
+        camera.glowB = from.glowB + (to.glowB - from.glowB) * fade
         let rush = finale.map { pow(Ease.progress($0, 0, 1.2), 2) * 5 } ?? 0
         if let finale {  // the finale: the light gathers and goes dark behind Pip's pill
             let k = Ease.inOutCubic(Ease.progress(finale, 0, 0.9))
@@ -848,6 +853,14 @@ struct DemoPanel: View {
         .overlay { Rim(shape: screen, strength: 1.1).allowsHitTesting(false) }
         .shadow(color: accent.opacity(0.22), radius: 46)
         .shadow(color: Color.black.opacity(0.45), radius: 30, y: 16)
+        .background {
+            // the screen's light: it is part of this view, so it arrives, scales and leaves with the screen (behind the
+            // shadows, which belong to the screen alone)
+            GeometryReader { g in
+                ScreenGlow(square: kind != .screen, t: t, screen: g.size)
+                    .padding(-220)
+            }
+        }
         .scaleEffect(0.94 + 0.06 * enter)
     }
 
@@ -1111,6 +1124,12 @@ struct ShortcutScene: View {
                     .offset(y: sin(t * 1.1 + Double(index) * 1.6) * 5)
                     .rise(t, 0.3 + Double(index) * 0.1, duration: 0.7)
                 }
+            }
+            .background {
+                // glass tiles under the keys, on the keys' own pitch: they come and go with this row
+                KeyTilesGlow(keys: keys.count, pitch: 168, t: t)
+                    .frame(width: 1120, height: 720)
+                    .opacity(Ease.outCubic(Ease.progress(t, 0.1, 0.7)))
             }
             Group {
                 if model.shortcutTried {
