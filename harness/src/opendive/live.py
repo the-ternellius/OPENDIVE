@@ -9,7 +9,7 @@ computer-use commands and their results going back and forth), built on Google's
   key frame so the session never sits idle);
 - the model answers by voice (24 kHz PCM back to the app) and with a transcript shown in Pip's caption;
 - it acts through four tools: `act` runs OpenPeeP action lines through the same executor and safety review as the
-  planner (sends still get the countdown, deletes and payments a confirmation), `look` reads the screen's
+  planner (flagged sends, deletes and payments require confirmation), `look` reads the screen's
   accessibility digest, `task` hands longer work to the regular planner (Claude) and reports back, `stop` stops.
 
 The session reconnects by itself with Gemini's resumption handle (a connection lasts about ten minutes) and keeps
@@ -213,7 +213,7 @@ Connect = Callable[[str], Awaitable[Any]]
 
 def _advice_text(plan: str) -> str | None:
     """The advisor's plan as what the live model should do: its action lines (to run with act), or that it is done."""
-    from opendive.plan import Done
+    from opendive.plan import Ask, Done
 
     actions: list[str] = []
     for line in plan.splitlines():
@@ -221,6 +221,8 @@ def _advice_text(plan: str) -> str | None:
             item = parse_line(line)
         except PlanError:
             continue
+        if isinstance(item, Ask):
+            return f"Pause and ask the user before acting: {item.text}"
         if isinstance(item, Done):
             if not actions:
                 return f"The request looks finished: {item.summary}"

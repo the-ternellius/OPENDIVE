@@ -55,10 +55,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>OPENDIVE</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleVersion</key><string>3</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>Take one photo when you press Capture. You can preview it before sharing it with a model.</string>
   <key>NSMicrophoneUsageDescription</key><string>Peep listens to your voice instructions while it is open.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>Peep turns your voice into instructions, on this Mac.</string>
   <key>OPENDIVEHarnessPath</key><string>$ROOT/harness</string>

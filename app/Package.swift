@@ -15,6 +15,7 @@ let package = Package(
                 .linkedFramework("Speech"),
                 .linkedFramework("AVFoundation"),
             ]
-        )
+        ),
+        .testTarget(name: "OPENDIVETests", dependencies: ["OPENDIVE"], path: "Tests/OPENDIVETests")
     ]
 )

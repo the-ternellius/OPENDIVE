@@ -14,9 +14,9 @@ Skydive is fast because it doesn't loop "screenshot → think → click → scre
 
 The honest truth about Dexter: according to its authors, one VLA step takes 700 ms or more on a Mac (MLX), and some gestures fail. We measured about 1 s per step on a base M3. On a 4090-class GPU a prediction comes roughly every 133 ms. For the hand to move at Skydive's pace, run the Dexter server on a GPU (for example RunPod; see Dexter's README) or use their hosted Dexter-1 4B. Many tasks don't need the VLA at all: the fast paths from point 3 cover them.
 
-8. **Acting before the last word.** Every partial transcript is planned (a few plans a second at most), and safe first steps (open an app or a page, bring a window forward) start before you finish talking. The on-device tinyasr recognizer ends a phrase about 0.3 s after the last word instead of waiting for a fixed silence.
+8. **Early actions in Do.** When explicitly enabled, Peep can begin opening apps during named voice requests. The switch is off by default. Switching modes cancels speculative work.
 
-9. **A live log of the screen instead of a video.** A background watcher (four looks a second, a few ms each) records which app came forward, which windows opened or closed and what page or document a window now shows. The planner gets the log with every request, so it knows what happened between requests, including what the user did.
+9. **Window changes.** During active work or drawing, the watcher tracks app and title changes locally. It clears the log when idle.
 10. **Waiting for what the plan expects, not asking the model again.** `wait_for` returns within ~60 ms of a title, button or link appearing, so a multi-step plan runs in one model round instead of a "check" round per screen.
 11. **Web pages as elements.** Chromium browsers (Dia, Chrome, Arc, Brave, Edge) expose a page's links and buttons only to assistive apps that ask; OpenPeeP asks (`AXManualAccessibility`). "Open the setup guide" on GitHub went from 5.6 s and two model rounds (a screenshot click) to 0.36 s (the link pressed by name in 7 ms).
 

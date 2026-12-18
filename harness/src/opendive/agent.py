@@ -18,10 +18,10 @@ import re
 from pathlib import Path
 import time
 from dataclasses import dataclass, field
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from typing import Any
 
-from opendive import addressing, game, reflexes
+from opendive import addressing, game, reflexes, companion
 from opendive import context as screen
 from opendive.config import Settings
 from opendive.events import EventBus
@@ -30,6 +30,7 @@ from opendive.executor import Executor, StepResult
 from opendive.memory import AppMemory, LongTermMemory, SessionMemory, TaskRecord, TaskWindow
 from opendive.plan import (
     Action,
+    Ask,
     Check,
     Done,
     Progress,
@@ -197,6 +198,7 @@ class RoundOutcome:
     results: list[str] = field(default_factory=list)
     done: str | None = None
     check: str | None = None
+    question: str | None = None
     ignored: str | None = None
     said: list[str] = field(default_factory=list)
     timing: dict = field(default_factory=dict)  # when this round started, got its first token and its whole plan
@@ -451,7 +453,7 @@ class Speculation:
         # one queue for every plan of this utterance: two plans in flight never act at the same time
         previous = self.agent.early_tail if self.agent.early_tail is not None and not self.agent.early_tail.done() \
             else None
-        task = asyncio.create_task(self._run_early(item, previous))
+        task = self.agent.queue_partial(self._run_early(item, previous))
         self.agent.early_tail = task
         self.early.append((line, task))
         if _opening(item) or item.kind in ("spotlight", "press", "click"):
@@ -628,9 +630,13 @@ class Agent:
         self.progress: str | None = None  # the planner's checklist of the current (or last) long task
         self.progress_at = 0.0
         self.progress_goal = ""
+        self.question_handler = None
+        self.round_goal = ""
+        self.round_corrections: tuple[str, ...] = ()
         self.progress_corrections: tuple[str, ...] = ()
         self.progress_app: str | None = None  # the app that checklist's work is in
         self.say_ids = 0
+        self.partial_jobs: set[asyncio.Task] = set()
         self.speculation: Speculation | None = None
         self.voice_early: dict[str, float] = {}  # opening steps already run while the user spoke (step -> when)
         self.voice_typed = False  # words were typed live into what those steps opened
@@ -740,6 +746,8 @@ class Agent:
         if source == "voice" and self.voice_focus_before is None and not self.voice_done:
             self.voice_focus_before = next((line.strip() for line in (ctx.live or "").splitlines()
                                             if line.startswith("Keyboard focus:")), "")  # fmt: skip
+        if guidance := companion.brief.get().guidance():
+            tail = "\n\n" + guidance + "\n\n" + tail
         tail += self._voice_done_block()
         question = self._open_question()
         if question is not None:
@@ -797,8 +805,12 @@ class Agent:
 
     @staticmethod
     def _continuation(task: str) -> bool:
-        return task.strip().casefold().rstrip(".!?") in {
-            "continue", "resume", "resume the task", "continue the task", "продолжи", "продолжай", "продолжи задачу"
+        text = " ".join(task.casefold().strip(" .!?,。！").split())
+        text = re.sub(r"^(please|пожалуйста)[, ]+|[, ]+(please|пожалуйста)$", "", text)
+        return text in {
+            "continue", "resume", "resume the task", "continue the task", "resume editing", "keep going",
+            "продолжи", "продолжай", "продолжи задачу", "продолжи с того места, где остановились",
+            "продолжай с того места, где остановились", "continua", "continúa", "weiter", "继续", "続けて",
         }
 
     def _open_progress(self, app: str | None = None, task: str = "") -> str | None:
@@ -867,9 +879,36 @@ class Agent:
 
     # -- control
 
+    def queue_partial(self, work: Coroutine[Any, Any, Any]) -> asyncio.Task:
+        # Keep handles even while no Speculation object exists yet (screen read or local intent).
+        job = asyncio.create_task(work)
+        self.partial_jobs.add(job)
+        job.add_done_callback(self.partial_jobs.discard)
+        return job
+
+    def cancel_partials(self) -> None:
+        for job in self.partial_jobs:
+            job.cancel()
+        self.spec_next = self.spec_latest = None
+        self.prefetched = None
+        self.instant_for = ""
+        for plan in (self.speculation, self.spec_overlap):
+            if plan is not None:
+                plan.cancel()
+        self.speculation = self.spec_overlap = None
+        for timer in (self.spec_timer, self.fragment_timer, self.early_tail):
+            if timer is not None and not timer.done():
+                timer.cancel()
+        self.fragment = None
+        self.spec_timer = self.fragment_timer = self.early_tail = None
+        self._voice_reset()
+
     def stop(self) -> None:
         self.stop_requested = True
         self.pending.clear()
+        self.steering.clear()
+        self.asked = None
+        self.cancel_partials()
         self.executor.stop()
         if self.running is not None and not self.running.done():
             self.running.cancel()
@@ -898,7 +937,7 @@ class Agent:
         capture_rate.RATE.fast()  # the user is talking: Pip may act on the words any moment
         text = self._with_fragment(text)
         if self.instant is not None and self.dictation is None and not self.busy() and self.live_follow is None:
-            asyncio.create_task(self._instant_step(text))  # tens of ms, alongside the planner's speech-time plan
+            self.queue_partial(self._instant_step(text))  # tens of ms, alongside the planner's speech-time plan
         if self.live_follow is not None and not self.busy():
             await self._follow_live(text)  # every partial, ~10 a second: the field keeps up with the words
             # and the planner keeps listening: once the words move on to another command, its plan settles the
@@ -929,7 +968,7 @@ class Agent:
         if wait is not None:
             self.spec_latest = (text, pause)
             if self.spec_timer is None or self.spec_timer.done():
-                self.spec_timer = asyncio.create_task(self._speculate_later(wait))
+                self.spec_timer = self.queue_partial(self._speculate_later(wait))
 
     async def _speculate_later(self, wait: float) -> None:
         await asyncio.sleep(wait)
@@ -967,7 +1006,7 @@ class Agent:
                 self.spec_next = (text, pause)
                 if not getattr(current, "chained", False):
                     current.chained = True
-                    asyncio.create_task(self._after_speculation(current))
+                    self.queue_partial(self._after_speculation(current))
                 return
             if self.speculation is not None:
                 self.speculation.cancel()
@@ -1017,7 +1056,7 @@ class Agent:
             return
         self.voice_claimed.add(key)
         previous = self.early_tail if self.early_tail is not None and not self.early_tail.done() else None
-        self.early_tail = asyncio.create_task(self._run_reflex_early(action, previous))
+        self.early_tail = self.queue_partial(self._run_reflex_early(action, previous))
 
     async def _run_reflex_early(self, action: Action, previous: asyncio.Task | None) -> None:
         with contextlib.suppress(Exception):
@@ -1205,6 +1244,13 @@ class Agent:
     async def submit(self, task: str, source: str = "typed") -> None:
         """Entry point for every request. Voice goes through the addressing check first."""
         self.loop = asyncio.get_running_loop()
+        # A plain "no" is a refusal on a review card, even though addressing normally
+        # filters it out. Never combine a review answer with an earlier partial.
+        if source == "voice" and self.voice_answer is not None and self.voice_answer(task):
+            self.fragment = None
+            if self.fragment_timer is not None:
+                self.fragment_timer.cancel()
+            return
         if source == "voice" and self.dictation is not None:
             await self._dictate(task)
             return
@@ -1233,8 +1279,6 @@ class Agent:
             if verdict is addressing.Verdict.STOP and self.busy():
                 self.stop()
                 return
-            if self.busy() and self.voice_answer is not None and self.voice_answer(task):
-                return  # "send it" while a send waits for review
             # idle: "pause it" / "stop the music" is a request about the screen, so the planner decides
             if verdict is addressing.Verdict.FOR_ME:
                 task = addressing.strip_name(task)
@@ -1273,6 +1317,8 @@ class Agent:
         """A correction for the running task. The step in progress finishes, the rest of its batch is dropped, and the
         next round plans with these words and a fresh look, without starting the task over."""
         self.steering.append(text.strip())
+        if self.progress and self.progress_goal == self.round_goal:
+            self.progress_corrections = (*self.progress_corrections, text.strip())
         self.bus.emit("steered", text=text.strip())
         log.info("steered: %s", privacy.shown(text.strip(), 120))
 
@@ -1294,7 +1340,11 @@ class Agent:
             if self._repeats(nxt, [self.current_request]):
                 log.info("a repeat of the request just done: not run again")
                 continue
-            await self.run(nxt, "voice")
+            token = companion.brief.set(companion.Brief())
+            try:
+                await self.run(nxt, "voice")
+            finally:
+                companion.brief.reset(token)
 
     # -- one task
 
@@ -1361,7 +1411,8 @@ class Agent:
     async def _run(self, task: str, source: str, metrics: Metrics, record: TaskRecord,
                    spec: Speculation | None = None) -> str:  # fmt: skip
         self.current_request = task
-        reflex = reflexes.match(task) if self.settings.reflexes and spec is None else None
+        options = companion.brief.get()
+        reflex = reflexes.match(task) if self.settings.reflexes and spec is None and not options.reference and not options.think else None
         if reflex is not None:
             self.executor.reset([])
             self.bus.emit("title", text=reflex.title)
@@ -1369,7 +1420,7 @@ class Agent:
             self.bus.emit("state", state="acting")
             action, result = self._final_form(reflex.action)
             if result is None:
-                result = await self.executor.run(action, None)
+                result = await self.executor.run(action, reflex.app)
             metrics.actions += 1
             if result.ok:
                 metrics.via = "reflex"
@@ -1393,7 +1444,7 @@ class Agent:
         window = TaskWindow(record, turns)
         record.apps = [ctx.app_name] if ctx.app_name else []
         frontmost = ctx.app_name
-        strong = False  # the replan after a failed step goes to the stronger model
+        strong = options.think
         started_task, idle_rounds, pushed_back = time.monotonic(), 0, False
         # Keep a resumed task's original constraints even if intermediate requests rotated out of history.
         resuming = bool(frontmost and frontmost == self.progress_app and self._continuation(task)
@@ -1401,9 +1452,17 @@ class Agent:
         goal = (self.progress_goal or task) if resuming else task
         prior = self.progress_corrections if resuming else ()
         verified_blind = asked_again = False
-        for round_index in range(self.settings.max_rounds):
-            if time.monotonic() - started_task > MAX_TASK_S:
-                return f"Stopped: the task ran for {MAX_TASK_S // 60:.0f} minutes"
+        max_rounds, max_time = self.settings.max_rounds, MAX_TASK_S
+        # The typed /long command grants a larger budget to this task alone.
+        # Deliberately configured harness limits still take precedence.
+        if options.extended and source == "typed":
+            if "OPENDIVE_MAX_TASK_S" not in os.environ and max_time == 900:
+                max_time = 8 * 3600
+            if "OPENDIVE_MAX_ROUNDS" not in os.environ and max_rounds == 60:
+                max_rounds = 1920
+        for round_index in range(max_rounds):
+            if time.monotonic() - started_task >= max_time:
+                return f"Stopped: the task ran for {max_time // 60:.0f} minutes"
             if idle_rounds >= MAX_IDLE_ROUNDS:
                 return f"Stopped: {MAX_IDLE_ROUNDS} rounds in a row got nothing done"
             # Escalate once on the third round. Repeated thinking pauses break the flow.
@@ -1416,10 +1475,12 @@ class Agent:
             self.executor.points_per_pixel = ctx.points_per_pixel
             self.executor.planned_window = ctx.window_frame
             replay = spec if round_index == 0 else None
+            self.round_goal = goal
+            self.round_corrections = (*prior, *record.corrections)
             outcome = await self._round(turns, frontmost, metrics, replay, strong)
             if self.progress_at >= started_task or resuming:
                 self.progress_goal = goal
-                self.progress_corrections = (*prior, *record.corrections)
+                self.progress_corrections = (*prior, *record.corrections, *self.steering)
             self._log_round(round_index, outcome, strong, replay is not None)
             self._journal(task, round_index, outcome)
             strong = outcome.failed and not outcome.refused
@@ -1446,6 +1507,18 @@ class Agent:
                 return "Stopped"
             if outcome.declined:
                 return "Stopped: you declined a step"
+            if outcome.question:
+                if self.question_handler is None:
+                    self.asked = (outcome.question, task[:200], time.monotonic())
+                    return outcome.question
+                reply = await self.question_handler(outcome.question)
+                if not reply or self.stop_requested:
+                    return "Stopped: no answer"
+                # Preserve the question and reply through history folding and subsequent interruptions.
+                self.steer(f"Answer to {outcome.question!r}: {reply}")
+                outcome.check = "the user answered your question"
+                idle_rounds = 0
+                self.bus.emit("state", state="thinking", detail=outcome.check)
             if self.steering and not outcome.failed:  # words came in while it finished: one more round for them
                 outcome.done, outcome.check = None, outcome.check or "the user added to the request"
             if outcome.done is not None and not outcome.failed and not verified_blind and any(
@@ -1462,7 +1535,8 @@ class Agent:
                     "done: answer done. Only if it is missing or stuck (a console waiting on an unfinished block), fix "
                     "that. Do nothing the user did not ask for.")
             open_parts = self._open_parts(started_task)
-            if outcome.done is not None and not outcome.failed and open_parts and not pushed_back:
+            if outcome.done is not None and not outcome.failed and open_parts and not pushed_back \
+                    and not any(t.rstrip().endswith(QUESTION_MARKS) for t in (outcome.done, *outcome.said[-1:])):
                 # "done" with parts still open on its own checklist (Freefall verifies a done claim too): once per task
                 pushed_back = True
                 ctx = await self._context(metrics, fresh=True)
@@ -1479,6 +1553,8 @@ class Agent:
                 asked = next((text.strip() for text in [outcome.done, *outcome.said[-1:]]
                               if text and text.rstrip().endswith(QUESTION_MARKS)), None)  # fmt: skip
                 self.asked = (asked[:200], task[:200], time.monotonic()) if asked else None
+                if asked:
+                    self.bus.emit("follow_up", text=asked)
                 record.succeeded = outcome.actions > 0
                 summary = outcome.done or "Done"
                 record.outcome = " / ".join([*outcome.said, summary])[:400]
@@ -1522,6 +1598,8 @@ class Agent:
                             "still fits.")  # fmt: skip
             follow = Turn("user", message, ctx.image, previews=ctx.previews)
             turns = window.advance(follow, outcome.results, said)
+            if self.progress_at >= started_task or resuming:
+                self.progress_corrections = (*prior, *record.corrections)
         return "Stopped after too many rounds"
 
     def _journal(self, task: str, round_index: int, outcome: RoundOutcome) -> None:
@@ -1787,7 +1865,13 @@ class Agent:
                 elif isinstance(item, Progress):
                     self.progress, self.progress_at = item.text, time.monotonic()
                     self.progress_app = frontmost
+                    # Commit the whole checkpoint before a cancellable step in this same round.
+                    self.progress_goal = self.round_goal
+                    self.progress_corrections = self.round_corrections
                     self.bus.emit("progress", text=item.text)
+                elif isinstance(item, Ask):
+                    outcome.question = item.text
+                    break
                 elif isinstance(item, Check):
                     outcome.check = item.reason
                     break

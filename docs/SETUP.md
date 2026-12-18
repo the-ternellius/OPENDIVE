@@ -4,7 +4,9 @@
 
 ## Install and run
 
-On an Apple Silicon Mac with macOS 14 or later, download [OpenPeeP-0.1.1.dmg](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/OpenPeeP-0.1.1.dmg) and [SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/SHA256SUMS) from the [official release](https://github.com/the-ternellius/OpenPeeP/releases/tag/v0.1.1). The app includes its own Python runtime and desktop agent.
+On an Apple Silicon Mac with macOS 14 or later, download [OpenPeeP-2.0.0.dmg](https://github.com/the-ternellius/OpenPeeP/releases/download/v2.0.0/OpenPeeP-2.0.0.dmg) and [SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/download/v2.0.0/SHA256SUMS) from the [official release](https://github.com/the-ternellius/OpenPeeP/releases/tag/v2.0.0). The app includes its own Python runtime and desktop agent.
+
+Upgrading from 0.1.1? The default mode for normal use is now **Ask**. Select **Do** in the menu bar to keep using desktop commands. Try **Show** for one screenshot, or use **Scan** on an attached photo to read its text locally. See the [Instant Assistant guide](INSTANT_ASSISTANT.md).
 
 ### Verify the download
 
@@ -14,7 +16,7 @@ With both files in the same folder, open Terminal in that folder and run the fol
 shasum -a 256 -c SHA256SUMS
 ```
 
-Look for `OpenPeeP-0.1.1.dmg: OK`. If verification fails, discard the download. The checksum checks the file contents. The app is ad hoc signed and has not been notarized by Apple.
+Look for `OpenPeeP-2.0.0.dmg: OK`. If verification fails, discard the download. The checksum checks the file contents. The app is ad hoc signed and has not been notarized by Apple.
 
 Finish any active task before quitting an older copy. Open the DMG, drag OpenPeeP to Applications and launch it from there. If macOS blocks a build you trust, see [Apple’s guide to opening apps](https://support.apple.com/en-us/102445). You can also build from source.
 
@@ -93,7 +95,7 @@ In Peep's menu in the menu bar, choose **Settings…** (⌘,):
 - **Speed.** Model speed (Default/Fastest) and Action speed (Deliberate/Balanced/Fast).
 - **Hands.** The Dexter-1 server address and its status.
 - **Live mode — Gemini Live.** The Gemini API key (from aistudio.google.com; kept in the Keychain) and the Live switch. While Live is on, your voice and screen frames go to Google.
-- **Voice and shortcut.** Voice language, spoken replies, keyboard shortcut.
+- **Voice and shortcut.** Choose the Apple speech locale, spoken replies, the question sound, optional early actions in Do and a keyboard shortcut. The installed speech engine and model determine language support.
 
 Your choices are stored in `~/.opendive/settings.json` and take precedence over environment variables.
 
@@ -109,7 +111,7 @@ Your choices are stored in `~/.opendive/settings.json` and take precedence over 
 
 ## Long sessions
 
-One session can contain many requests. The limits below apply to one task. The harness checks them between rounds, so an in-flight call can still finish later. Three consecutive rounds without a successful action stop the loop. Press Esc twice to stop manually.
+One session can contain many requests. The usual budget per desktop task is 15 minutes or 60 planner rounds. For one supervised task, type `/long` followed by the request. This explicitly enables Do for up to eight hours or 1,920 rounds, whichever comes first. Configured environment limits take precedence. Check provider costs before starting. The task can finish or stop much earlier. The harness checks them between rounds, so an in-flight call can still finish later. Three consecutive rounds without a successful action stop the loop. Press Esc twice to stop manually.
 
 For a supervised long test, change both limits in `~/.opendive/env` before restarting the app. For example, `OPENDIVE_MAX_TASK_S=21600` and `OPENDIVE_MAX_ROUNDS=1200` allow up to six hours or 1,200 rounds, whichever comes first. Shorter rounds may reach the count first. Watch provider costs and use disposable data. Remove these overrides to return to defaults.
 

@@ -52,6 +52,11 @@ class Say:
 
 
 @dataclass(frozen=True)
+class Ask:
+    text: str
+
+
+@dataclass(frozen=True)
 class Ignore:
     """The utterance was not addressed to OPENDIVE (talking to a chat, a call, someone in the room)."""
 
@@ -82,7 +87,7 @@ class Done:
     summary: str
 
 
-PlanItem = Action | Title | Say | Remember | Progress | Ignore | Check | Done
+PlanItem = Action | Title | Say | Ask | Remember | Progress | Ignore | Check | Done
 
 
 def _text(raw: dict, name: str, *, required: bool = True, limit: int = 2000) -> str | None:
@@ -369,6 +374,8 @@ ACTION_KINDS = (
 def parse_item(raw: Any) -> PlanItem:
     if not isinstance(raw, dict):
         raise PlanError("a plan line must be a JSON object")
+    if "ask" in raw and len(raw) != 1:
+        raise PlanError("a question must be the only item on its line")
     if "do" in raw:
         kind = raw["do"]
         if not isinstance(kind, str):
@@ -376,6 +383,8 @@ def parse_item(raw: Any) -> PlanItem:
         return Action(kind, _validate(kind, raw), sensitive=bool(raw.get("sensitive", False)))
     if "title" in raw:
         return Title(_text(raw, "title", limit=60))
+    if "ask" in raw:
+        return Ask(_text(raw, "ask", limit=600))
     if "say" in raw:
         return Say(_text(raw, "say", limit=600))
     if "ignore" in raw:

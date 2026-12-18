@@ -72,6 +72,8 @@ struct SettingsView: View {
     @State private var liveKey = ""
     @State private var loaded = false
     @State private var customModel = false
+    @AppStorage("earlyVoiceActions") private var earlyVoiceActions = false
+    @AppStorage("questionChime") private var questionChime = true
     @AppStorage(PipTheme.key) private var pipTheme = PipTheme.classic.rawValue
     @AppStorage(AssistantName.key) private var assistantName = AssistantName.standard
     private static let custom = "__custom__"
@@ -238,13 +240,18 @@ struct SettingsView: View {
                     actions.setVoice(state.voiceLocale, state.speakReplies)
                 })) {
                     Text("System").tag("")
-                    Text("Русский").tag("ru-RU")
-                    Text("English").tag("en-US")
+                    ForEach(VoiceLanguage.available, id: \.code) { language in
+                        Text(language.label).tag(language.code)
+                    }
                 }
                 Toggle("Speak replies", isOn: Binding(get: { state.speakReplies }, set: {
                     state.speakReplies = $0
                     actions.setVoice(state.voiceLocale, $0)
                 }))
+                Toggle("Play a sound when Peep needs an answer", isOn: $questionChime)
+                Toggle("Start simple actions while I speak in Do mode", isOn: $earlyVoiceActions)
+                Text("Early actions can run before you finish the sentence. Keep this off in shared spaces.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Show / hide", selection: Binding(get: { state.shortcut }, set: {
                     state.shortcut = $0
                     actions.setShortcut($0)

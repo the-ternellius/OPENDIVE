@@ -40,6 +40,7 @@ class ScreenWatcher:
 
     def __init__(self, desktop: Any, poll_s: float = POLL_S) -> None:
         self.desktop = desktop
+        self.active = lambda: True
         self.poll_s = poll_s
         self.changes: deque[Change] = deque(maxlen=KEEP)
         self.version = 0
@@ -63,7 +64,14 @@ class ScreenWatcher:
     def _run(self) -> None:
         while not self._stop.wait(self.poll_s):
             try:
-                self.poll()
+                if self.active():
+                    self.poll()
+                elif self._front is not None:
+                    # Do not reconstruct changes made between two separate desktop sessions.
+                    with self._poll_lock:
+                        self._front = self._title = self._windows = None
+                        with self._lock:
+                            self.changes.clear()
             except Exception:  # noqa: BLE001 - a missed tick is harmless
                 log.debug("screen watcher tick failed", exc_info=True)
 

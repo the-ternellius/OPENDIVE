@@ -1,0 +1,85 @@
+model,method,run,request,target,x,y,matched,ms
+old,labels,1,Search,Search,,,Search,0.02374917
+old,labels,1,invoice result 1,invoice result 1,,,invoice result 1,0.02880625
+old,labels,1,invoice result 2,invoice result 2,,,invoice result 2,0.03001291
+old,labels,1,invoice result 3,invoice result 3,,,invoice result 3,0.02842417
+old,labels,1,Send,Send,,,Send,0.02250792
+old,labels,1,Archive,Archive,,,Archive,0.0245675
+old,labels,1,Actions,Actions,,,Actions,0.024925
+old,labels,1,More,More,,,More,0.0227575
+old,labels,1,first result,invoice result 1,,,,0.02733833
+old,labels,1,second result,invoice result 2,,,,0.02820542
+old,labels,1,third result,invoice result 3,,,,0.02777916
+old,labels,1,last result,invoice result 3,,,,0.02665666
+v2,ocr,1,Send,Send,95.00000051666666,547.9999998999999,,110.155459
+skydive,ocr,1,Send,Send,95.00000051666666,547.9999998999999,,170.925041
+skydive,ocr,1,More,More,744.999999225,548.0000001,,172.530666
+v2,ocr,1,More,More,744.999999225,548.0000001,,71.564917
+v2,ocr,1,Actions,Actions,604.0000006945443,549.0000002885017,,69.334208
+skydive,ocr,1,Actions,Actions,604.0000006945443,549.0000007653389,,134.157917
+skydive,ocr,1,invoice result 1,invoice result 1,127.99999775000005,271.9999997,,126.6685
+v2,ocr,1,invoice result 1,invoice result 1,127.99999775000003,271.9999997,,84.864291
+v2,ocr,1,Archive,Archive,450.00000076601,548.9999999108321,,97.061292
+skydive,ocr,1,Archive,Archive,450.00000076601,548.9999999108321,,176.118625
+skydive,ocr,1,Search,Search,731.9999992985073,142.0000005657636,,181.087291
+v2,ocr,1,Search,Search,731.9999992985072,142.00000008892638,,119.733333
+v2,ocr,1,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,119.105958
+skydive,ocr,1,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,190.437166
+skydive,ocr,1,invoice result 3,invoice result 3,130.00000047999998,392.00000024,,172.10475
+v2,ocr,1,invoice result 3,invoice result 3,130.00000047999998,392.00000023999996,,87.881542
+skydive,ocr,2,Archive,Archive,450.00000076601,548.9999999108321,,119.783083
+v2,ocr,2,Archive,Archive,450.00000076601,548.9999999108321,,76.849208
+v2,ocr,2,invoice result 3,invoice result 3,130.00000047999998,392.00000023999996,,75.98125
+skydive,ocr,2,invoice result 3,invoice result 3,130.00000047999998,392.00000024,,142.560583
+skydive,ocr,2,invoice result 1,invoice result 1,127.99999775000005,271.9999997,,150.023667
+v2,ocr,2,invoice result 1,invoice result 1,127.99999775000003,271.9999997,,85.317083
+v2,ocr,2,More,More,744.999999225,548.0000001,,69.459292
+skydive,ocr,2,More,More,744.999999225,548.0000001,,127.380291
+skydive,ocr,2,Send,Send,95.00000051666666,547.9999998999999,,143.695708
+v2,ocr,2,Send,Send,95.00000051666666,547.9999998999999,,76.774875
+v2,ocr,2,Actions,Actions,604.0000006945443,549.0000002885017,,84.771959
+skydive,ocr,2,Actions,Actions,604.0000006945443,549.0000007653389,,145.824459
+skydive,ocr,2,Search,Search,731.9999992985073,142.0000005657636,,206.960167
+v2,ocr,2,Search,Search,731.9999992985072,142.00000008892638,,78.22325
+v2,ocr,2,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,79.120917
+skydive,ocr,2,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,133.572417
+v2,ocr,3,invoice result 3,invoice result 3,130.00000047999998,392.00000023999996,,82.703083
+skydive,ocr,3,invoice result 3,invoice result 3,130.00000047999998,392.00000024,,157.300292
+skydive,ocr,3,invoice result 1,invoice result 1,127.99999775000005,271.9999997,,206.988084
+v2,ocr,3,invoice result 1,invoice result 1,127.99999775000003,271.9999997,,106.881583
+v2,ocr,3,Archive,Archive,450.00000076601,548.9999999108321,,111.263792
+skydive,ocr,3,Archive,Archive,450.00000076601,548.9999999108321,,211.555417
+skydive,ocr,3,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,207.866875
+v2,ocr,3,invoice result 2,invoice result 2,129.99999770000005,330.999999725,,95.05075
+v2,ocr,3,More,More,744.999999225,548.0000001,,116.576042
+skydive,ocr,3,More,More,744.999999225,548.0000001,,146.628
+skydive,ocr,3,Search,Search,731.9999992985073,142.0000005657636,,129.510291
+v2,ocr,3,Search,Search,731.9999992985072,142.00000008892638,,93.724625
+v2,ocr,3,Actions,Actions,604.0000006945443,549.0000002885017,,79.564083
+skydive,ocr,3,Actions,Actions,604.0000006945443,549.0000007653389,,141.325
+skydive,ocr,3,Send,Send,95.00000051666666,547.9999998999999,,149.603375
+v2,ocr,3,Send,Send,95.00000051666666,547.9999998999999,,99.285958
+v2,labels,1,Search,Search,,,Search,0.03737875
+freefall,labels,1,Search,Search,,,Search,0.03600083
+v2,labels,1,invoice result 1,invoice result 1,,,invoice result 1,0.05057375
+freefall,labels,1,invoice result 1,invoice result 1,,,invoice result 1,0.04855125
+v2,labels,1,invoice result 2,invoice result 2,,,invoice result 2,0.03988083
+freefall,labels,1,invoice result 2,invoice result 2,,,invoice result 2,0.049865
+v2,labels,1,invoice result 3,invoice result 3,,,invoice result 3,0.04968208
+freefall,labels,1,invoice result 3,invoice result 3,,,invoice result 3,0.0509175
+v2,labels,1,Send,Send,,,Send,0.04756709
+freefall,labels,1,Send,Send,,,Send,0.03536625
+v2,labels,1,Archive,Archive,,,Archive,0.04095
+freefall,labels,1,Archive,Archive,,,Archive,0.03466959
+v2,labels,1,Actions,Actions,,,Actions,0.05355459
+freefall,labels,1,Actions,Actions,,,Actions,0.0520475
+v2,labels,1,More,More,,,More,0.04060791
+freefall,labels,1,More,More,,,More,0.04660542
+v2,labels,1,first result,invoice result 1,,,invoice result 1,0.03207042
+freefall,labels,1,first result,invoice result 1,,,invoice result 1,0.04075042
+v2,labels,1,second result,invoice result 2,,,invoice result 2,0.03190583
+freefall,labels,1,second result,invoice result 2,,,invoice result 2,0.03489416
+v2,labels,1,third result,invoice result 3,,,invoice result 3,0.0420675
+freefall,labels,1,third result,invoice result 3,,,invoice result 3,0.04468416
+v2,labels,1,last result,invoice result 3,,,invoice result 3,0.03707167
+freefall,labels,1,last result,invoice result 3,,,invoice result 3,0.04391625

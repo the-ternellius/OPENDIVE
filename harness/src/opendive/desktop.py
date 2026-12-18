@@ -596,6 +596,46 @@ def _score(element: Element, target: str, role: str | None) -> int:
     return score
 
 
+_ORDINAL = {
+    "first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1,
+    "первый": 0, "второй": 1, "третий": 2, "четвёртый": 3, "четвертый": 3, "пятый": 4, "последний": -1,
+}
+_RESULT_ROW = re.compile(r"(?<!\w)(?:result|результат)(?!\w)")
+
+
+def _ordered_result(elements: list[Element], index: int, role: str | None) -> Element | None:
+    """Resolve an ordinal only in a single unambiguous column of labelled results."""
+    from opendive.safety import review_label
+
+    rows = [e for e in elements if e.role in {"AXButton", "AXLink", "AXRow", "AXCell"}
+            and _RESULT_ROW.search(normalize(e.label))]
+    if not rows or len(rows) <= index or len({e.role for e in rows}) != 1:
+        return None
+    if role and role != rows[0].short_role:
+        return None
+    # Avoid interpreting an adjacent action like "Delete result" as another result.
+    if any(review_label(e.label) for e in rows):
+        return None
+    # A missing frame, overlapping rows or a second column makes the ordinal uncertain.
+    # Count disabled results in reading order, but never substitute an enabled neighbour.
+    if any(not e.frame or e.frame[2] <= 0 or e.frame[3] <= 0 for e in rows):
+        return None
+    rows.sort(key=lambda e: e.frame[1])
+    if any(b.frame[1] < a.frame[1] + a.frame[3] for a, b in zip(rows, rows[1:])):
+        return None
+    if max(e.frame[0] for e in rows) >= min(e.frame[0] + e.frame[2] for e in rows):
+        return None
+    labels = [normalize(e.label).split(": ", 1)[0] for e in rows]
+    stem = re.sub(r"\s+#?\d+$", "", labels[0])
+    if not stem.endswith(("result", "результат")):
+        return None
+    if any(s != stem for s in labels) and not all(
+        s in (f"{stem} {n}", f"{stem} #{n}") for n, s in enumerate(labels, 1)
+    ):
+        return None  # incomplete, reordered or mixed lists
+    return rows[index] if rows[index].enabled else None
+
+
 def find(target: str, role: str | None = None, elements: list[Element] | None = None) -> Element | None:
     if elements is None:
         app = frontmost_app()
@@ -603,6 +643,16 @@ def find(target: str, role: str | None = None, elements: list[Element] | None = 
             return None
         elements = snapshot(app.pid)
     wanted, wanted_role = normalize(target), normalize(role) if role else None
+    if not wanted:
+        return None
+    first, _, rest = wanted.partition(" ")
+    if first in _ORDINAL and rest in ("result", "search result", "результат", "результат поиска"):
+        named = [e for e in elements if normalize(e.label) == wanted]
+        if named:
+            if len(named) != 1 or not named[0].enabled or (wanted_role and named[0].short_role != wanted_role):
+                return None
+            return named[0]
+        return _ordered_result(elements, _ORDINAL[first], wanted_role)
     best, best_score = None, 39
     for element in elements:
         score = _score(element, wanted, wanted_role)
@@ -1159,7 +1209,7 @@ def _press_dock(pid: int) -> bool:
     return item is not None and AXUIElementPerformAction(item, "AXPress") == 0
 
 
-def _activate(pid: int) -> None:
+def _activate(pid: int, *, trusted: bool | None = None) -> None:
     """Bring an app forward from a background process.
 
     macOS (cooperative activation) can refuse to switch apps while the user works in another one, and `open -a`
@@ -1171,18 +1221,22 @@ def _activate(pid: int) -> None:
         return
     if running.isHidden():
         running.unhide()
-    try:
-        AXUIElementSetAttributeValue(app_element(pid), "AXFrontmost", True)
-    except Exception:  # noqa: BLE001 - fall back to LaunchServices
-        log.debug("AXFrontmost failed for pid %s", pid)
-    if _wait_front(lambda front: front.pid == pid, 0.3):
-        return
-    with contextlib.suppress(Exception):
-        if _press_dock(pid) and _wait_front(lambda front: front.pid == pid, 0.3):
-            log.info("an app came forward from its Dock icon")
-            return
+    if trusted is None:
+        trusted = is_trusted()
+    if trusted:
+        try:
+            status = AXUIElementSetAttributeValue(app_element(pid), "AXFrontmost", True)
+            if status == 0 and _wait_front(lambda front: front.pid == pid, 0.3):
+                return
+        except Exception:  # noqa: BLE001 - fall back to LaunchServices
+            log.debug("AXFrontmost failed for pid %s", pid)
+        with contextlib.suppress(Exception):
+            if _press_dock(pid) and _wait_front(lambda front: front.pid == pid, 0.3):
+                log.info("an app came forward from its Dock icon")
+                return
     bundle = running.bundleURL()
     if bundle is not None:
+        # Without Accessibility go straight to LaunchServices. The caller still verifies the foreground PID.
         subprocess.run(["open", "-a", str(bundle.path())], capture_output=True, timeout=10, check=False)
     else:
         running.activateWithOptions_(0)
@@ -1348,10 +1402,13 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
     def matches(app: AppInfo) -> bool:
         return wanted in normalize(app.name) or normalize(app.name) in wanted
 
+    trusted = is_trusted()
     pid = running_pid(name)
     if pid is not None:  # already running: raise it (works even while the user is in another app)
-        _activate(pid)
-        if not _wait_front(lambda app: app.pid == pid or matches(app), min(timeout_s, RAISE_WAIT_S)):
+        _activate(pid, trusted=trusted)
+        if not _wait_front(lambda app: app.pid == pid, min(timeout_s, RAISE_WAIT_S)):
+            if not trusted:
+                raise DesktopError(f"{name} did not come to the front and Spotlight needs Accessibility")
             # some apps will not come forward for a background process (Calendar, twice: 2.5 s lost, then a failed
             # step and a replan with the stronger model). Spotlight opens them as the user would, in under a second
             log.info("%s did not come to the front; opening it from Spotlight", name)
@@ -1361,6 +1418,8 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
     else:
         result = subprocess.run(["open", "-a", name], capture_output=True, text=True, timeout=10, check=False)
         if result.returncode != 0:
+            if not trusted:
+                raise DesktopError(f"cannot open {name!r} and Spotlight needs Accessibility")
             log.info("open -a %r failed (%s); trying Spotlight", name, result.stderr.strip())
             app = spotlight(name, app_wait_s=timeout_s)
             if app is None:
@@ -1369,7 +1428,10 @@ def open_app(name: str, timeout_s: float = 3.0, via_spotlight: bool = False) -> 
         if not _wait_front(matches, timeout_s):
             raise DesktopError(f"{name} did not come to the front within {timeout_s:g} s")
     app = frontmost_app()
-    assert app is not None
+    if app is None or not (app.pid == pid if pid is not None else matches(app)):
+        raise DesktopError(f"{name} lost focus before the launch was confirmed")
+    if not trusted:
+        return app  # focus verified above. AXFocusedWindow is inaccessible without the permission.
     window = focused_window(app.pid)
     deadline = time.monotonic() + timeout_s
     reopened = pid is None  # a running app in front with no window: its Dock icon opens one, as for the user
@@ -1449,6 +1511,8 @@ def open_url(url: str, timeout_s: float = 4.0, browser: str | None = None) -> st
     browser = frontmost_app()
     if browser is None:
         return "opened"
+    if not is_trusted():
+        return "opened"  # LaunchServices accepted the request. AX cannot confirm the title or page readiness.
     before = window_title(browser.pid) if front is None or front.pid == browser.pid else None
     title = _wait_title_settles(browser.pid, before, timeout_s)
     return f'{browser.name} - "{title}"' if title else f"{browser.name} - page opened"

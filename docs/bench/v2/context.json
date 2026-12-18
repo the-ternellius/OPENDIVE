@@ -1,0 +1,112 @@
+{
+  "python": "3.12.12",
+  "arch": "arm64",
+  "history": [
+    {
+      "requests": 60,
+      "records": 31,
+      "history_us": {
+        "n": 100,
+        "p50": 3.1,
+        "p95": 4.5,
+        "max": 36.1
+      },
+      "prompt_chars": 2842
+    },
+    {
+      "requests": 240,
+      "records": 31,
+      "history_us": {
+        "n": 100,
+        "p50": 3.0,
+        "p95": 3.2,
+        "max": 8.3
+      },
+      "prompt_chars": 2843
+    },
+    {
+      "requests": 720,
+      "records": 31,
+      "history_us": {
+        "n": 100,
+        "p50": 3.0,
+        "p95": 3.2,
+        "max": 9.0
+      },
+      "prompt_chars": 2843
+    },
+    {
+      "requests": 1440,
+      "records": 31,
+      "history_us": {
+        "n": 100,
+        "p50": 3.0,
+        "p95": 3.8,
+        "max": 25.2
+      },
+      "prompt_chars": 2844
+    },
+    {
+      "requests": 1920,
+      "records": 31,
+      "history_us": {
+        "n": 100,
+        "p50": 3.1,
+        "p95": 3.3,
+        "max": 18.0
+      },
+      "prompt_chars": 2844
+    }
+  ],
+  "traced_bytes": {
+    "60": 17917,
+    "240": 18110,
+    "720": 18206,
+    "1440": 18271,
+    "1920": 18335
+  },
+  "single_task": {
+    "rounds": 960,
+    "simulated_seconds": 28800,
+    "max_frames": 3,
+    "total_frame_occurrences": 2398,
+    "samples": {
+      "1": {
+        "frames": 1,
+        "chars": 6141,
+        "goal": true,
+        "correction": false,
+        "latest": false
+      },
+      "60": {
+        "frames": 2,
+        "chars": 13471,
+        "goal": true,
+        "correction": true,
+        "latest": true
+      },
+      "240": {
+        "frames": 2,
+        "chars": 13475,
+        "goal": true,
+        "correction": true,
+        "latest": true
+      },
+      "720": {
+        "frames": 2,
+        "chars": 13475,
+        "goal": true,
+        "correction": true,
+        "latest": true
+      },
+      "960": {
+        "frames": 2,
+        "chars": 13475,
+        "goal": true,
+        "correction": true,
+        "latest": true
+      }
+    },
+    "next_request_chars": 399
+  }
+}

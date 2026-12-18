@@ -1,0 +1,83 @@
+group,language,phrase,expected,old,v2,freefall,skydive
+app,EN,Open Calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator
+app,RU,Открой калькулятор,com.apple.calculator,com.apple.calculator,com.apple.calculator,-,-
+app,ZH,打开计算器,com.apple.calculator,-,-,-,com.apple.calculator
+app,ES,Abre Calculadora,com.apple.calculator,-,-,-,-
+variants,EN,Launch Calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,-,com.apple.calculator
+variants,EN,Switch to Calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,-,com.apple.calculator
+app,EN,Open Calendar,com.apple.iCal,com.apple.iCal,com.apple.iCal,com.apple.iCal,com.apple.iCal
+app,RU,Открой календарь,com.apple.iCal,com.apple.iCal,com.apple.iCal,-,-
+app,ZH,打开日历,com.apple.iCal,-,-,-,com.apple.iCal
+app,ES,Abre Calendario,com.apple.iCal,-,-,-,-
+variants,EN,Launch Calendar,com.apple.iCal,com.apple.iCal,com.apple.iCal,-,com.apple.iCal
+variants,EN,Switch to Calendar,com.apple.iCal,com.apple.iCal,com.apple.iCal,-,com.apple.iCal
+app,EN,Open Finder,com.apple.finder,com.apple.finder,com.apple.finder,com.apple.finder,com.apple.finder
+app,RU,Открой Файндер,com.apple.finder,-,com.apple.finder,-,-
+app,ZH,打开访达,com.apple.finder,-,-,-,com.apple.finder
+app,ES,Abre Finder,com.apple.finder,-,-,-,-
+variants,EN,Launch Finder,com.apple.finder,com.apple.finder,com.apple.finder,-,com.apple.finder
+variants,EN,Switch to Finder,com.apple.finder,com.apple.finder,com.apple.finder,-,com.apple.finder
+app,EN,Open Notes,com.apple.Notes,com.apple.Notes,com.apple.Notes,com.apple.Notes,com.apple.Notes
+app,RU,Открой заметки,com.apple.Notes,com.apple.Notes,com.apple.Notes,-,-
+app,ZH,打开备忘录,com.apple.Notes,-,-,-,com.apple.Notes
+app,ES,Abre Notas,com.apple.Notes,-,-,-,-
+variants,EN,Launch Notes,com.apple.Notes,com.apple.Notes,com.apple.Notes,-,com.apple.Notes
+variants,EN,Switch to Notes,com.apple.Notes,com.apple.Notes,com.apple.Notes,-,com.apple.Notes
+app,EN,Open Safari,com.apple.Safari,com.apple.Safari,com.apple.Safari,com.apple.Safari,com.apple.Safari
+app,RU,Открой Сафари,com.apple.Safari,com.apple.Safari,com.apple.Safari,-,-
+app,ZH,打开Safari,com.apple.Safari,-,-,-,com.apple.Safari
+app,ES,Abre Safari,com.apple.Safari,-,-,-,-
+variants,EN,Launch Safari,com.apple.Safari,com.apple.Safari,com.apple.Safari,-,com.apple.Safari
+variants,EN,Switch to Safari,com.apple.Safari,com.apple.Safari,com.apple.Safari,-,com.apple.Safari
+app,EN,Open System Settings,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences
+app,RU,Открой настройки,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences,-,-
+app,ZH,打开系统设置,com.apple.systempreferences,-,-,-,com.apple.systempreferences
+app,ES,Abre Ajustes del Sistema,com.apple.systempreferences,-,-,-,-
+variants,EN,Launch System Settings,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences,-,com.apple.systempreferences
+variants,EN,Switch to System Settings,com.apple.systempreferences,com.apple.systempreferences,com.apple.systempreferences,-,com.apple.systempreferences
+browser,EN,Scroll down,scroll:down,scroll:down,scroll:down,scroll:down,-
+browser,RU,Прокрути вниз,scroll:down,scroll:down,scroll:down,-,-
+browser,ZH,向下滚动,scroll:down,-,-,-,-
+browser,ES,Desplázate hacia abajo,scroll:down,-,-,-,-
+browser,EN,Scroll up,scroll:up,scroll:up,scroll:up,scroll:up,-
+browser,RU,Прокрути вверх,scroll:up,scroll:up,scroll:up,-,-
+browser,ZH,向上滚动,scroll:up,-,-,-,-
+browser,ES,Desplázate hacia arriba,scroll:up,-,-,-,-
+browser,EN,New tab,cmd+t,-,cmd+t,cmd+t,-
+browser,RU,Новая вкладка,cmd+t,-,cmd+t,-,-
+browser,ZH,新建标签页,cmd+t,-,-,-,-
+browser,ES,Nueva pestaña,cmd+t,-,-,cmd+t,-
+browser,EN,Go back,cmd+[,-,cmd+[,cmd+[,-
+browser,RU,Назад,cmd+[,-,cmd+[,-,-
+browser,ZH,返回,cmd+[,-,-,-,-
+browser,ES,Atrás,cmd+[,-,-,cmd+[,-
+browser,EN,Find on this page,cmd+f,-,cmd+f,cmd+f,-
+browser,RU,Найди на странице,cmd+f,query:на странице,cmd+f,-,-
+browser,ZH,在页面上查找,cmd+f,-,-,-,-
+browser,ES,Buscar en la página,cmd+f,-,-,cmd+f,-
+browser,EN,Reload,cmd+r,-,cmd+r,cmd+r,-
+browser,RU,Обнови страницу,cmd+r,-,cmd+r,-,-
+browser,ZH,刷新,cmd+r,-,-,-,-
+browser,ES,Recargar,cmd+r,-,-,cmd+r,-
+browser,EN,Search the web for Lake Como,query:Lake Como,query:Lake Como,query:Lake Como,-,-
+browser,RU,Найди в интернете Lake Como,query:Lake Como,query:Lake Como,query:Lake Como,-,-
+browser,ZH,在网上搜索 Lake Como,query:Lake Como,-,-,-,-
+browser,ES,Busca en internet Lake Como,query:Lake Como,-,-,-,-
+browser,EN,Open example.com,https://example.com,https://example.com,https://example.com,https://example.com,-
+browser,RU,Открой example.com,https://example.com,https://example.com,https://example.com,-,-
+browser,ZH,打开example.com,https://example.com,-,-,-,-
+browser,ES,Abre example.com,https://example.com,-,-,-,-
+paraphrase,RU,Открой Финдер,com.apple.finder,com.apple.finder,com.apple.finder,-,-
+paraphrase,RU,Открой Finder,com.apple.finder,com.apple.finder,com.apple.finder,-,-
+paraphrase,RU,Открой системные настройки,com.apple.systempreferences,-,com.apple.systempreferences,-,-
+paraphrase,RU,Запусти Калькулятор,com.apple.calculator,com.apple.calculator,com.apple.calculator,-,-
+paraphrase,EN,Please open Calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator
+paraphrase,EN,Open the Calculator app,com.apple.calculator,-,com.apple.calculator,com.apple.calculator,-
+paraphrase,EN,"Open Calculator, please",com.apple.calculator,com.apple.calculator,com.apple.calculator,com.apple.calculator,-
+abstain,EN,Do not open Calculator,-,-,-,-,-
+abstain,EN,Open Calculator and compute 56 times 78,-,-,-,-,-
+abstain,EN,How do I open Calculator?,-,-,-,-,-
+abstain,RU,Не открывай калькулятор,-,-,-,-,-
+abstain,RU,Открой календарь и создай встречу,-,-,-,-,-
+abstain,ZH,不要打开计算器,-,-,-,-,-
+abstain,ES,No abras Calendario,-,-,-,-,-

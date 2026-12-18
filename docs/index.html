@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenPeeP: open-source voice computer use for macOS</title>
-  <meta name="description" content="Control your Mac with your voice. Watch OpenPeeP add a meeting to Calendar and draw a diagram in Excalidraw, then build it from source.">
+  <title>OpenPeeP 2 · Instant Assistant for Mac</title>
+  <meta name="description" content="Ask a question, point Peep at your screen or give it a task on your Mac. Save pictures and notes in the menu bar.">
   <link rel="canonical" href="https://the-ternellius.github.io/OpenPeeP/">
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="OpenPeeP">
-  <meta property="og:title" content="Meet OpenPeeP">
-  <meta property="og:description" content="Use your voice to schedule a meeting, draw a diagram or tick off a reminder on your Mac.">
+  <meta property="og:title" content="OpenPeeP 2 · Instant Assistant for Mac">
+  <meta property="og:description" content="Read a photo, make a table or get help in the app you’re using.">
   <meta property="og:url" content="https://the-ternellius.github.io/OpenPeeP/">
   <meta property="og:image" content="https://the-ternellius.github.io/OpenPeeP/og.jpg">
   <meta property="og:image:width" content="1200">
@@ -25,11 +25,12 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "OpenPeeP",
-    "description": "Open-source voice computer use for macOS: talk, and Peep opens apps, clicks, types and answers in captions.",
+    "description": "An open-source Instant Assistant for macOS. Ask a question, get help with your screen or give Peep a task.",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "macOS 14 or later",
     "url": "https://the-ternellius.github.io/OpenPeeP/",
-    "downloadUrl": "https://github.com/the-ternellius/OpenPeeP",
+    "softwareVersion": "2.0.0",
+    "downloadUrl": "https://github.com/the-ternellius/OpenPeeP/releases/download/v2.0.0/OpenPeeP-2.0.0.dmg",
     "license": "https://www.apache.org/licenses/LICENSE-2.0",
     "image": "https://the-ternellius.github.io/OpenPeeP/og.jpg",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -52,9 +53,9 @@
   </header>
   <main id="main">
     <section class="intro">
-      <p class="meta">Open source for macOS</p>
+      <p class="meta">OpenPeeP 2 · Open source for macOS</p>
       <h1>Meet OpenPeeP</h1>
-      <p>Use your voice to control your Mac.</p>
+      <p>Your Instant Assistant for Mac.</p>
       <div class="scene">
         <svg id="stage" viewBox="0 0 640 374" role="img" aria-labelledby="illustration">
           <title id="illustration">Peep checks off a reminder, schedules a meeting in Calendar and connects two years with an arrow.</title>
@@ -140,7 +141,8 @@
     </section>
     <section id="demo">
       <h2>What can Peep do?</h2>
-      <p>Ask Peep to add a meeting for Friday at four. When it opens Calendar, you can still change your mind. Say “Make that five” or press Esc twice to stop.</p>
+      <p>Take a photo of a list and scan the text on your Mac. Save it in the menu bar, turn it into a spreadsheet or let Peep enter it in an app.</p>
+      <p><strong>Ask</strong> a question. Choose <strong>Show</strong> to share one screenshot, or <strong>Do</strong> to let Peep act. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/INSTANT_ASSISTANT.md">Try the new tools ↗</a></p>
       <div class="player">
         <video id="film" aria-label="OpenPeeP on a Mac, with English captions" controls preload="none" width="1920" height="1080" playsinline poster="media/openpeep-demo.jpg?v=2">
           <source src="media/openpeep-demo.mp4?v=2" type="video/mp4">
@@ -156,7 +158,7 @@
           <a href="media/openpeep-demo.mp4?v=2#t=70" data-start="70"><span class="time">1:10</span> Excalidraw</a>
         </div>
       </div>
-      <p class="fine">Recorded on a Mac and edited for length. We cut a retry and show the wait for the image at 2× speed. <a href="media/openpeep-demo.mp4?v=2" download>Download the video</a></p>
+      <p class="fine">Desktop control recorded before v2 and edited for length. We cut a retry and show the wait for the image at 2× speed. <a href="media/openpeep-demo.mp4?v=2" download>Download the video</a></p>
     </section>
     <section id="how">
       <h2>How it works</h2>
@@ -180,7 +182,7 @@
     </section>
     <section id="speed">
       <h2>How fast is it?</h2>
-      <p>Opening an app can bypass the model. Finding a button or checking an answer may take several rounds.</p>
+      <p>In v2, Peep found the target in all 256 positions of our screen-edge test. Searching for controls in Retina screenshots took 478 ms at the median, down from 656 ms. The times below cover whole tasks.</p>
       <table>
         <thead><tr><th scope="col">Request</th><th scope="col">First action</th><th scope="col">Finished</th></tr></thead>
         <tbody>
@@ -190,13 +192,13 @@
           <tr><th scope="row">Open it and compute 56 × 78</th><td>0.77 s</td><td>6.20 s</td></tr>
         </tbody>
       </table>
-      <p class="fine">Individual typed requests with screen recording on, December 17, 2026. MacBook Pro M3 with 16 GB of RAM and Claude Haiku 5.5. Speech recognition adds time. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/BENCHMARKS.md">See the measurements</a></p>
+      <p class="fine">Individual requests typed before v2 with screen recording on, December 17, 2026. MacBook Pro M3 with 16 GB of RAM and Claude Haiku 5.5. Speech recognition adds time. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/BENCHMARKS.md">See the measurements</a></p>
     </section>
     <section id="setup">
       <h2>Set up OpenPeeP</h2>
       <p>For Apple Silicon Macs running macOS 14 or later. Open the disk image, drag OpenPeeP to Applications and launch it from there.</p>
-      <p><a class="button" href="https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/OpenPeeP-0.1.1.dmg">Download for Mac ↓</a></p>
-      <p class="fine">Version 0.1.1 · DMG · Ad hoc signed, not notarized by Apple. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SETUP.md#verify-the-download">Verify the download</a></p>
+      <p><a class="button" href="https://github.com/the-ternellius/OpenPeeP/releases/download/v2.0.0/OpenPeeP-2.0.0.dmg">Download for Mac ↓</a></p>
+      <p class="fine">Version 2.0.0 · DMG · Ad hoc signed, not notarized by Apple. <a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/SETUP.md#verify-the-download">Verify the download</a></p>
       <h3>Build from source</h3>
       <p>To build your own copy, install Xcode Command Line Tools and <a href="https://docs.astral.sh/uv/">uv</a>, then run these commands in Terminal.</p>
           <div class="terminal">
@@ -213,9 +215,9 @@ cd OpenPeeP
     <section id="privacy">
       <h2>Before you start</h2>
       <h3>What does my model see?</h3>
-      <p>Hosted models can receive screenshots, text from your apps, requests and recent history. Your provider may charge for use. You can also choose a local model through Ollama.</p>
+      <p>Ask sends questions, chosen attachments and recent replies. Show adds one screen image. Do can share app text and screenshots. Scan reads photos locally. Web and picture searches go to DuckDuckGo or Wikimedia. Optional Live streams audio and screen context to Google. Your provider may charge for use. You can also choose a local model through Ollama.</p>
       <h3>How do I stop Peep?</h3>
-      <p>Press Esc twice to stop a task. When Peep flags a send, you have five seconds to cancel with Esc. Flagged purchases and deletions wait for approval. Peep can misread your screen, so watch it work and check the result.</p>
+      <p>Press Esc twice to stop a task. Peep waits for approval on flagged sends, purchases and deletions. Esc declines a flagged action. Peep can misread your screen, so watch it work and check the result.</p>
       <p><a href="https://github.com/the-ternellius/OpenPeeP/blob/main/docs/FEATURES.md">Explore the features ↗</a></p>
     </section>
   </main>

@@ -27,8 +27,9 @@ APP_ALIASES = {
     "сафари": "Safari", "хром": "Google Chrome", "chrome": "Google Chrome", "гугл хром": "Google Chrome",
     "почту": "Mail", "почта": "Mail", "mail": "Mail", "заметки": "Notes", "notes": "Notes",
     "календарь": "Calendar", "calendar": "Calendar", "сообщения": "Messages", "messages": "Messages",
-    "терминал": "Terminal", "terminal": "Terminal", "финдер": "Finder", "finder": "Finder",
-    "настройки": "System Settings", "settings": "System Settings", "system settings": "System Settings",
+    "терминал": "Terminal", "terminal": "Terminal", "финдер": "Finder", "файндер": "Finder", "finder": "Finder",
+    "настройки": "System Settings", "системные настройки": "System Settings",
+    "settings": "System Settings", "system settings": "System Settings",
     "музыку": "Music", "music": "Music", "spotify": "Spotify", "спотифай": "Spotify", "слак": "Slack",
     "slack": "Slack", "зум": "zoom.us", "zoom": "zoom.us", "фигму": "Figma", "figma": "Figma",
     "vs code": "Visual Studio Code", "вс код": "Visual Studio Code", "vscode": "Visual Studio Code",
@@ -48,6 +49,50 @@ SITES = {
     "hacker news": "https://news.ycombinator.com", "хакер ньюс": "https://news.ycombinator.com",
 }  # fmt: skip
 BROWSER_WORDS = {"браузер", "browser", "the browser", "web browser"}
+
+# These shortcuts have different effects in other apps (e.g. Run in Xcode).
+# Match only a complete navigation request and bind it to the current browser.
+_BROWSER_SHORTCUTS = {
+    phrase: (title, key)
+    for title, key, phrases in (
+        ("New tab", "t", ("new tab", "open a new tab", "open new tab", "новая вкладка", "открой новую вкладку")),
+        ("Go back", "[", ("go back", "back", "назад", "вернись назад")),
+        ("Go forward", "]", ("go forward", "forward", "вперёд", "вперед")),
+        ("Reload page", "r", ("reload", "reload page", "reload the page", "refresh page", "refresh the page",
+                              "обнови страницу", "перезагрузи страницу")),
+        ("Find on page", "f", ("find on this page", "find on page", "find in page", "find in this page",
+                               "search on this page", "search this page", "find on the page", "поиск на странице",
+                               "найди на странице", "найди на этой странице", "поиск по странице")),
+        ("Focus address bar", "l", ("focus address bar", "focus the address bar", "адресная строка",
+                                    "перейди в адресную строку")),
+    )
+    for phrase in phrases
+}
+_PAGE_SEARCH = re.compile(
+    r"^(?:(?:найди|поищи|поиск)\b.*\b(?:на|по) (?:этой )?(?:веб-)?странице|"
+    r"(?:find|search)\b.*\b(?:(?:in|on|within) (?:the )?|this )page)\b"
+)
+_BROWSER_IDS = {
+    "com.apple.safari": "safari", "com.apple.safaritechnologypreview": "safari technology preview",
+    "com.google.chrome": "google chrome", "org.mozilla.firefox": "firefox", "com.microsoft.edgemac": "microsoft edge",
+    "com.brave.browser": "brave browser", "company.thebrowser.browser": "arc", "company.thebrowser.dia": "dia",
+    "com.vivaldi.vivaldi": "vivaldi", "org.chromium.chromium": "chromium",
+}
+
+
+def _browser(app: str | None) -> str | None:
+    """Use the foreground app when the caller hasn't supplied one."""
+    try:
+        from opendive import desktop
+
+        if app is not None:
+            return app if desktop.normalize(app) in _BROWSER_IDS.values() else None
+        front = desktop.frontmost_app()
+        if front and front.name and (front.bundle_id or "").casefold() in _BROWSER_IDS:
+            return front.name
+    except Exception:  # no workspace or unavailable browser list: leave it to the planner
+        return None
+    return None
 
 
 def _installed(app: str) -> bool:
@@ -74,6 +119,7 @@ def _default_browser() -> str | None:
 class Reflex:
     title: str
     action: Action
+    app: str | None = None  # execution must still target this app if a browser shortcut matched
 
 
 def _clean(text: str) -> str:
@@ -83,13 +129,24 @@ def _clean(text: str) -> str:
     return text.strip()
 
 
-def match(task: str, partial: bool = False) -> Reflex | None:
+def match(task: str, partial: bool = False, *, app: str | None = None) -> Reflex | None:
     """partial: words still being said. "Open the browser…" may go on with the browser's name, so only an app named
     by its own name opens before the user has finished."""
     text = _clean(task)
-    low = text.lower()
+    low = " ".join(text.lower().split())
     if len(low) > 80 or any(word in low for word in (" and ", " и ", " then ", " потом ", " затем ", ",")):
         return None  # several steps: that is the planner's job
+
+    shortcut = _BROWSER_SHORTCUTS.get(low)
+    if shortcut:
+        browser = None if partial else _browser(app)
+        if not browser:
+            return None
+        title, key = shortcut
+        return Reflex(title, Action("key", {"keys": ["cmd", key]}), app=browser)
+    if _PAGE_SEARCH.match(low):
+        # A query for text on the page belongs in the browser's Find box. Never send it to a search engine.
+        return None
 
     for direction, pattern in _SCROLL.items():
         if re.fullmatch(pattern, low):
@@ -115,9 +172,9 @@ def match(task: str, partial: bool = False) -> Reflex | None:
                 return None
             browser = _default_browser()
             return Reflex(f"Open {browser}", Action("open_app", {"app": browser})) if browser else None
-        app = APP_ALIASES.get(key)
-        if app is None and re.fullmatch(r"[A-Za-z0-9 .+-]{2,40}", target) and _installed(target):
-            app = target  # a Latin app name that is really installed: "open Arc", "launch Xcode"
-        if app is not None:
-            return Reflex(f"Open {app}", Action("open_app", {"app": app}))
+        name = APP_ALIASES.get(key) or APP_ALIASES.get(key.removesuffix(" app"))
+        if name is None and re.fullmatch(r"[A-Za-z0-9 .+-]{2,40}", target) and _installed(target):
+            name = target  # a Latin app name that is really installed: "open Arc", "launch Xcode"
+        if name is not None:
+            return Reflex(f"Open {name}", Action("open_app", {"app": name}))
     return None

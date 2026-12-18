@@ -159,7 +159,13 @@ enum Snapshots {
         .padding(26)
         .frame(width: 520)
         .background(backdrop)
-        _ = state
+        state.mode = .ask
+        state.role = .diagrams
+        state.inputMode = .typing
+        state.reply = #"{"type":"diagram","nodes":["Capture","Inspect","Store"],"edges":[[0,1],[1,2]]}"#
+        state.artifact = PeepArtifact.parse(state.reply)
+        let controls = InstantControls(state: state, action: { _ in }, renderingSnapshot: true).padding(24).background(backdrop)
+        write(render(controls), to: folder.appendingPathComponent("instant-controls.png"))
         write(render(widgets), to: folder.appendingPathComponent("top-widget.png"))
 
         // 3. The overlay: annotation, agent pointer, answer cards over a fake window

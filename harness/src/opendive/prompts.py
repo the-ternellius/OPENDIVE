@@ -281,7 +281,9 @@ Typed requests are always for you.
 - Never change the Mac's settings the user did not ask about: the keyboard layout or input source, sound, display,
   Wi-Fi, Bluetooth, Focus, System Settings. If typing seems not to arrive, paste instead; do not touch the menu bar's
   status icons.
-- If the request is ambiguous and acting would be risky, end with {"done":"<short question>"}.
+- When you need the user's answer before continuing, end the round with {"ask":"<one specific question>"}.
+  This pauses execution. Do not mark the task done, assume the answer or include later action lines.
+  Ask in the user's language. Never ask for secrets. For sensitive actions, the review gate still applies.
 - If the user only asks a question about the screen, answer with {"say":...} and {"done":...}.
 """
 

@@ -14,18 +14,32 @@ from opendive.reflex import Frame
 FONT = "/System/Library/Fonts/Supplemental/Arial.ttf"
 
 
-def screen_with(labels: dict[tuple[int, int], str]) -> Frame:
+def screen_with(labels: dict[tuple[int, int], str], size=(1512, 982)) -> Frame:
     from PIL import Image, ImageDraw, ImageFont
 
     font = ImageFont.truetype(FONT, 13)
-    image = Image.new("RGB", (1512, 982), (40, 40, 44))
+    width, height = size
+    image = Image.new("RGB", size, (40, 40, 44))
     draw = ImageDraw.Draw(image)
     for (x, y), text in labels.items():
         draw.text((x, y), text, fill=(235, 235, 235), font=font)
-    bgra = np.zeros((982, 1512, 4), np.uint8)
+    bgra = np.zeros((height, width, 4), np.uint8)
     bgra[..., :3] = np.array(image)[..., ::-1]
     bgra[..., 3] = 255
-    return Frame(bgra, time.monotonic(), 1, (0.0, 0.0, 1512.0, 982.0))
+    return Frame(bgra, time.monotonic(), 1, (0.0, 0.0, float(width), float(height)))
+
+
+def test_retina_tiles_keep_both_small_controls_and_cyrillic_seam_label():
+    frame = screen_with({(812, 515): "Сохранить", (1300, 805): "Save", (1900, 1150): "Save"}, (2560, 1600))
+    lines = text_finder.read(frame.pixels)
+    assert len(text_finder.find(lines, "Save")) == 2
+    assert len(text_finder.find(lines, "Сохранить")) == 1
+
+
+def test_play_icon_is_optional_only_next_to_a_label():
+    assert text_finder.normalize("▶ Watch the demo") == text_finder.normalize("• Watch the demo")
+    assert text_finder.normalize("▶") == "▶"
+    assert text_finder.normalize("Next ▶") != text_finder.normalize("Next")
 
 
 def test_labels_are_found_in_any_language_and_ambiguity_is_kept():

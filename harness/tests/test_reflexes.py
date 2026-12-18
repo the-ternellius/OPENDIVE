@@ -7,6 +7,9 @@ from opendive.reflexes import match
     ("said", "kind", "value"),
     [
         ("открой телеграм", "open_app", "Telegram"),
+        ("открой Файндер", "open_app", "Finder"),
+        ("открой системные настройки", "open_app", "System Settings"),
+        ("open the Calendar app", "open_app", "Calendar"),
         ("Открой Telegram.", "open_app", "Telegram"),
         ("open Safari", "open_app", "Safari"),
         ("пожалуйста, запусти хром", "open_app", "Google Chrome"),
@@ -62,3 +65,39 @@ def test_browser_means_the_default_browser(monkeypatch):
     monkeypatch.setattr(reflexes, "_default_browser", lambda: "Dia")
     reflex = match("открой браузер")
     assert reflex.action.kind == "open_app" and reflex.action.args["app"] == "Dia"
+
+
+@pytest.mark.parametrize(("said", "key"), [
+    ("Найди на странице", "f"), ("find on this page", "f"),
+    ("Открой новую вкладку", "t"), ("new tab", "t"),
+    ("go back", "["), ("назад", "["), ("вперёд", "]"), ("go forward", "]"),
+    ("Reload page", "r"), ("обнови страницу", "r"),
+    ("focus address bar", "l"), ("адресная строка", "l"),
+])
+def test_browser_shortcuts_require_a_complete_request_and_a_browser(said, key):
+    reflex = match(said, app="Safari")
+    assert reflex.app == "Safari"
+    assert reflex.action.kind == "key" and reflex.action.args["keys"] == ["cmd", key]
+    assert match(said, app="Terminal") is None
+    assert match(said, app="Safari", partial=True) is None
+
+
+@pytest.mark.parametrize("said", [
+    "Найди на странице пример", "найди  пароль  на этой  странице", "search on this page for my password",
+    "find on this page", "найди на странице", "найди на странице, затем скопируй",
+    "search this page for my password", "поищи по странице пароль", "search within the page for a code",
+])
+def test_page_search_is_never_rewritten_as_a_web_search(said):
+    for app in ("Safari", "Notes"):
+        reflex = match(said, app=app)
+        assert reflex is None or reflex.action.kind == "key"
+
+
+def test_live_browser_shortcuts_check_bundle_identifier(monkeypatch):
+    from opendive import desktop
+
+    front = desktop.AppInfo("Safari", 42, "org.example.Unknown")
+    monkeypatch.setattr(desktop, "frontmost_app", lambda: front)
+    assert match("reload page") is None
+    front.bundle_id = "com.apple.Safari"
+    assert match("reload page").app == "Safari"

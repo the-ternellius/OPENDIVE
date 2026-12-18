@@ -303,7 +303,7 @@ struct OnboardingStage: View {
         case .ears: EarsScene(state: state, model: model, meter: meter, actions: actions, t: t)
         case .brain: BrainScene(state: state, model: model, actions: actions, t: t)
         case .eyes: PermissionScene(model: model, kind: .screen, t: t, title: "Screen Recording",
-                                    line: "Let \(AssistantName.current) see what you mean by “this”.",
+                                    line: "Show and Do can use your screen. Ask works without it.",
                                     points: ["Reads the window you are in", "Finds buttons and text by their names",
                                              "Uses screenshots to check the result"],
                                     privacy: "Cloud models receive screen images and text",
@@ -312,10 +312,10 @@ struct OnboardingStage: View {
                                                                        (6.6, "Sees both years and joins them")],
                                     next: { model.go(.hands) }, back: { model.go(.brain) })
         case .hands: PermissionScene(model: model, kind: .accessibility, t: t, title: "Accessibility",
-                                     line: "Let \(AssistantName.current) click, type and scroll for you.",
+                                     line: "Choose Do to let \(AssistantName.current) click, type and scroll.",
                                      points: ["Finds buttons by their labels", "Types with real keys",
                                               "Esc twice stops it at any moment"],
-                                     privacy: "Sending can use a 5-second countdown. Esc cancels it.",
+                                     privacy: "Review requests before sending. Esc cancels the task.",
                                      clip: "hands", loop: 9.5, moments: [(0, "Ticks off a reminder"),
                                                                          (3.2, "Opens a quick event in Calendar"),
                                                                          (6.3, "Places the text on the canvas")],
@@ -1142,7 +1142,7 @@ struct FirstScene: View {
             VStack(spacing: 6) {
                 Text(model.demo ? "Demo mode leaves your apps untouched." : (voice ? "When others are talking, start with “\(AssistantName.current)”." : "Use ⌘D to type a request from the menu bar widget."))
                     .font(StageFont.small(13)).foregroundStyle(Sea.soft)
-                Privacy(text: "Esc twice stops \(AssistantName.current) at any moment")
+                Privacy(text: "This first task uses Do. Then Peep returns to Ask. Press Esc twice to stop.")
             }
             .padding(.top, 26)
             .rise(t, 0.6)

@@ -1,75 +1,148 @@
 import asyncio
+import time
+
+import pytest
 
 import opendive.server as server_module
-from opendive.events import EventBus
-from opendive.server import LinkServer, countdown_for
+from opendive import addressing
+from opendive.server import LinkServer
+from test_agent import make
 
 
-class NoAgent:
-    hand = None
-
-
-def make_server(monkeypatch, countdown=0.2):
-    monkeypatch.setattr(server_module, "SEND_COUNTDOWN_S", countdown)
-    bus = EventBus()
-    events = []
-    bus.tap(events.append)
-    link = LinkServer.__new__(LinkServer)  # no settings or Keychain needed for the review gate
-    link.bus, link.pending, link.held, link.clients = bus, {}, set(), {object()}
+def make_server():
+    agent, _, _, events, _ = make([])
+    link = LinkServer(agent.settings, agent, agent.bus, store=object(), demo=True)
+    link.clients.add(object())
     return link, events
 
 
-def test_sending_gets_a_countdown_but_deleting_does_not():
-    assert countdown_for("it would send") is not None
-    assert countdown_for("Enter sends the message in Telegram") is not None
-    assert countdown_for("it would delete") is None
-    assert countdown_for("it would pay") is None
-    assert countdown_for("the plan marked this step as sensitive", "Click “Send”") is not None
-    assert countdown_for("the plan marked this step as sensitive", "Click “Send payment”") is None
-    assert countdown_for("it would send", "Click “Отправить перевод”") is None
-
-
-async def test_a_send_goes_by_itself_when_nobody_objects(monkeypatch):
-    link, events = make_server(monkeypatch)
-    assert await link.confirm("s1", "Click “Send”", "it would send") is True
-    request = next(e for e in events if e["type"] == "confirm_request")
-    assert request["countdown_s"] == 0.2
-
-
-async def test_saying_send_approves_at_once(monkeypatch):
-    link, events = make_server(monkeypatch, countdown=5)
+async def review(link):
     waiting = asyncio.create_task(link.confirm("s1", "Click “Send”", "it would send"))
-    await asyncio.sleep(0.02)
-    assert link.voice_answer("Отправляй!") is True
+    await asyncio.sleep(0)
+    assert "s1" in link.pending
+    return waiting
+
+
+async def test_silence_never_sends(monkeypatch):
+    monkeypatch.setattr(server_module, "CONFIRM_TIMEOUT_S", .01)
+    link, events = make_server()
+    assert await link.confirm("s1", "Click “Send”", "it would send") is False
+    assert next(e for e in events if e["type"] == "confirm_request")["countdown_s"] is None
+    assert events[-1]["type"] == "confirm_closed"
+    assert not link.pending
+
+
+@pytest.mark.parametrize("reply", ["нет", "No.", "не отправляй", "Peep, no!", "Пип, отмена", "don't send"])
+async def test_voice_refusal_is_handled_before_addressing_or_fragment_join(reply):
+    link, _ = make_server()
+    waiting = await review(link)
+    link.agent.fragment = ("send", time.monotonic())
+    await link.dispatch({"type": "task", "source": "voice", "text": reply})
+    assert await asyncio.wait_for(waiting, 1) is False
+    assert link.agent.fragment is None
+    assert not link.agent.busy() and not link.agent.pending
+
+
+@pytest.mark.parametrize("reply", ["Пип, отправляй!", "Peep, send it", "hey Pip, confirm", "OpenPeep, yes"])
+async def test_named_confirmation_only(reply):
+    link, _ = make_server()
+    waiting = await review(link)
+    for words in ["да", "send", "отправляй", "yes", "confirm", "guys, send it", "Peep, yes but wait", "Peep, send?"]:
+        await link.dispatch({"type": "task", "source": "voice", "text": words})
+        assert not link.pending["s1"].done()
+    assert not link.agent.busy() and not link.agent.pending
+    await link.dispatch({"type": "task", "source": "voice", "text": reply})
     assert await asyncio.wait_for(waiting, 1) is True
 
 
-async def test_other_speech_pauses_the_countdown_until_an_answer(monkeypatch):
-    link, events = make_server(monkeypatch, countdown=0.1)
-    waiting = asyncio.create_task(link.confirm("s1", "Click “Send”", "it would send"))
-    await asyncio.sleep(0.02)
-    assert link.voice_answer("wait, change the greeting to hi") is False
-    await asyncio.sleep(0.3)  # past the countdown: still waiting, not sent
-    assert not waiting.done()
-    assert any(e["type"] == "confirm_hold" for e in events)
-    link.pending["s1"].set_result(False)  # Esc
+async def test_review_uses_the_configured_name(monkeypatch):
+    monkeypatch.setattr(addressing, "NAMES", "nova")
+    link, _ = make_server()
+    waiting = await review(link)
+    link.voice_answer("Peep, send it")
+    assert not link.pending["s1"].done()
+    link.voice_answer("Nova, send it")
+    assert await asyncio.wait_for(waiting, 1) is True
+
+
+@pytest.mark.parametrize("label", ["Click “Delete”", "Click “Send payment”", "Отправить перевод"])
+async def test_named_send_does_not_confirm_a_different_action(label):
+    link, _ = make_server()
+    waiting = asyncio.create_task(link.confirm("s1", label, "sensitive"))
+    await asyncio.sleep(0)
+    link.voice_answer("Peep, send it")
+    assert not link.pending["s1"].done()
+    link.voice_answer("No")
     assert await waiting is False
 
 
-async def test_a_delete_never_goes_by_itself(monkeypatch):
-    link, events = make_server(monkeypatch, countdown=0.05)
-    waiting = asyncio.create_task(link.confirm("s1", "Click “Delete”", "it would delete"))
-    await asyncio.sleep(0.2)
-    assert not waiting.done()
-    link.pending["s1"].set_result(True)
-    assert await waiting is True
+@pytest.mark.parametrize("answer", ["нет", "Peep, send it"])
+async def test_confirmation_through_the_real_agent_and_fake_desktop(answer):
+    link, events = make_server()
+    agent = link.agent
+    agent.executor.confirm = link.confirm
+    agent.planner.rounds = [['{"do":"press","target":"Send"}', '{"done":"ok"}']]
+    agent.planner.delay_s = 0
+    await link.dispatch({"type": "task", "text": "Reply to the message"})
+    async with asyncio.timeout(2):
+        while not link.pending:
+            await asyncio.sleep(.002)
+    await link.dispatch({"type": "task", "source": "voice", "text": "Send"})
+    assert not agent.desktop.log and not agent.pending
+    await link.dispatch({"type": "task", "source": "voice", "text": answer})
+    await asyncio.wait_for(agent.running, 2)
+    assert [step for _, step in agent.desktop.log] == ([] if answer == "нет" else ["press Send"])
+    assert len([e for e in events if e["type"] == "confirm_closed"]) == 1
+    assert not link.pending and not link.send_reviews
 
 
-async def test_last_ui_disconnect_during_send_cancels_the_countdown(monkeypatch):
-    link, events = make_server(monkeypatch, countdown=0.1)
+@pytest.mark.parametrize("approve", [True, False, "false", 1, None])
+async def test_ui_needs_the_current_ticket_and_literal_approval(approve):
+    link, _ = make_server()
+    waiting = await review(link)
+    await link.dispatch({"type": "confirm", "id": "stale", "approve": True})
+    assert not link.pending["s1"].done()
+    await link.dispatch({"type": "confirm", "id": "s1", "approve": approve})
+    assert await waiting is (approve is True)
+
+
+@pytest.mark.parametrize("message", [{"type": "stop"}, {"type": "cancel_partials"},
+                                     {"type": "assist", "mode": "ask", "text": "2 + 2"}])
+async def test_cancel_stops_pending_screen_reads_and_instant_actions(message):
+    link, events = make_server()
+    agent = link.agent
+    reading, embedding = asyncio.Event(), asyncio.Event()
+
+    async def blocked_context(*args, **kwargs):
+        reading.set()
+        await asyncio.Event().wait()
+
+    class Instant:
+        async def step(self, *args):
+            embedding.set()
+            await asyncio.Event().wait()
+
+    agent._context = blocked_context
+    agent.instant = Instant()
+    await link.dispatch({"type": "speculate", "text": "write a note about Venice", "pause": True})
+    await asyncio.wait_for(asyncio.gather(reading.wait(), embedding.wait()), 2)
+    jobs = list(agent.partial_jobs)
+    assert len(jobs) >= 2
+    await link.dispatch(message)
+    if link.companion.job:
+        await link.companion.job
+    await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True), 1)
+    assert all(job.cancelled() for job in jobs)
+    assert not agent.partial_jobs and not agent.speculation and not agent.desktop.log
+    assert not any(e["type"] == "early_step" for e in events)
+
+
+async def test_last_ui_disconnect_during_send_declines_and_stops(monkeypatch):
+    link, _ = make_server()
     link.clients.clear()
     link.status = lambda: {}
     link.settings = link.store = None
+    link.live.on = True
     monkeypatch.setattr(server_module.brains, "describe", lambda *_: {})
 
     class Client:
@@ -86,13 +159,12 @@ async def test_last_ui_disconnect_during_send_cancels_the_countdown(monkeypatch)
     client = Client()
     await link.handle(client)
     assert await client.review is False
+    assert link.agent.stop_requested and not link.live.on
     assert not link.pending and not link.clients and not link.bus.queues
 
 
 async def test_failed_hello_does_not_leave_a_subscriber(monkeypatch):
-    import pytest
-
-    link, _ = make_server(monkeypatch)
+    link, _ = make_server()
     link.clients.clear()
     link.status = lambda: {}
 

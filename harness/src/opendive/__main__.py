@@ -59,7 +59,10 @@ def build(settings: Settings, *, dry_run: bool = False, link_confirm=None):
     executor = Executor(settings, desktop, hand, bus, lambda *a: confirm(*a), user_mouse)
     from opendive.watcher import ScreenWatcher
 
-    agent = Agent(settings, planner, executor, desktop, hand, bus, watcher=ScreenWatcher(desktop).start())
+    watcher = ScreenWatcher(desktop)
+    agent = Agent(settings, planner, executor, desktop, hand, bus, watcher=watcher)
+    watcher.active = lambda: agent.busy() or bool(executor.drawings)
+    watcher.start()
     return agent, bus
 
 
@@ -150,7 +153,7 @@ async def _serve(settings: Settings, local_dexter: bool, dry_run: bool = False) 
     link_holder["link"] = link
     if local_dexter and settings.dexter_url:
         asyncio.create_task(asyncio.to_thread(_start_local_dexter))
-    asyncio.create_task(agent.prewarm())
+    # The app opens in Ask. Never warm a hosted prompt with the desktop at startup.
     try:
         await link.serve_forever()
     finally:

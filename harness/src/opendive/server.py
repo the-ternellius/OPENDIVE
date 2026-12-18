@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any
 
 import websockets
@@ -27,36 +28,27 @@ from websockets.asyncio.server import ServerConnection, serve
 from opendive import __version__
 from opendive.agent import Agent
 from opendive.config import Settings
-from opendive import brains, capture_rate, persona, privacy
+from opendive import addressing, brains, capture_rate, persona, privacy, companion
 from opendive.events import EventBus, encode
 from opendive.planner import make_planner
 
 log = logging.getLogger(__name__)
 
 CONFIRM_TIMEOUT_S = 120.0
-SEND_COUNTDOWN_S = 5.0  # sending waits this long for an objection, then goes (Skydive's timer); Tab sends now
-_SENDING = re.compile(r"\b(send|sends|submit|submits|post|publish|tweet|reply|share|invite)\b", re.IGNORECASE)
-_APPROVE = re.compile(
-    r"^(?:(?:hey )?pip[,!]?\s*)?(?:send(?: it)?(?: now)?|go(?: ahead)?|yes|yeah|yep|ok(?:ay)?|do it|sure|"
-    r"отправ\w*|да|давай|го|ок|ага)[.!]*$",
-    re.IGNORECASE,
-)
-
-
-_NEVER_BY_ITSELF = re.compile(
-    r"\b(pay|payment|buy|purchase|order|checkout|transfer|withdraw|donate|delete|remove|erase|trash|wipe|format (?:the )?(?:disk|drive|volume)|"
-    r"uninstall|sign(?!\s*(?:in|up|out)\b)|agree|accept|book|reserve|subscribe)\b|оплат|купи|покуп|заказ|перевод|перевес|удал|стере|подпис",
-    re.IGNORECASE,
-)
-
-
-def countdown_for(reason: str, label: str = "") -> float | None:
-    """Sending gets a countdown that goes on its own; money, deleting or signing always waits for an explicit yes."""
-    text = f"{label} {reason}"
-    if _NEVER_BY_ITSELF.search(text) or not _SENDING.search(text):
-        return None
-    return SEND_COUNTDOWN_S
 STATUS_EVERY_S = 1.0
+_APPROVE = {
+    "yes", "confirm", "approve", "go ahead", "do it", "да", "подтверждаю",
+}
+_SEND = {"send", "send it", "send now", "send it now", "отправь", "отправляй", "отправь сейчас", "отправляй сейчас"}
+_SEND_STEP = re.compile(r"\b(send|sends|отправ\w*)\b", re.I)
+_OTHER_STEP = re.compile(
+    r"\b(pay|payment|buy|purchase|order|checkout|transfer|withdraw|donate|delete|remove|erase|trash|wipe|"
+    r"uninstall|sign|agree|accept|book|reserve|subscribe)\b|оплат|купи|покуп|заказ|перевод|перевес|удал|стере|подпис", re.I,
+)
+_DECLINE = {
+    "no", "nope", "decline", "stop", "cancel", "don't send", "do not send", "no thanks", "no thank you",
+    "нет", "не надо", "не отправляй", "нет не отправляй", "отмена", "отмени", "стоп", "остановись",
+}
 
 
 class LinkServer:
@@ -66,11 +58,15 @@ class LinkServer:
         self.agent = agent
         self.bus = bus
         self.store = store or brains.Store()
+        self.companion = companion.Companion(agent, bus.emit)
+        self.questions: dict[str, asyncio.Future[str | None]] = {}
+        self.agent.question_handler = self.question
+        self.agent.voice_answer = self.voice_answer
         self.demo = demo
         self.prewarm_on_configure = True
         self.clients: set[ServerConnection] = set()
         self.pending: dict[str, asyncio.Future[bool]] = {}
-        self.held: set[str] = set()  # countdowns paused because the user started talking
+        self.send_reviews: set[str] = set()
         self.last_status: dict[str, Any] | None = None
         from opendive.live import LiveMode
 
@@ -96,49 +92,66 @@ class LinkServer:
 
     # -- confirmation round-trip (the executor awaits this)
 
+    async def question(self, text: str) -> str | None:
+        if not self.clients:
+            return None
+        ticket = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self.questions[ticket] = future
+        self.bus.emit("question", id=ticket, text=text)
+        try:
+            return await asyncio.wait_for(future, timeout=300)
+        except TimeoutError:
+            return None
+        finally:
+            self.questions.pop(ticket, None)
+            self.bus.emit("question_closed", id=ticket)
+
+    def close_questions(self) -> None:
+        for future in self.questions.values():
+            if not future.done():
+                future.set_result(None)
+
     async def confirm(self, step_id: str, label: str, reason: str) -> bool:
         if not self.clients:
             log.warning("no UI connected to confirm a step (%s); declining", privacy.shown(label, 80))
             return False
         future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
         self.pending[step_id] = future
-        countdown = countdown_for(reason, label)
-        self.bus.emit("confirm_request", id=step_id, label=label, reason=reason, countdown_s=countdown)
+        description = f"{label} {reason}"
+        if _SEND_STEP.search(description) and not _OTHER_STEP.search(description):
+            self.send_reviews.add(step_id)
+        self.bus.emit("confirm_request", id=step_id, label=label, reason=reason, countdown_s=None)
         try:
-            if countdown is not None:
-                try:
-                    return await asyncio.wait_for(asyncio.shield(future), countdown)
-                except TimeoutError:
-                    if future.done():
-                        return future.result()
-                    if step_id not in self.held:
-                        return bool(self.clients)  # nobody objected in time: send
             return await asyncio.wait_for(future, CONFIRM_TIMEOUT_S)
         except TimeoutError:
             return False
         finally:
             self.pending.pop(step_id, None)
-            self.held.discard(step_id)
+            self.send_reviews.discard(step_id)
             self.bus.emit("confirm_closed", id=step_id)
 
     def voice_answer(self, text: str) -> bool:
-        """Speech while a step waits for review: "send" / "да" approves at once (True: the phrase is used up).
+        """Consume speech during review so chatter cannot become a queued action.
 
-        Anything else pauses a running countdown, so a correction or the room's chatter never lets a message go
-        out by itself; the phrase is then handled as a request after the step (False).
+        A refusal needs no wake word. Approval requires the configured name, a complete
+        approval phrase and exactly one open card. Silence and timeouts never approve.
         """
         if not self.pending:
             return False
-        if _APPROVE.match(" ".join(text.lower().split())):
-            for future in self.pending.values():
-                if not future.done():
-                    future.set_result(True)
-            return True
-        for step_id in self.pending:
-            if step_id not in self.held:
-                self.held.add(step_id)
-                self.bus.emit("confirm_hold", id=step_id)
-        return False
+        words = " ".join(text.lower().replace("’", "'").split())
+        command = addressing.strip_name(words)
+        named = command != words
+        answer = " ".join(command.strip(" .!?。").replace(",", " ").split())
+        waiting = [(key, future) for key, future in self.pending.items() if not future.done()]
+        if answer in _DECLINE or addressing.judge(words) is addressing.Verdict.STOP:
+            for _, future in waiting:
+                future.set_result(False)
+        elif named and len(waiting) == 1 and self.clients and "?" not in words and "？" not in words:
+            key, future = waiting[0]
+            if answer in _APPROVE or (answer in _SEND and key in self.send_reviews):
+                future.set_result(True)
+        return True
 
     # -- status
 
@@ -518,7 +531,7 @@ class LinkServer:
         if self.demo:
             self.bus.emit("brain_check", brain=brain_id, ok=True, detail="saved (demo mode keeps the demo planner)")
         elif self.prewarm_on_configure:
-            asyncio.create_task(self.agent.prewarm())
+            asyncio.create_task(self.agent.planner.prewarm(self.settings.model_speed))
 
     async def check_brain(self, message: dict) -> None:
         brain_id = str(message.get("brain") or brains.current_id(self.settings))
@@ -535,11 +548,33 @@ class LinkServer:
 
     async def dispatch(self, message: dict) -> None:
         match message.get("type"):
+            case "assist":
+                if self.live.on:
+                    self.bus.emit("assist_error", id=message.get("id"), text="Exit Live mode first.")
+                    return
+                if not self.agent.busy():
+                    self.agent.cancel_partials()
+                self.companion.start(message)
+            case "clear_assist":
+                self.companion.stop(clear=True)
+            case "cancel_partials":
+                if not self.agent.busy():
+                    self.agent.cancel_partials()
+            case "answer":
+                future = self.questions.get(str(message.get("id")))
+                reply = message.get("text")
+                if future is not None and not future.done() and isinstance(reply, str) and reply.strip():
+                    future.set_result(reply.strip()[:4000])
             case "task":
                 text = str(message.get("text", "")).strip()
-                if text:
+                if text and not self.questions:
+                    self.companion.stop()
                     source = "voice" if message.get("source") == "voice" else "typed"
-                    await self.agent.submit(text, source)
+                    token = companion.brief.set(companion.Brief.read(message))
+                    try:
+                        await self.agent.submit(text, source)
+                    finally:
+                        companion.brief.reset(token)
             case "live":
                 if message.get("on"):
                     await self.live.start()
@@ -557,23 +592,27 @@ class LinkServer:
                 self.bus.emit("live_state", on=self.live.on, detail="key saved" if key else "key removed",
                               has_key=self.live_has_key())  # fmt: skip
             case "stop":
+                self.companion.stop()
+                self.close_questions()
                 self.agent.stop()
                 for future in self.pending.values():
                     if not future.done():
                         future.set_result(False)
             case "speculate":
+                if self.pending or self.questions or (self.companion.job and not self.companion.job.done()):
+                    return
                 text = str(message.get("text", "")).strip()
                 if text:
-                    asyncio.create_task(self.agent.speculate(text, pause=bool(message.get("pause"))))
+                    self.agent.queue_partial(self.agent.speculate(text, pause=bool(message.get("pause"))))
             case "prewarm":
-                asyncio.create_task(self.agent.prewarm())
+                self.agent.queue_partial(self.agent.prewarm())
             case "attention":  # the user turned to Pip: setup just finished, or the shortcut showed it
                 with contextlib.suppress(TypeError, ValueError):
                     self.agent.attend(str(message.get("reason") or ""), float(message.get("seconds") or 30))
             case "confirm":
                 future = self.pending.get(str(message.get("id")))
                 if future is not None and not future.done():
-                    future.set_result(bool(message.get("approve")))
+                    future.set_result(message.get("approve") is True)
             case "settings":
                 try:
                     self.apply_settings(message)
@@ -647,17 +686,22 @@ class LinkServer:
             self.bus.unsubscribe(queue)
             self.clients.discard(connection)
             if not self.clients:
-                # The review card disappeared. A reconnect must never inherit an unreviewed countdown.
+                self.companion.stop(clear=True)
+                self.close_questions()
+                self.agent.stop()
+                # No UI remains to review or stop a desktop action.
                 for future in self.pending.values():
                     if not future.done():
                         future.set_result(False)
+                if self.live.on:
+                    await self.live.stop()
             if sender is not None:
                 sender.cancel()
                 with contextlib.suppress(asyncio.CancelledError, websockets.ConnectionClosed):
                     await sender
 
     async def serve_forever(self) -> None:
-        async with serve(self.handle, self.settings.host, self.settings.port, max_size=2**22) as server:
+        async with serve(self.handle, self.settings.host, self.settings.port, max_size=2**22, origins=[None]) as server:
             log.info("OPENDIVE harness listening on ws://%s:%d", self.settings.host, self.settings.port)
             status = asyncio.create_task(self.status_loop())
             try:

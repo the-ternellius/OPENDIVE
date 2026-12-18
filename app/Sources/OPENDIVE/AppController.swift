@@ -1,3 +1,5 @@
+import ImageIO
+import UniformTypeIdentifiers
 import AppKit
 import ApplicationServices
 import Combine
@@ -13,6 +15,11 @@ final class TopPanel: NSPanel {
 final class AppController: NSObject, NSApplicationDelegate {
     let state = AppState.shared
     let link = HarnessLink()
+    let library = PeepLibrary()
+    private var oneShot: AssistMode?
+    private var scanJob: Task<Void, Never>?
+    let ninja = ScreenNinja()
+    let camera = PeepCamera()
     let voice = VoiceInput()
     let speaker = Speaker()
     let hotKeys = HotKeys()
@@ -45,6 +52,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.applicationIconImage = Snapshots.appIcon()
+        if defaults.bool(forKey: "demoMode") { state.mode = .act }
+        library.onUse = { [weak self] text, data in
+            self?.attach(text, data)
+        }
         buildPanel()
         // a new name (setup or Settings) goes to the harness once the typing settles
         nameObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
@@ -84,7 +95,6 @@ final class AppController: NSObject, NSApplicationDelegate {
             showSetup()  // it asks for each permission with a reason instead of all prompts at once
         } else {
             show()
-            requestPermissions()
         }
     }
 
@@ -102,6 +112,8 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.stop()
+        ninja.cancel()
+        camera.close()
         link.shutdown()
     }
 
@@ -123,7 +135,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             stop: { [weak self] in self?.stop() },
             hide: { [weak self] in self?.hide() },
             toggleMute: { [weak self] in self?.toggleMute() },
-            answer: { [weak self] id, approve in self?.answer(id: id, approve: approve) })
+            answer: { [weak self] id, approve in self?.answer(id: id, approve: approve) },
+            instant: { [weak self] command in self?.instant(command) })
         host = NSHostingView(rootView: AnyView(TopView(state: state, actions: actions)))
         panel.contentView = host
         stateObserver = state.objectWillChange.sink { [weak self] _ in
@@ -147,7 +160,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         registerModeShortcut()
         startOrStopVoice()
         if state.inputMode == .typing { panel.makeKey() }
-        link.send(["type": "prewarm"])
+        if canSpeculate { link.send(["type": "prewarm"]) }
         // the user just brought Pip up: what they say next is for Pip, even "hi, can you hear us?"
         link.send(["type": "attention", "reason": "just opened \(AssistantName.current)", "seconds": 30])
     }
@@ -155,6 +168,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Setup takes the stage: Pip's pill steps out of sight (it still listens, for setup's voice check) and comes
     /// back at the end, when the setup window flies up into it.
     private func showSetup(from start: OnboardingStep? = nil) {
+        if state.busy || state.confirm != nil || awaitingVoiceTitle { stop() }
+        clearThread()
         panel.orderOut(nil)
         if state.live { requestLive(false) }
         voice.stop()
@@ -163,6 +178,13 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func hide() {
+        if state.busy || state.confirm != nil || awaitingVoiceTitle { stop() }
+        if state.live { requestLive(false) }
+        if state.photoData != nil || !state.reference.isEmpty { clearThread() }
+        ninja.cancel()
+        camera.close()
+        library.hide()
+        if !state.busy { link.send(["type": "cancel_partials"]) }
         state.visible = false
         panel.orderOut(nil)
         hotKeys.unregister(id: 2)
@@ -182,23 +204,23 @@ final class AppController: NSObject, NSApplicationDelegate {
     // MARK: - actions
 
     private func submit(_ text: String) {
-        state.resetForTask()
-        state.transcript = ""
-        state.phase = .thinking
-        releaseKeyboard()
-        link.send(["type": "task", "text": text, "source": "typed"])
+        route(text, voiceInput: false)
     }
 
-    /// Voice is not trusted to be for us: the harness decides (addressing + the planner's ignore line).
-    /// The UI only changes once the task gets a title, exactly like Skydive keeps showing "Listening".
     private func submitVoice(_ text: String) {
-        state.transcript = ""
-        awaitingVoiceTitle = true
-        link.send(["type": "task", "text": text, "source": "voice"])
-        if !state.busy { state.phase = .idle }
+        route(text, voiceInput: true)
     }
 
     private func stop() {
+        scanJob?.cancel()
+        scanJob = nil
+        awaitingVoiceTitle = false
+        state.readRequest = nil
+        restoreMode()
+        state.editingCorrection = false
+        state.questionID = nil
+        ninja.cancel()
+        camera.close()
         link.send(["type": "stop"])
         speaker.stop()
         if state.busy { state.phase = .stopped }
@@ -215,6 +237,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     /// Live mode switched (by the harness's live_state, or locally): the microphone restarts with echo
     /// cancellation and the player on, or back to the local recognizer.
     private func setLive(on: Bool) {
+        if on {
+            clearThread()
+            state.expanded = false
+        }
         state.live = on
         voice.stop()
         voice.live = on
@@ -223,6 +249,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func requestLive(_ on: Bool) {
+        if on && state.busy { notify("Finish or stop the active task first."); return }
         if on && !state.liveHasKey {
             settingsWindow.show()  // a Gemini key is needed first
             return
@@ -292,11 +319,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.state.transcript = text
                 return
             }
-            if self.state.transcript.isEmpty { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
+            if self.state.transcript.isEmpty && self.canSpeculate { self.link.send(["type": "prewarm"]) }  // warm up while the user speaks
             self.state.transcript = text
             // plan ahead on every partial (the harness keeps it to a few plans a second); safe first steps start
             // from two words: "open Spotlight" is enough to start opening it while the rest is still being said
-            if text.split(separator: " ").count >= 2 { self.link.send(["type": "speculate", "text": text]) }
+            if self.maySpeculate(text) && text.split(separator: " ").count >= 2 { self.link.send(["type": "speculate", "text": text]) }
             if !self.state.busy { self.state.phase = .listening }
         }
         voice.onFinal = { [weak self] text in
@@ -312,7 +339,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         voice.onPause = { [weak self] text in
             guard self?.state.live != true, self?.state.onboarding != true else { return }  // setup plans nothing
-            self?.link.send(["type": "speculate", "text": text, "pause": true])  // a pause: plan ahead even in chatter
+            if self?.maySpeculate(text) == true { self?.link.send(["type": "speculate", "text": text, "pause": true]) }  // a pause: plan ahead even in chatter
         }
         voice.onError = { [weak self] message in
             self?.state.say(message)
@@ -330,6 +357,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         link.onConnection = { [weak self] up in
             guard let self else { return }
             self.state.connected = up
+            if !up {
+                self.restoreMode()
+                self.scanJob?.cancel()
+                self.scanJob = nil
+                self.awaitingVoiceTitle = false
+                self.state.confirm = nil
+                self.state.readRequest = nil
+                self.state.questionID = nil
+                self.state.editingCorrection = false
+                if self.state.busy { self.state.phase = .error; self.state.detail = "Reconnecting…" }
+            }
             if up {
                 if self.state.visible && !self.state.onboarding {  // Pip just started and is on screen: listen for real
                     self.link.send(["type": "attention", "reason": "just started \(AssistantName.current)", "seconds": 30])
@@ -354,6 +392,23 @@ final class AppController: NSObject, NSApplicationDelegate {
     private func handle(_ event: [String: Any]) {
         let type = event["type"] as? String ?? ""
         switch type {
+        case "assist_review":
+            if let id = event["id"] as? String, id == state.readRequest { state.title = "Checking the answer…" }
+        case "assist_result", "assist_error":
+            receiveReply(event, failed: type == "assist_error")
+        case "question":
+            guard let id = event["id"] as? String, let text = event["text"] as? String else { return }
+            if state.questionID != id { chime() }
+            state.questionText = text
+            state.questionID = id
+            state.editingCorrection = false
+            state.phase = .paused
+            if !state.visible { show() }
+        case "follow_up":
+            chime()
+            if let text = event["text"] as? String, state.cards.last?.text != text { state.say(text); scheduleCaptionsHide() }
+        case "question_closed":
+            if let id = event["id"] as? String, state.questionID == id { state.questionID = nil; releaseKeyboard() }
         case "hello", "status":
             state.planner = event["planner"] as? String ?? state.planner
             state.vlaStatus = event["vla"] as? String ?? state.vlaStatus
@@ -400,6 +455,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                 state.phase = .thinking
             }
         case "state":
+            if ["stopped", "done", "error", "ignored"].contains(event["state"] as? String ?? "") { state.editingCorrection = false; restoreMode() }
             let detail = event["detail"] as? String ?? ""
             switch event["state"] as? String {
             case "thinking": if !awaitingVoiceTitle { state.phase = .thinking }
@@ -510,18 +566,20 @@ final class AppController: NSObject, NSApplicationDelegate {
             if event["keep_notes"] as? Bool != true { state.notes.removeAll() }
             state.annotations.removeAll()
         case "confirm_request":
+            guard state.visible && !state.onboarding else {
+                answer(id: event["id"] as? String ?? "", approve: false)
+                return
+            }
             state.confirm = ConfirmRequest(id: event["id"] as? String ?? "", label: event["label"] as? String ?? "",
-                                           reason: event["reason"] as? String ?? "",
-                                           countdown: event["countdown_s"] as? Double)
-            NSSound(named: "Tink")?.play()
+                                           reason: event["reason"] as? String ?? "")
+            state.editingCorrection = false
+            chime()
             panel.makeKey()  // Return = Continue, Esc = Stop
         case "confirm_closed":
             if state.confirm?.id == event["id"] as? String {
                 state.confirm = nil
                 releaseKeyboard()
             }
-        case "confirm_hold":
-            if state.confirm?.id == event["id"] as? String { state.confirm?.held = true }
         case "metrics":
             state.lastMetrics = Self.formatMetrics(event)
             DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -641,7 +699,11 @@ final class AppController: NSObject, NSApplicationDelegate {
                 self.link.send(["type": "attention", "reason": "just finished setting up \(AssistantName.current)", "seconds": 120])
                 if let task {  // the first task runs once the stage is gone, so Pip sees the real desktop
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                        self.link.send(["type": "task", "text": task, "source": "typed"])
+                        if !self.defaults.bool(forKey: "demoMode") {
+                            self.oneShot = .ask
+                            self.state.mode = .act
+                        }
+                        self.submit(task)
                     }
                 }
             },
@@ -713,11 +775,37 @@ final class AppController: NSObject, NSApplicationDelegate {
             menuItem.state = checked ? .on : .off
             return menuItem
         }
-        menu.addItem(item("Show / hide OPENDIVE  (\(toggleCombo.title))") { [weak self] in self?.toggle() })
+        menu.addItem(item("Show / hide OpenPeeP  (\(toggleCombo.title))") { [weak self] in self?.toggle() })
         menu.addItem(item("Typing mode  (⌘D)", checked: state.inputMode == .typing) { [weak self] in
             guard let self else { return }
             self.setMode(self.state.inputMode == .voice ? .typing : .voice)
         })
+        menu.addItem(.separator())
+        for mode in AssistMode.allCases {
+            let option = item(mode.title + "  ·  " + mode.hint, checked: state.mode == mode && !state.live) { [weak self] in
+                self?.instant(.mode(mode))
+            }
+            option.isEnabled = !state.busy && !state.live
+            menu.addItem(option)
+        }
+        let roleMenu = NSMenuItem(title: "Role · " + state.role.title, action: nil, keyEquivalent: "")
+        roleMenu.submenu = NSMenu()
+        for role in PeepRole.allCases {
+            roleMenu.submenu?.addItem(item(role.title, checked: state.role == role) { [weak self] in self?.instant(.role(role)) })
+        }
+        menu.addItem(roleMenu)
+        menu.addItem(item("Think on next request", checked: state.think) { [weak self] in self?.instant(.think) })
+        menu.addItem(.separator())
+        menu.addItem(item("Saved notes & images…") { [weak self] in self?.instant(.library) })
+        menu.addItem(item("New note…") { [weak self] in self?.instant(.note("")) })
+        menu.addItem(item("Search the web…") { [weak self] in self?.instant(.search("", false)) })
+        menu.addItem(item("Find images…") { [weak self] in self?.instant(.search("", true)) })
+        menu.addItem(item("Take a photo…") { [weak self] in self?.instant(.camera) })
+        menu.addItem(item("Attach image…") { [weak self] in self?.instant(.file) })
+        if PipTheme.current == .ninja {
+            menu.addItem(item("Screen Ninja · Slice region…") { [weak self] in self?.instant(.slice(nil)) })
+        }
+        menu.addItem(item("Clear conversation") { [weak self] in self?.instant(.clear) })
         menu.addItem(.separator())
         let model = NSMenuItem(title: "Model speed", action: nil, keyEquivalent: "")
         model.submenu = NSMenu()
@@ -751,7 +839,8 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(shortcut)
         let language = NSMenuItem(title: "Voice language", action: nil, keyEquivalent: "")
         language.submenu = NSMenu()
-        for (value, title) in [(nil, "System"), ("ru-RU", "Русский"), ("en-US", "English")] as [(String?, String)] {
+        let locales: [(String?, String)] = [(nil, "System")] + VoiceLanguage.available.map { ($0.code, $0.label) }
+        for (value, title) in locales {
             language.submenu?.addItem(item(title, checked: voiceLocale == value) { [weak self] in
                 self?.defaults.set(value, forKey: "voiceLocale")
                 self?.voice.stop()
@@ -823,7 +912,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         menu.addItem(vla)
         menu.addItem(item("Restart harness") { [weak self] in self?.link.restartHarness() })
         menu.addItem(.separator())
-        menu.addItem(item("Quit OPENDIVE") { NSApp.terminate(nil) })
+        menu.addItem(item("Quit OpenPeeP") { NSApp.terminate(nil) })
         statusItem.menu = menu
     }
 }
@@ -841,4 +930,331 @@ final class ClosureMenuItem: NSMenuItem {
     required init(coder: NSCoder) { fatalError() }
 
     @objc private func run() { closure() }
+}
+
+// MARK: - Instant Assistant
+
+extension AppController {
+    private var canSpeculate: Bool {
+        state.mode == .act && !state.busy && !state.live && !state.think && state.role == .general
+            && state.reference.isEmpty && defaults.bool(forKey: "earlyVoiceActions")
+    }
+
+    private func maySpeculate(_ text: String) -> Bool {
+        guard canSpeculate, state.visible, oneShot == nil,
+              let words = PeepShortcuts.addressed(text, name: AssistantName.current),
+              PeepShortcuts.route(words) == nil, PeepShortcuts.parse(words) == nil else { return false }
+        // Only a narrow set of unambiguous desktop prefixes may run before speech ends.
+        guard !["open peep", "открой кам"].contains(where: { words.lowercased().hasPrefix($0) }) else { return false }
+        return words.range(of: #"(?i)^(?:open|launch|switch to|открой|запусти|переключись на)\s+\S+"#,
+                           options: .regularExpression) != nil
+    }
+
+    private func notify(_ message: String) {
+        state.toast = message
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.state.toast == message { self?.state.toast = nil }
+        }
+    }
+
+    private func chime() {
+        if defaults.object(forKey: "questionChime") as? Bool ?? true {
+            NSSound(named: "Tink")?.play()
+        }
+    }
+
+    private func clearThread() {
+        scanJob?.cancel()
+        scanJob = nil
+        if state.readRequest != nil { state.phase = .idle; restoreMode() }
+        state.readRequest = nil
+        state.thread = UUID().uuidString
+        state.reference = ""
+        state.reply = ""
+        state.artifact = nil
+        state.photoData = nil
+        state.photoPreview = nil
+        state.annotations.removeAll { $0.id.hasPrefix("guide-") }
+        link.send(["type": "clear_assist"])
+    }
+
+    private func attach(_ text: String, _ photo: Data?) {
+        guard !state.busy && !state.live else { notify("Finish the current session first."); return }
+        clearThread()
+        state.mode = .ask
+        if let file = PeepArtifact.parse(text) {
+            state.reply = text
+            state.artifact = file
+        }
+        state.reference = String(text.prefix(6000))
+        state.photoData = photo
+        state.photoPreview = photo.flatMap { NSImage(data: $0) }
+        state.expanded = true
+        show()
+        setMode(.typing)
+        rebuildMenu()
+    }
+
+    private func instant(_ command: InstantCommand) {
+        if command == .clear { clearThread(); return }
+        if command == .edit {
+            state.editingCorrection = true
+            panel.makeKey()
+            return
+        }
+        if state.live { notify("Exit Live mode to use these controls."); return }
+        if state.busy { notify("Finish the current request first."); return }
+        switch command {
+        case .mode(let mode):
+            if state.photoData != nil && mode != .ask { notify("Ask about the photo first, or remove it."); return }
+            if mode != state.mode {
+                link.send(["type": "cancel_partials"])
+                clearThread()
+                state.mode = mode
+            }
+            if mode == .act && !defaults.bool(forKey: "demoMode") { requestPermissions() }
+            if mode == .show && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+            if !state.visible { show() }
+            state.expanded = true
+            rebuildMenu()
+        case .role(let role):
+            state.role = role
+            defaults.set(role.rawValue, forKey: "peepRole")
+            state.thread = UUID().uuidString
+            rebuildMenu()
+        case .think:
+            state.think.toggle()
+            let primary = state.brains.first { $0.id == state.brain }?.model
+            if state.think && (state.brain != "claude" || primary == state.escalateModel || ["off", "", "0"].contains(state.escalateModel)) {
+                notify("Choose Claude and a stronger model in Settings for Think.")
+                state.think = false
+            }
+            rebuildMenu()
+        case .scan:
+            guard let photo = state.photoData else { return }
+            let id = UUID().uuidString
+            state.readRequest = id
+            state.title = "Reading on this Mac…"
+            state.phase = .thinking
+            state.artifact = nil
+            state.reply = ""
+            scanJob = Task { @MainActor [weak self] in
+                let result = try? await PeepScan.read(photo)
+                guard let self, !Task.isCancelled, self.state.readRequest == id else { return }
+                self.scanJob = nil
+                self.state.readRequest = nil
+                self.state.phase = .idle
+                self.state.title = ""
+                if let result, !result.isEmpty {
+                    self.state.reply = result
+                    self.notify("Read on this Mac. Review the text before using it.")
+                } else { self.notify("No readable text. Try a sharper photo.") }
+            }
+        case .camera:
+            camera.show { [weak self] image in self?.attach("", image) }
+        case .file:
+            let choose = NSOpenPanel()
+            choose.allowedContentTypes = [.image]
+            choose.canChooseDirectories = false
+            choose.allowsMultipleSelection = false
+            choose.begin { [weak self] result in
+                guard result == .OK, let url = choose.url, let self else { return }
+                let keys = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 1536] as CFDictionary
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, keys),
+                      let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.78]),
+                      data.count <= 2_250_000 else { self.notify("Choose a smaller image."); return }
+                self.attach("", data)
+            }
+        case .library: library.showLibrary()
+        case .search(let query, let images):
+            library.showSearch(query, images: images)
+        case .note(let text):
+            if text.isEmpty { library.newNote() }
+            else if library.saveNote(text) { notify("Saved to notes") }
+            else { library.newNote(text) }
+        case .save:
+            let text = state.artifact != nil ? state.reply : [state.reference, state.reply].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if library.saveNote(text, imageData: state.photoData) { notify("Saved to notes") }
+            else { library.newNote(text, imageData: state.photoData) }
+        case .exportFile:
+            guard let file = state.artifact else { return }
+            let dialog = NSSavePanel()
+            dialog.nameFieldStringValue = "Peep." + file.ext
+            if let type = UTType(filenameExtension: file.ext) { dialog.allowedContentTypes = [type] }
+            dialog.begin { [weak self] result in
+                guard result == .OK, let url = dialog.url else { return }
+                do {
+                    try file.data.write(to: url, options: .atomic)
+                    self?.notify("Saved " + url.lastPathComponent)
+                } catch { self?.notify("Could not save. Choose a writable folder.") }
+            }
+        case .useAnswer:
+            let reply = state.reply
+            guard !reply.isEmpty else { return }
+            guard reply.count <= 6000 else { notify("Export or shorten this reply before using it in a task."); return }
+            if !defaults.bool(forKey: "demoMode") { requestPermissions() }
+            clearThread()
+            state.reference = String(reply.prefix(6000))
+            state.mode = .act
+            state.expanded = true
+            setMode(.typing)
+            notify("Describe what to do with this text. Nothing runs until you submit.")
+            rebuildMenu()
+        case .removeReference: clearThread()
+        case .slice(let target):
+            guard PipTheme.current == .ninja else { notify("Choose Screen Ninja in Settings → Look."); return }
+            releaseKeyboard()
+            state.expanded = false
+            ninja.slice(target: target) { [weak self] message in self?.notify(message) }
+        case .expand:
+            if state.expanded && (state.photoData != nil || !state.reference.isEmpty) { clearThread() }
+            state.expanded.toggle()
+        case .close:
+            if state.photoData != nil || !state.reference.isEmpty { clearThread() }
+            state.expanded = false
+        case .clear, .edit: break
+        }
+    }
+
+    private func restoreMode() {
+        if let oneShot {
+            state.mode = oneShot
+            self.oneShot = nil
+            rebuildMenu()
+        }
+    }
+
+    private func route(_ raw: String, voiceInput: Bool) {
+        guard !state.onboarding else { return }
+        let named = PeepShortcuts.addressed(raw, name: AssistantName.current)
+        var words = (named ?? raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        state.transcript = ""
+        guard !words.isEmpty else { return }
+        if voiceInput && !state.visible { return }
+        if words.lowercased() == "/long" || (words.lowercased().hasPrefix("/long ") &&
+            (voiceInput || state.live || state.busy || state.photoData != nil)) {
+            notify("Type /long and a task without a photo. Up to 8 hours of Do. Model costs apply.")
+            return
+        }
+        if PeepShortcuts.stop(words) && (state.busy || ninja.isActive || camera.isVisible) { stop(); return }
+        if scanJob != nil { return }
+        if let ticket = state.questionID {
+            guard !voiceInput || named != nil else { return }
+            link.send(["type": "answer", "id": ticket, "text": words])
+            releaseKeyboard()
+            return
+        }
+        if voiceInput && state.confirm != nil && ["no", "нет", "не отправляй", "отмени", "nein", "non"].contains(
+            words.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))) {
+            stop()
+            return
+        }
+        if state.busy && state.readRequest == nil {
+            if voiceInput && named == nil && (oneShot != nil || state.confirm != nil) { return }
+            if state.confirm != nil && !voiceInput { return }
+            state.editingCorrection = false
+            link.send(["type": "task", "text": raw, "source": voiceInput ? "voice" : "typed"])
+            releaseKeyboard()
+            return
+        }
+        if voiceInput && named == nil && (state.mode != .act || !state.reference.isEmpty) {
+            if !state.busy { state.phase = .idle }
+            return
+        }
+        if voiceInput && state.readRequest != nil && named == nil { return }
+        if !state.live && state.readRequest == nil && state.reference.isEmpty && state.photoData == nil,
+           (!voiceInput || named != nil),
+           let command = PeepShortcuts.parse(words) {
+            link.send(["type": "cancel_partials"])
+            state.phase = .idle
+            releaseKeyboard()
+            instant(command)
+            return
+        }
+        guard state.connected else { state.phase = .error; notify("Reconnecting. Please try again."); return }
+        let extended = !voiceInput && !state.live && !state.busy && state.photoData == nil
+            && PeepShortcuts.longTask(words) != nil
+        if extended {
+            words = PeepShortcuts.longTask(words) ?? words
+            oneShot = state.mode
+            state.mode = .act
+            link.send(["type": "cancel_partials"])
+            if !defaults.bool(forKey: "demoMode") { requestPermissions() }
+        } else if !state.live && !state.busy && state.reference.isEmpty && state.photoData == nil,
+           (!voiceInput || named != nil),
+           let (mode, task) = PeepShortcuts.route(words) {
+            words = task
+            oneShot = state.mode
+            state.mode = mode
+            link.send(["type": "cancel_partials"])
+            if mode == .act && !defaults.bool(forKey: "demoMode") { requestPermissions() }
+            if mode == .show && !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
+        }
+        state.resetForTask()
+        let doTask = state.mode == .act || state.live
+        var message: [String: Any] = [
+            "type": doTask ? "task" : "assist", "source": voiceInput ? "voice" : "typed",
+            "text": doTask && voiceInput && oneShot == nil ? raw : words, "mode": state.mode.rawValue,
+            "role": state.role.rawValue, "think": state.think, "reference": state.reference
+        ]
+        if doTask {
+            guard state.photoData == nil else { notify("Remove the photo before using Do."); return }
+            if oneShot != nil { message["source"] = "typed" }
+            awaitingVoiceTitle = voiceInput && oneShot == nil
+            state.phase = awaitingVoiceTitle ? .idle : .thinking
+            state.expanded = false
+            state.reference = ""
+        } else {
+            awaitingVoiceTitle = false
+            let id = UUID().uuidString
+            state.readRequest = id
+            state.reply = ""
+            state.artifact = nil
+            state.phase = .thinking
+            state.title = state.think ? "Thinking…" : state.mode == .show ? "Looking…" : "Answering…"
+            state.annotations.removeAll { $0.id.hasPrefix("guide-") }
+            message["id"] = id
+            message["thread"] = state.thread
+            if let data = state.photoData { message["image"] = data.base64EncodedString() }
+        }
+        state.think = false
+        if extended { message["extended"] = true }
+        releaseKeyboard()
+        link.send(message)
+    }
+
+    private func receiveReply(_ event: [String: Any], failed: Bool) {
+        guard let id = event["id"] as? String, id == state.readRequest else { return }
+        state.readRequest = nil
+        defer { restoreMode() }
+        state.phase = failed ? .error : .idle
+        state.title = ""
+        let text = event["text"] as? String ?? ""
+        if failed {
+            state.detail = text
+            state.say(text)
+            scheduleCaptionsHide()
+            scheduleIdle(after: 6)
+            state.expanded = true
+            return
+        }
+        state.reply = text
+        state.artifact = state.mode == .ask ? PeepArtifact.parse(text) : nil
+        state.expanded = true
+        if let box = event["rect"] as? [Double], box.count == 4, state.mode == .show {
+            let mark = "guide-" + id
+            state.annotations.append(Annotation(id: mark, shape: "box",
+                rect: CGRect(x: box[0], y: box[1], width: box[2], height: box[3]), text: nil))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                self?.state.annotations.removeAll { $0.id == mark }
+            }
+        }
+        if let end = text.last, "?？؟".contains(end) { chime() }
+        if speakReplies && state.inputMode == .voice && !state.muted && !state.live {
+            speaker.say(state.artifact?.summary ?? text, language: voiceLocale)
+        }
+    }
 }

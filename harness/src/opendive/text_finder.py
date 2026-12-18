@@ -52,6 +52,8 @@ def normalize(text: str) -> str:
     """Case, width and spacing folded; the dots and colons a label may end with dropped."""
     text = unicodedata.normalize("NFKC", text).casefold()
     text = re.sub(r"[\s ]+", " ", text).strip()
+    # Vision sometimes reads a leading play icon as a bullet, or omits it. Keep an icon-only control intact.
+    text = re.sub(r"^[▶▷►]\ufe0f? (?=\w)", "", text)
     return text.strip(" .:…·•-–—\"'«»“”()[]")
 
 
@@ -87,6 +89,7 @@ def _image(bgra: np.ndarray):
 
 TILE = (760, 500)  # Vision reads a big image at a reduced size: a lone 13 px label in a 1512x982 frame was missed
 OVERLAP = (100, 24)  # tiles overlap by 200 x 48 px: any label up to 200 px wide lies whole in some tile
+LARGE_TILE_HEIGHT = 800  # keep narrow columns for small labels, but read more rows per Vision request
 
 
 def read(bgra: np.ndarray) -> list[Line]:
@@ -98,7 +101,11 @@ def read(bgra: np.ndarray) -> list[Line]:
         return []
     started = time.monotonic()
     _resolve()
+    # Taller tiles reduce repeated OCR startup on Retina. A full-height strip can lose one of two
+    # identical 13 px controls, falsely making the other look unique. Cap the height and keep the overlap.
     cols, rows = max(1, round(width / TILE[0])), max(1, round(height / TILE[1]))
+    if width >= 2000 and height >= 1300:
+        rows = (height + LARGE_TILE_HEIGHT - 1) // LARGE_TILE_HEIGHT
     tile_w, tile_h = -(-width // cols), -(-height // rows)
     lines: list[Line] = []
     for i in range(rows):  # one after another: Vision ran tiles in parallel threads no faster, and twice as slow

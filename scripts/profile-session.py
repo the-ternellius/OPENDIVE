@@ -85,9 +85,9 @@ def heap(requests=1440):
     return result
 
 
-async def single_task(rounds=720):
+async def single_task(rounds=720, extended=False):
     """Run the actual planner loop with synthetic screens, a scripted planner and a no-op executor."""
-    from opendive import agent
+    from opendive import agent, companion
     from opendive.__main__ import DryDesktop
     from opendive.config import Settings
     from opendive.context import ScreenContext
@@ -95,7 +95,7 @@ async def single_task(rounds=720):
     from opendive.executor import Executor, StepResult
     from opendive.memory import LongTermMemory
 
-    settings = Settings(max_rounds=rounds, dexter_url=None)
+    settings = Settings(max_rounds=60 if extended else rounds, dexter_url=None)
     desktop, bus = DryDesktop(), EventBus()
     executor = Executor(settings, desktop, None, bus, None)
     sample, counts = {}, []
@@ -133,8 +133,17 @@ async def single_task(rounds=720):
         runner = agent.Agent(settings, planner, executor, desktop, None, bus, LongTermMemory(Path(tmp) / "memory.md"))
         runner._context, executor.run = screen, step
         clock = SimpleNamespace(monotonic=lambda: 10000 + planner.calls * 30)
-        with patch.object(agent, "time", clock), patch.object(agent, "MAX_TASK_S", rounds * 30 + 1):
-            outcome = await runner.run(goal)
+        with patch.object(agent, "time", clock):
+            if extended:
+                request = dict(type="task", mode="act", source="typed", extended=True)
+                token = companion.brief.set(companion.Brief.read(request))
+                try:
+                    outcome = await runner.run(goal)
+                finally:
+                    companion.brief.reset(token)
+            else:
+                with patch.object(agent, "MAX_TASK_S", rounds * 30 + 1):
+                    outcome = await runner.run(goal)
         assert outcome == "finished", outcome
         return dict(rounds=planner.calls, simulated_seconds=planner.calls * 30, max_frames=max(counts),
                     total_frame_occurrences=sum(counts), samples=sample,
@@ -145,12 +154,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--hours", type=int, default=6, help="simulated hours, not wall time")
+    parser.add_argument("--long-mode", action="store_true", help="use actual /long budgets with a simulated clock")
     args = parser.parse_args()
+    if args.long_mode and args.hours > 8:
+        parser.error("/long is limited to eight simulated hours")
     if args.hours < 1:
         parser.error("--hours must be positive")
     requests = args.hours * 240
     report = {"python": platform.python_version(), "arch": platform.machine(), "history": list(sessions(requests)),
-              "traced_bytes": heap(requests), "single_task": asyncio.run(single_task(args.hours * 120))}
+              "traced_bytes": heap(requests), "single_task": asyncio.run(single_task(args.hours * 120, args.long_mode))}
     if args.journal:
         report["journal"] = list(journals(args.journal))
     print(json.dumps(report, indent=2))

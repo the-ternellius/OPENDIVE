@@ -38,10 +38,6 @@ struct ConfirmRequest: Identifiable, Equatable {
     let label: String
     let reason: String
     /// Sending goes by itself after this many seconds unless stopped (Skydive's timer); nil = wait for a yes.
-    var countdown: Double? = nil
-    var shownAt = Date()
-    /// The user started talking: the countdown paused and waits for Tab, "send" or Esc.
-    var held = false
 }
 
 struct AgentCursor: Equatable {
@@ -56,6 +52,20 @@ struct AgentCursor: Equatable {
 final class AppState: ObservableObject {
     static let shared = AppState()
 
+    @Published var mode: AssistMode = .ask
+    @Published var role = PeepRole(rawValue: UserDefaults.standard.string(forKey: "peepRole") ?? "") ?? .general
+    @Published var expanded = false
+    @Published var editingCorrection = false
+    @Published var reply = ""
+    @Published var artifact: PeepArtifact?
+    @Published var think = false
+    @Published var questionID: String?
+    @Published var questionText = ""
+    @Published var reference = ""
+    @Published var photoPreview: NSImage?
+    var photoData: Data?
+    var thread = UUID().uuidString
+    var readRequest: String?
     @Published var phase: Phase = .idle
     @Published var inputMode: InputMode = .voice
     @Published var title = ""
@@ -111,8 +121,9 @@ final class AppState: ObservableObject {
 
     /// The text in the pill under the mascot, exactly where Skydive shows "Listening" or the task name.
     var pillText: String {
+        if questionID != nil { return "Waiting for you" }
         switch phase {
-        case .idle: return muted ? "Muted" : live ? "Live" : (inputMode == .voice ? "Listening" : "Ready")
+        case .idle: return live ? (muted ? "Live · Muted" : "Live") : "\(mode.title) · \(muted ? "Muted" : "Listening")"
         case .listening: return "Listening"
         case .typing: return "Talk or type"
         case .thinking: return title.isEmpty ? "Thinking…" : title

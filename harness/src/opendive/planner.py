@@ -320,26 +320,29 @@ class AnthropicPlanner:
             except anthropic.APIStatusError as error:
                 raise PlannerError(f"API error {error.status_code}: {error.message}") from error
 
-    async def quick(self, system: str, text: str, image: bytes | None, speed: ModelSpeed) -> str:
-        """One short reply (the game loop): no streaming, a few tokens."""
+    async def quick(self, system: str, text: str, image: bytes | None, speed: ModelSpeed,
+                    *, strong: bool = False) -> str:
+        """A single read-only reply or a game decision."""
         content: list[dict] = []
         if image is not None and self.settings.vision:
             content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": _b64(image)}})
         content.append({"type": "text", "text": text})
         model = self.settings.model_fastest if speed is ModelSpeed.FASTEST and self.settings.model_fastest else self.settings.model
+        if strong and self.escalate_model:
+            model = self.escalate_model
         params: dict[str, Any] = {
             "model": model,
-            "max_tokens": 1024,
+            "max_tokens": 2048 if strong else 1024,
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": content}],
-            "output_config": {"effort": "low"},
+            "output_config": {"effort": "high" if strong else "low"},
         }
         if speed is ModelSpeed.FASTEST and self.fast_ok and supports_fast_mode(model):
             params["speed"] = "fast"
         try:
             message = await self.client.messages.create(**params)
         except self.anthropic.APIError as error:
-            raise PlannerError(f"game step failed: {error}") from error
+            raise PlannerError(f"model request failed: {error}") from error
         return "".join(block.text for block in message.content if block.type == "text")
 
     async def prewarm(self, speed: ModelSpeed) -> None:
@@ -463,17 +466,19 @@ class OpenAICompatPlanner:
         if image is not None and self.vision:
             content = [{"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{_b64(image)}"}},
                        {"type": "text", "text": text}]  # fmt: skip
-        try:
-            response = await self.client.chat.completions.create(
-                model=self.model(speed),
-                messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
-                max_tokens=60,
-                temperature=0,
-                **self.extra(),
-            )
-        except openai.APIError as error:
-            raise PlannerError(f"game step failed: {error}") from error
-        return response.choices[0].message.content or ""
+        for attempt in range(3):
+            try:
+                response = await self.client.chat.completions.create(
+                    model=self.model(speed),
+                    messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
+                    **self.extra(),
+                )
+                return response.choices[0].message.content or ""
+            except openai.APIError as error:
+                if isinstance(error, openai.BadRequestError) and attempt < 2 and self.adapt(error):
+                    continue
+                raise PlannerError(f"model request failed: {error}") from error
+        raise PlannerError("No compatible model response")
 
     async def prewarm(self, speed: ModelSpeed) -> None:
         """Load the model and its prompt prefix (local servers keep both hot)."""

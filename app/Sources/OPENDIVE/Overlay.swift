@@ -274,7 +274,7 @@ struct AnnotationView: View {
             return path
         case "highlight", "text", "label":
             return Path()
-        case "line", "arrow" where annotation.to != nil:
+        case "line" where annotation.to != nil, "arrow" where annotation.to != nil:
             let from = CGPoint(x: annotation.rect.midX, y: annotation.rect.midY)
             let tip = annotation.to ?? from
             var path = Path()
@@ -300,8 +300,6 @@ struct AnnotationView: View {
                 path.addLine(to: CGPoint(x: tip.x - 16 * cos(angle + delta), y: tip.y - 16 * sin(angle + delta)))
             }
             return path
-        case "label":
-            return Path()
         default:  // a slightly hand-drawn circle
             var path = Path()
             let cx: Double = frame.midX

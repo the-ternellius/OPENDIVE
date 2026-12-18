@@ -268,15 +268,30 @@ def sure(match: Match | None) -> bool:
 
 
 def _run_length(line: np.ndarray, start: int, color: np.ndarray, limit: int) -> int:
-    """How many pixels from `start` along `line` (both ways) have about `color`, up to `limit` each way."""
+    """Count matching pixels in each direction, capped at the visible part of the frame."""
     close = np.all(np.abs(line.astype(np.int16) - color) <= COLOR_TOLERANCE, axis=-1)
     if not close[start]:
         return 0
     right = close[start:start + limit + 1]
     left = close[max(0, start - limit):start + 1][::-1]
-    run_right = int(np.argmin(right)) if not right.all() else limit + 1
-    run_left = int(np.argmin(left)) if not left.all() else limit + 1
+    run_right = int(np.argmin(right)) if not right.all() else len(right)
+    run_left = int(np.argmin(left)) if not left.all() else len(left)
     return run_left + run_right - 1
+
+
+def _size_matches(line: np.ndarray, start: int, color: np.ndarray, reach: int, expected: int, tolerance: float) -> bool:
+    visible = _run_length(line, start, color, reach)
+    if visible == expected:
+        return True
+    if abs(visible - expected) > tolerance * expected + 2:
+        return False
+    # At a frame edge the rest of a larger banner may be out of view. Don't apply the normal
+    # size tolerance when a segment ends against that edge. An identical visible crop is indistinguishable.
+    if start < reach and np.all(np.abs(line[:start + 1].astype(np.int16) - color) <= COLOR_TOLERANCE):
+        return False
+    if len(line) - 1 - start < reach and np.all(np.abs(line[start:].astype(np.int16) - color) <= COLOR_TOLERANCE):
+        return False
+    return True
 
 
 def same_element(bgra: np.ndarray, match: Match, target: Target, tolerance: float = 0.25) -> bool:
@@ -291,9 +306,8 @@ def same_element(bgra: np.ndarray, match: Match, target: Target, tolerance: floa
     x0, y0 = max(0, x - reach_w - 1), max(0, y - reach_h - 1)  # only the stretch it can measure: reading a whole
     row = rgb(bgra[y, x0:x + reach_w + 2])  #                    column of a capture buffer costs ~0.3 ms
     column = rgb(bgra[y0:y + reach_h + 2, x])
-    w = _run_length(row, x - x0, color, reach_w)
-    h = _run_length(column, y - y0, color, reach_h)
-    return abs(w - target.width) <= tolerance * target.width + 2 and abs(h - target.height) <= tolerance * target.height + 2
+    return (_size_matches(row, x - x0, color, reach_w, target.width, tolerance)
+            and _size_matches(column, y - y0, color, reach_h, target.height, tolerance))
 
 
 CHANGE_LEVEL = 12.0  # mean abs difference (0-255) of a box that counts as a change: the screen answered a click

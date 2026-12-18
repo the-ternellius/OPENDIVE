@@ -46,6 +46,7 @@ struct StopButton: View {
 /// "Talk or type": the mascot turns into this field in typing mode (⌘D).
 struct TalkField: View {
     @ObservedObject var state: AppState
+    var controls: () -> Void
     var onSubmit: (String) -> Void
     var onStop: () -> Void
     @FocusState private var focused: Bool
@@ -55,7 +56,13 @@ struct TalkField: View {
     var body: some View {
         HStack(spacing: 8) {
             MeterMascot(meter: state.meter, phase: state.busy ? .acting : .listening, size: 22)
-            TextField("Talk or type", text: $state.typed)
+            Button(action: controls) {
+                HStack(spacing: 3) {
+                    Text(state.live ? "Live" : state.mode.title).fontWeight(.semibold)
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                }.foregroundStyle(PipTheme.current.accent)
+            }.buttonStyle(.plain).help("Assistant controls")
+            TextField(state.mode == .act ? "What should I do?" : state.mode == .show ? "Ask about your screen" : "Ask anything", text: $state.typed)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .foregroundStyle(.white)
@@ -88,7 +95,7 @@ struct TalkField: View {
         .padding(.leading, 8)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .frame(width: 300)
+        .frame(width: 366)
         .background(Capsule().fill(Color(white: 0.16, opacity: 0.95)))
         .overlay(Capsule().strokeBorder(Color(red: 0.25, green: 0.55, blue: 1.0), lineWidth: 2))
         .shadow(color: .black.opacity(0.3), radius: 10, y: 3)
@@ -121,80 +128,46 @@ struct ConfirmCard: View {
     @State private var armed = false
     static let armAfter = 0.6
 
-    private var counting: Bool { request.countdown != nil && !request.held }
-
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !counting)) { timeline in
-            let total = request.countdown ?? 0
-            let left = max(0, total - timeline.date.timeIntervalSince(request.shownAt))
-            VStack(alignment: .leading, spacing: 10) {
-                Text(heading(left: left))
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
-                Text(request.label)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Text(request.reason.prefix(1).uppercased() + request.reason.dropFirst())
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.7))
-                if request.countdown != nil {
-                    GeometryReader { geo in
-                        Capsule().fill(.white.opacity(0.12))
-                            .overlay(alignment: .leading) {
-                                Capsule().fill(Palette.amber)
-                                    .frame(width: geo.size.width * (request.held ? 1 : left / max(total, 0.1)))
-                            }
-                    }
-                    .frame(height: 4)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Review before I continue")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+            Text(request.label)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            Text(request.reason.prefix(1).uppercased() + request.reason.dropFirst())
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.7))
+            HStack(spacing: 8) {
+                Spacer()
+                Button { onAnswer(false) } label: {
+                    Text("Stop").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background(Capsule().fill(.white.opacity(0.14)))
                 }
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button { onAnswer(false) } label: {
-                        Text("Stop").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(Capsule().fill(.white.opacity(0.14)))
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                Button { onAnswer(true) } label: {
+                    HStack(spacing: 4) {
+                        Text("Continue")
+                        Image(systemName: "return")
                     }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    if request.countdown != nil {
-                        Button { onAnswer(true) } label: {
-                            HStack(spacing: 4) {
-                                Text("Send now")
-                                Image(systemName: "arrow.right.to.line")
-                            }
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(Capsule().fill(.white))
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.tab, modifiers: [])
-                        .disabled(!armed)
-                        .opacity(armed ? 1 : 0.5)
-                        Button("") { onAnswer(true) }.keyboardShortcut(.defaultAction).hidden().frame(width: 0)
-                            .disabled(!armed)
-                    } else {
-                        Button { onAnswer(true) } label: {
-                            HStack(spacing: 4) {
-                                Text("Continue")
-                                Image(systemName: "return")
-                            }
-                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 14).padding(.vertical, 6)
-                            .background(Capsule().fill(.white))
-                        }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!armed)
-                        .opacity(armed ? 1 : 0.5)
-                    }
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .background(Capsule().fill(.white))
                 }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!armed)
+                .opacity(armed ? 1 : 0.5)
             }
         }
         .task(id: request.id) {
             armed = false
             try? await Task.sleep(nanoseconds: UInt64(Self.armAfter * 1_000_000_000))
-            armed = true
+            if !Task.isCancelled { armed = true }
         }
         .padding(14)
         .frame(width: 320)
@@ -203,11 +176,6 @@ struct ConfirmCard: View {
         .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
     }
 
-    private func heading(left: Double) -> String {
-        guard request.countdown != nil else { return "Review before I continue" }
-        if request.held { return "Paused - Tab or say “send”, Esc to stop" }
-        return "Sending in \(Int(left.rounded(.up))) s - Tab sends now, Esc stops"
-    }
 }
 
 /// Everything in the floating panel at the top center of the screen.
@@ -218,8 +186,8 @@ struct TopView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if state.inputMode == .typing && !state.busy {
-                TalkField(state: state, onSubmit: actions.submit, onStop: actions.stop)
+            if (state.inputMode == .typing && !state.busy) || state.editingCorrection {
+                TalkField(state: state, controls: { actions.instant(.expand) }, onSubmit: actions.submit, onStop: actions.stop)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else {
                 ZStack(alignment: .topLeading) {
@@ -239,8 +207,18 @@ struct TopView: View {
                     }
                 }
                 .onHover { hovering = $0 }
-                Pill(text: state.pillText, showStop: true, onStop: actions.stop)
+                Pill(text: state.pillText, showStop: state.busy, onStop: actions.stop)
+                    .onTapGesture { actions.instant(.expand) }
+                    .help("Assistant controls")
                     .transition(.opacity)
+            }
+            if let ticket = state.questionID {
+                QuestionCard(state: state, submit: actions.submit, stop: actions.stop).id(ticket)
+            } else if state.expanded && !state.busy && !state.live {
+                InstantControls(state: state, action: actions.instant)
+            } else if state.busy && state.mode == .act && state.confirm == nil && !state.live {
+                Button("Add a correction…") { actions.instant(.edit) }
+                    .font(.caption).buttonStyle(.bordered)
             }
             if let request = state.confirm {
                 ConfirmCard(request: request, onAnswer: { actions.answer(request.id, $0) })
@@ -279,6 +257,7 @@ struct TopActions {
     var hide: () -> Void
     var toggleMute: () -> Void
     var answer: (String, Bool) -> Void
+    var instant: (InstantCommand) -> Void = { _ in }
 }
 
 

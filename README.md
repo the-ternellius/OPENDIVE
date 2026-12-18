@@ -1,5 +1,5 @@
-<h1 align="center">Meet OpenPeeP</h1>
-<p align="center">Control your Mac with your voice. Open source for Apple Silicon.</p>
+<h1 align="center">OpenPeeP 2</h1>
+<p align="center">An open-source Instant Assistant for your Mac.</p>
 
 <p align="center">
   <a href="https://the-ternellius.github.io/OpenPeeP/#demo"><img src="docs/media/peep-mac.png" width="580" alt="Peep checks off a reminder, adds a meeting to Calendar and connects two years in Excalidraw"></a>
@@ -11,13 +11,19 @@
   <a href="https://the-ternellius.github.io/OpenPeeP/">Website</a>
 </p>
 
-Ask Peep to write **2026** and **2027** on a canvas. Then say **“Can you connect them?”** Peep reads the screen, selects the arrow tool and draws a line between the two years.
+Photograph a packing list. **Scan** reads it on your Mac. Save the list in Peep’s menu bar notes or ask the spreadsheet assistant to turn it into a CSV. Open the saved note later and choose **Use in question** to pick up where you left off.
 
-Watch [three tasks in 30 seconds](docs/media/three-tasks.mp4), [a meeting added by voice](docs/media/friday.mp4) or [a 13-second drawing](docs/media/connect.mp4). The [full demo](docs/media/openpeep-demo.mp4) also covers Safari and image creation. These screen recordings are edited for length.
+- **Ask** answers in the panel. It starts with your words and any reference you attach.
+- **Show** takes one screenshot and can highlight where to look.
+- **Do** lets Peep operate your Mac. Type `/do open Calendar` for one task, or select Do to keep using desktop commands.
+
+[Try the Instant Assistant](docs/INSTANT_ASSISTANT.md) · [See the measured changes](docs/BENCHMARKS.md)
+
+Watch [three tasks in 30 seconds](docs/media/three-tasks.mp4), [a meeting added by voice](docs/media/friday.mp4) or [a 13-second drawing](docs/media/connect.mp4). The [full demo](docs/media/openpeep-demo.mp4) also covers Safari and image creation. These recordings show desktop control before v2 and are edited for length.
 
 ## Get started
 
-**[Download OpenPeeP 0.1.1 for Mac](https://github.com/the-ternellius/OpenPeeP/releases/download/v0.1.1/OpenPeeP-0.1.1.dmg)** · [Release notes and SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/tag/v0.1.1)
+**[Download OpenPeeP 2.0.0 for Mac](https://github.com/the-ternellius/OpenPeeP/releases/download/v2.0.0/OpenPeeP-2.0.0.dmg)** · [Release notes and SHA256SUMS](https://github.com/the-ternellius/OpenPeeP/releases/tag/v2.0.0)
 
 Requires Apple Silicon and macOS 14 or later. Open the DMG, drag OpenPeeP into Applications, then launch it from there. Python and the desktop agent are bundled. This build uses an ad hoc signature and has not been notarized by Apple. [Verify the download](docs/SETUP.md#verify-the-download) before opening it.
 
@@ -52,7 +58,7 @@ Run `./scripts/build-dmg.sh` from the repository root. The script bundles the Py
 
 Use **Settings** (⌘,) to switch between Claude, Cerebras, OpenAI, DeepSeek and local Ollama. The app saves keys entered in Settings in macOS Keychain. The [setup guide](docs/SETUP.md) covers provider configuration, optional [tinyasr speech recognition](asr/README.md) and [Dexter-1](docs/DEXTER_APPLE_SILICON.md) for gestures.
 
-Choose a name and a look at any time. Classic, Arctic Dot and Screen Ninja have the same capabilities.
+Choose a name and a look at any time. Classic, Arctic Dot and Screen Ninja share the same tools. Screen Ninja adds an optional visual slicing effect.
 
 <img src="docs/onboarding-look.jpg" width="760" alt="Choose Peep’s name and one of three looks in Setup Assistant">
 
@@ -60,21 +66,23 @@ Choose a name and a look at any time. Classic, Arctic Dot and Screen Ninja have 
 
 ## How it works
 
-The Swift app listens, handles shortcuts and shows the cursor and captions. The Python harness reads the active window and streams steps from the selected model. Common actions use macOS Accessibility, menus and keystrokes. Some app launches bypass the model entirely.
+The Swift app listens, handles shortcuts and shows the cursor and captions. In Do, the Python harness reads the active window and streams steps from the selected model. Common actions use macOS Accessibility, menus and keystrokes. Some app launches bypass the model entirely.
 
-- **Correct a task while it runs.** Say Peep’s name and your correction, or type the change. Peep can start opening an app while you speak.
+- **Correct a task while it runs.** Say Peep’s name and your correction, or type the change. Early app opening in Do is opt-in. If Peep asks a question, it pauses and plays a sound.
 - **Continue a longer task.** Peep keeps recent screens, the goal, corrections and a checklist when the planner writes one. Explicitly say “continue” in the same app to revisit unfinished work within eight hours in the same running session. See [what is retained](docs/ARCHITECTURE.md#session-context).
 - **Work across apps.** Dictate and translate text, draw on screen, switch windows or wait for a download. See [all features](docs/FEATURES.md).
 
 ## What leaves your Mac
 
-A hosted planner may receive your request, screen images, app text and recent history. Optional Live mode streams audio and screen context to Google. Local Ollama is available. Model usage can cost money.
+Ask sends your question, selected references and recent conversation to the model. Show adds one screenshot. In Do a hosted planner may also receive app text and screen images. Web, article and photo searches reach DuckDuckGo or Wikimedia. Scan and saved notes are local. Optional Live mode streams audio and screen context to Google. Local Ollama is available. Model usage can cost money.
 
-Watch Peep work. A flagged send can proceed after **five seconds** unless you cancel with Esc. Flagged payments, deletions and signing wait for approval. Review the destination and check the result. The planner and local checks can make mistakes.
+Watch Peep work. Flagged sends, payments, deletions and signing wait for explicit approval. Esc declines the step. Review the destination and check the result. The planner and local checks can make mistakes.
 
 ## Measurements
 
-On a MacBook Pro M3 with 16 GB of RAM, using Claude Haiku 5.5 with screen recording on, these individual typed requests had the following timings.
+On the same M3 Mac, local target detection went from 225/256 positions to 256/256 after the screen-edge fix. Median Retina text lookup fell from 656 to 478 ms over 60 paired attempts. Peep still missed three of the 20 controls. See the [component comparison and limitations](docs/BENCHMARKS.md) and [raw data](docs/bench/v2/).
+
+The individual typed requests below were recorded **before v2** on a MacBook Pro M3 with 16 GB of RAM, using Claude Haiku 5.5 with screen recording on.
 
 | Request | First action | Finished |
 | --- | ---: | ---: |
@@ -89,7 +97,7 @@ Speech recognition adds time. See [benchmark conditions](docs/BENCHMARKS.md), [l
 The package, CLI, build paths and environment variables still use `opendive` or `OPENDIVE`.
 
 ```bash
-swift build --package-path app -c release
+swift test --package-path app -c release
 cd harness
 uv run python -m pytest -q
 ```

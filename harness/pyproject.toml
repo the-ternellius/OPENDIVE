@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "opendive"
-version = "0.1.1"
+version = "2.0.0"
 description = "OPENDIVE: open-source voice computer use for macOS. A streaming LLM planner, macOS fast paths and the Dexter-1 pointer model"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
